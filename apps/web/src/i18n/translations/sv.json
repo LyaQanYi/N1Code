@@ -5946,7 +5946,7 @@
     [
       "host"
     ],
-    " eller kör `t3 connect status`."
+    " eller kör `n1 connect status`."
   ],
   "ff42d21a4652d2f7": "Anslut den här enheten till internet. N1 Code återansluter av sig själv.",
   "7f137f9d3268eeb9": "Vänta en stund. N1 Code försöker igen av sig själv.",
@@ -5970,7 +5970,7 @@
     " och godkänn den här enheten."
   ],
   "f3e316ff9ac84c8f": [
-    "Eller kör `t3 auth connect-device approve ",
+    "Eller kör `n1 auth connect-device approve ",
     [
       "code"
     ],
@@ -7211,14 +7211,14 @@
     " är inte ansluten."
   ],
   "90164b8a5bf68c9f": [
-    "Kunde inte bekräfta att servern startade igen på t3@",
+    "Kunde inte bekräfta att servern startade igen på n1code@",
     [
       "version"
     ],
     ". Anslut igen för att kontrollera resultatet av uppdateringen."
   ],
   "0c081aa150cccda2": [
-    "Uppdateringen till t3@",
+    "Uppdateringen till n1code@",
     [
       "version"
     ],
@@ -7226,21 +7226,21 @@
   ],
   "a21dc78925a16ea3": "Skrivbordsappen startade igen utan att installera den förberedda uppdateringen.",
   "a39fc2719a7760d6": [
-    "Uppdateringen till t3@",
+    "Uppdateringen till n1code@",
     [
       "version"
     ],
     " genomfördes."
   ],
   "94a4108f41bb9fa7": [
-    "Uppdateringen till t3@",
+    "Uppdateringen till n1code@",
     [
       "version"
     ],
     " återställdes."
   ],
   "b0e78051d0f50f7d": [
-    "Uppdateringen till t3@",
+    "Uppdateringen till n1code@",
     [
       "version"
     ],
@@ -13746,7 +13746,7 @@
     "."
   ],
   "a3bb3a0a88263cca": [
-    "Återansluten med t3@",
+    "Återansluten med n1code@",
     [
       "version"
     ],
@@ -13775,10 +13775,10 @@
     [
       "serverLabel"
     ],
-    " och starta sedan om t3 med dina vanliga alternativ."
+    " och starta sedan om n1 med dina vanliga alternativ."
   ],
   "966bdcf0e0beaf09": [
-    "Stoppa t3 på ",
+    "Stoppa n1 på ",
     [
       "serverLabel"
     ],
@@ -13786,7 +13786,7 @@
     [
       "command"
     ],
-    "` med samma underkommando och alternativ. Det här uppdaterar inte ett installerat t3-kommando."
+    "` med samma underkommando och alternativ. Det här uppdaterar inte ett installerat n1-kommando."
   ],
   "bb3c0629dd10fa7b": "Kunde inte kopiera uppdateringskommandot",
   "45ef29e40d65f911": [
@@ -16214,8 +16214,8 @@
   "1b97c33e42a717f1": "Utkastets miljö är inte tillgänglig för att städa transkriptionen.",
   "1db011556ef33d67": "Den ursprungliga transkriptionen lades till.",
   "6efe47ed9a984825": "Det gick inte att städa transkriptionen",
-  "148bdf408bc16284": "Kommandot t3 är inte tillgängligt.",
-  "1fd1fd941607f813": "Det gick inte att läsa in statusen för kommandot t3.",
+  "148bdf408bc16284": "Kommandot n1 är inte tillgängligt.",
+  "1fd1fd941607f813": "Det gick inte att läsa in statusen för kommandot n1.",
   "9b0bc9933df21dd0": "Skrivbordsappens nätverksåtkomst är inte tillgänglig.",
   "cd762e21e23327b2": "Det gick inte att läsa in skrivbordsserverns exponeringsstatus.",
   "fdc822182cb2f080": "Det gick inte att läsa in skrivbordsappens annonserade slutpunkter.",
@@ -16395,7 +16395,7 @@
     {
       "t": "code",
       "i": 1,
-      "c": "t3 auth pairing create"
+      "c": "n1 auth pairing create"
     },
     " på den här datorn."
   ],
@@ -20798,7 +20798,7 @@
   "c246e33dafd359cc": "Lägg till",
   "6e9c8c936d00accd": "Auktoriseringsbegäran",
   "574d77de110f6229": "Den här anslutningslänken är ofullständig",
-  "44a4ac4b96c80f53": "Länken saknar sin auktoriseringsbegäran. Kör `t3 connect` igen i terminalen och öppna den nyutskrivna URL:en.",
+  "44a4ac4b96c80f53": "Länken saknar sin auktoriseringsbegäran. Kör `n1 connect` igen i terminalen och öppna den nyutskrivna URL:en.",
   "07f8d431b51259fc": "Auktorisering i webbläsaren",
   "4875506ed308b0d1": "Ansluter din terminal",
   "ba4736db76302306": "Redirecting to authorize N1 Connect for your CLI…",
@@ -22992,7 +22992,7 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "n1"
     },
     "."
   ],
@@ -23001,7 +23001,7 @@
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "n1"
     },
     " från valfri terminal. Lägger till en rad i",
     " ",
@@ -26565,17 +26565,17 @@
       "v": "v"
     }
   ],
-  "e2965944edd98775": "Kunde inte installera t3",
-  "53d25c6a8148e181": "Kunde inte ta bort t3",
-  "c5e4d388ae5d901d": "Kunde inte lägga till t3 i PATH",
+  "e2965944edd98775": "Kunde inte installera n1",
+  "53d25c6a8148e181": "Kunde inte ta bort n1",
+  "c5e4d388ae5d901d": "Kunde inte lägga till n1 i PATH",
   "dea053c99c247cb2": [
-    "En annan t3 i ",
+    "En annan n1 i ",
     [
       "path"
     ],
     " körs först i en ny terminal. Ta bort den för att använda N1 Codes."
   ],
-  "ab3e41ea5650fe70": "Kör N1 Codes CLI som `t3` från valfri terminal.",
+  "ab3e41ea5650fe70": "Kör N1 Codes CLI som `n1` från valfri terminal.",
   "497204e7b2dfae2d": [
     "Installerad i ",
     [
@@ -26606,7 +26606,7 @@
     [
       "path"
     ],
-    ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `t3`."
+    ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `n1`."
   ],
   "9fcba6ab75be131d": "Ta bort",
   "5a7141d30e272792": "Installera",
@@ -32660,7 +32660,7 @@
   "4a586e2689f2d497": "om sök efter uppdateringar ladda ner installera uppgradera version",
   "22ebda96e6e5d30b": "Uppdateringsspår",
   "44d8a71d6a8af6ff": "versionskanal stabil latest nightly förhandsversion",
-  "57e546f4a6e5972e": "Kommandot t3",
+  "57e546f4a6e5972e": "Kommandot n1",
   "53950e7deed2d40e": "cli terminal skal sökväg installera kommandorad",
   "91b2507cf21becbe": "Mobilapp",
   "9fd00997254ee3c0": "telefon surfplatta iPhone iPad iOS Android App Store Google Play QR",

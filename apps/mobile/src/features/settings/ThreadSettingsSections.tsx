@@ -59,7 +59,7 @@ export function SettingsLabsRouteScreen() {
           icon="bolt.circle"
           capability="fastWorktreeCheckout"
           setting="fastWorktreeCheckout"
-          description={gt`On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
+          description={gt`On a Mac, clone new worktrees from a checkout cached in the N1 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
         />
         <AgentFeedbackSection />
       </ScrollView>
@@ -263,7 +263,7 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly label: string;
   readonly description: string;
 }> = [
-  { mode: "off", label: msg("Off"), description: msg("Agents send no feedback to the T3 team.") },
+  { mode: "off", label: msg("Off"), description: msg("Agents send no feedback to the N1 team.") },
   {
     mode: "on-request",
     label: msg("When I ask"),
@@ -331,7 +331,7 @@ function AgentFeedbackSection() {
       })}
       <Text className="px-2 text-sm text-foreground-muted">
         <T>
-          Reports go to the T3 team. A report you ask for is shown to you first in a card, with an
+          Reports go to the N1 team. A report you ask for is shown to you first in a card, with an
           outline of recent turns. Turn on Include the conversation there to add the messages of the
           turns the report is about.
         </T>

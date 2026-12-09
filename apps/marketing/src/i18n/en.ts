@@ -79,7 +79,7 @@ export const en = {
   download: {
     title: "Download N1 Code for macOS, Windows, and Linux | N1 Code",
     description:
-      "Download the official N1 Code desktop app for macOS, Windows, or Linux, or get the iOS and Android apps. t3.codes is the only official download site.",
+      "Download the official N1 Code desktop app for macOS, Windows, or Linux, or get the iOS and Android apps.",
     breadcrumb: "Download",
     heading: "Download N1 Code",
     channelLabel: "Release channel",

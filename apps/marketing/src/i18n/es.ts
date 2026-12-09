@@ -80,7 +80,7 @@ export const es: Messages = {
   download: {
     title: "Descarga N1 Code para macOS, Windows y Linux | N1 Code",
     description:
-      "Descarga la app oficial de escritorio de N1 Code para macOS, Windows o Linux, o consigue las apps para iOS y Android. t3.codes es el único sitio oficial de descarga.",
+      "Descarga la app oficial de escritorio de N1 Code para macOS, Windows o Linux, o consigue las apps para iOS y Android.",
     breadcrumb: "Descargar",
     heading: "Descargar N1 Code",
     channelLabel: "Canal de versiones",

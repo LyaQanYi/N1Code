@@ -5851,7 +5851,7 @@
     [
       "host"
     ],
-    ", vérifiez Paramètres > Partage et accès ou exécutez `t3 connect status`."
+    ", vérifiez Paramètres > Partage et accès ou exécutez `n1 connect status`."
   ],
   "ff42d21a4652d2f7": "Connectez cet appareil à Internet. N1 Code se reconnecte tout seul.",
   "7f137f9d3268eeb9": "Patientez un instant. N1 Code réessaie tout seul.",
@@ -5875,7 +5875,7 @@
     ", ouvrez Paramètres > Partage et accès et approuvez cet appareil."
   ],
   "f3e316ff9ac84c8f": [
-    "Ou exécutez `t3 auth connect-device approve ",
+    "Ou exécutez `n1 auth connect-device approve ",
     [
       "code"
     ],
@@ -7116,14 +7116,14 @@
     " n’est pas connecté."
   ],
   "90164b8a5bf68c9f": [
-    "Impossible de confirmer que le serveur a redémarré sur t3@",
+    "Impossible de confirmer que le serveur a redémarré sur n1code@",
     [
       "version"
     ],
     ". Reconnectez-vous pour vérifier le résultat de la mise à jour."
   ],
   "0c081aa150cccda2": [
-    "La mise à jour t3@",
+    "La mise à jour n1code@",
     [
       "version"
     ],
@@ -7131,21 +7131,21 @@
   ],
   "a21dc78925a16ea3": "L’app de bureau a repris sans installer la mise à jour préparée.",
   "a39fc2719a7760d6": [
-    "La mise à jour t3@",
+    "La mise à jour n1code@",
     [
       "version"
     ],
     " a été validée."
   ],
   "94a4108f41bb9fa7": [
-    "La mise à jour t3@",
+    "La mise à jour n1code@",
     [
       "version"
     ],
     " a été annulée."
   ],
   "b0e78051d0f50f7d": [
-    "La mise à jour t3@",
+    "La mise à jour n1code@",
     [
       "version"
     ],
@@ -13636,7 +13636,7 @@
     "."
   ],
   "a3bb3a0a88263cca": [
-    "Reconnecté sur t3@",
+    "Reconnecté sur n1code@",
     [
       "version"
     ],
@@ -13665,10 +13665,10 @@
     [
       "serverLabel"
     ],
-    ", puis redémarrez t3 avec vos options habituelles."
+    ", puis redémarrez n1 avec vos options habituelles."
   ],
   "966bdcf0e0beaf09": [
-    "Arrêtez t3 sur ",
+    "Arrêtez n1 sur ",
     [
       "serverLabel"
     ],
@@ -13676,7 +13676,7 @@
     [
       "command"
     ],
-    "` en utilisant la même sous-commande et les mêmes options. Cela ne met pas à jour une commande t3 installée."
+    "` en utilisant la même sous-commande et les mêmes options. Cela ne met pas à jour une commande n1 installée."
   ],
   "bb3c0629dd10fa7b": "Impossible de copier la commande de mise à jour",
   "45ef29e40d65f911": [
@@ -16090,8 +16090,8 @@
   "1b97c33e42a717f1": "L’environnement du brouillon n’est pas disponible pour nettoyer la transcription.",
   "1db011556ef33d67": "La transcription d’origine a été ajoutée.",
   "6efe47ed9a984825": "Échec du nettoyage de la transcription",
-  "148bdf408bc16284": "La commande t3 n’est pas disponible.",
-  "1fd1fd941607f813": "Échec du chargement de l’état de la commande t3.",
+  "148bdf408bc16284": "La commande n1 n’est pas disponible.",
+  "1fd1fd941607f813": "Échec du chargement de l’état de la commande n1.",
   "9b0bc9933df21dd0": "L’accès réseau de l’app desktop n’est pas disponible.",
   "cd762e21e23327b2": "Échec du chargement de l’état d’exposition du serveur desktop.",
   "fdc822182cb2f080": "Échec du chargement des points de terminaison desktop annoncés.",
@@ -16271,7 +16271,7 @@
     {
       "t": "code",
       "i": 1,
-      "c": "t3 auth pairing create"
+      "c": "n1 auth pairing create"
     },
     " sur cette machine."
   ],
@@ -20667,7 +20667,7 @@
   "c246e33dafd359cc": "Ajouter",
   "6e9c8c936d00accd": "Demande d’autorisation",
   "574d77de110f6229": "Ce lien de connexion est incomplet",
-  "44a4ac4b96c80f53": "Il manque la demande d’autorisation dans le lien. Relancez `t3 connect` dans votre terminal et ouvrez l’URL qui vient d’être affichée.",
+  "44a4ac4b96c80f53": "Il manque la demande d’autorisation dans le lien. Relancez `n1 connect` dans votre terminal et ouvrez l’URL qui vient d’être affichée.",
   "07f8d431b51259fc": "Autorisation dans le navigateur",
   "4875506ed308b0d1": "Connexion de votre terminal",
   "ba4736db76302306": "Redirecting to authorize N1 Connect for your CLI…",
@@ -22853,7 +22853,7 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "n1"
     },
     "."
   ],
@@ -22862,7 +22862,7 @@
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "n1"
     },
     " depuis n’importe quel terminal. Ajoute une ligne à",
     " ",
@@ -26418,17 +26418,17 @@
       "v": "v"
     }
   ],
-  "e2965944edd98775": "Impossible d’installer t3",
-  "53d25c6a8148e181": "Impossible de supprimer t3",
-  "c5e4d388ae5d901d": "Impossible d’ajouter t3 au PATH",
+  "e2965944edd98775": "Impossible d’installer n1",
+  "53d25c6a8148e181": "Impossible de supprimer n1",
+  "c5e4d388ae5d901d": "Impossible d’ajouter n1 au PATH",
   "dea053c99c247cb2": [
-    "Un autre t3 situé à ",
+    "Un autre n1 situé à ",
     [
       "path"
     ],
     " passe en premier dans un nouveau terminal. Supprimez-le pour utiliser celui de N1 Code."
   ],
-  "ab3e41ea5650fe70": "Exécutez la CLI de N1 Code sous le nom `t3` depuis n’importe quel terminal.",
+  "ab3e41ea5650fe70": "Exécutez la CLI de N1 Code sous le nom `n1` depuis n’importe quel terminal.",
   "497204e7b2dfae2d": [
     "Installé dans ",
     [
@@ -26459,7 +26459,7 @@
     [
       "path"
     ],
-    ", qui n’est pas encore dans votre PATH. Ajoutez son dossier à votre PATH pour exécuter `t3`."
+    ", qui n’est pas encore dans votre PATH. Ajoutez son dossier à votre PATH pour exécuter `n1`."
   ],
   "9fcba6ab75be131d": "Supprimer",
   "5a7141d30e272792": "Installer",
@@ -32515,7 +32515,7 @@
   "4a586e2689f2d497": "à propos rechercher des mises à jour télécharger installer mettre à niveau version",
   "22ebda96e6e5d30b": "Canal de mise à jour",
   "44d8a71d6a8af6ff": "canal de publication stable latest nightly préversion",
-  "57e546f4a6e5972e": "Commande t3",
+  "57e546f4a6e5972e": "Commande n1",
   "53950e7deed2d40e": "cli terminal shell chemin installer ligne de commande",
   "91b2507cf21becbe": "App mobile",
   "9fd00997254ee3c0": "téléphone tablette iPhone iPad iOS Android App Store Google Play QR",

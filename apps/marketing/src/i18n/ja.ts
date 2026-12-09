@@ -83,7 +83,7 @@ export const ja: Messages = {
   download: {
     title: "N1 Code をダウンロード（macOS、Windows、Linux）| N1 Code",
     description:
-      "公式の N1 Code デスクトップアプリ（macOS、Windows、Linux）や、iOS・Android アプリをダウンロードできます。公式のダウンロードサイトは t3.codes だけです。",
+      "公式の N1 Code デスクトップアプリ（macOS、Windows、Linux）や、iOS・Android アプリをダウンロードできます。",
     breadcrumb: "ダウンロード",
     heading: "N1 Code をダウンロード",
     channelLabel: "リリースチャンネル",

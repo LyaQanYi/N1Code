@@ -9356,7 +9356,7 @@
     [
       "host"
     ],
-    " sprawdź Ustawienia > Udostępnianie i dostęp albo uruchom `t3 connect status`."
+    " sprawdź Ustawienia > Udostępnianie i dostęp albo uruchom `n1 connect status`."
   ],
   "ff42d21a4652d2f7": "Połącz to urządzenie z internetem. N1 Code połączy się ponownie samodzielnie.",
   "7f137f9d3268eeb9": "Odczekaj chwilę. N1 Code spróbuje ponownie samodzielnie.",
@@ -9380,7 +9380,7 @@
     " otwórz Ustawienia > Udostępnianie i dostęp i zatwierdź to urządzenie."
   ],
   "f3e316ff9ac84c8f": [
-    "Albo uruchom `t3 auth connect-device approve ",
+    "Albo uruchom `n1 auth connect-device approve ",
     [
       "code"
     ],
@@ -10711,14 +10711,14 @@
     " nie jest połączone."
   ],
   "90164b8a5bf68c9f": [
-    "Nie udało się potwierdzić, że serwer wznowił działanie na t3@",
+    "Nie udało się potwierdzić, że serwer wznowił działanie na n1code@",
     [
       "version"
     ],
     ". Połącz się ponownie, aby sprawdzić wynik aktualizacji."
   ],
   "0c081aa150cccda2": [
-    "Aktualizacja t3@",
+    "Aktualizacja n1code@",
     [
       "version"
     ],
@@ -10726,21 +10726,21 @@
   ],
   "a21dc78925a16ea3": "Aplikacja desktopowa wznowiła działanie bez instalowania przygotowanej aktualizacji.",
   "a39fc2719a7760d6": [
-    "Aktualizacja t3@",
+    "Aktualizacja n1code@",
     [
       "version"
     ],
     " została zcommitowana."
   ],
   "94a4108f41bb9fa7": [
-    "Aktualizacja t3@",
+    "Aktualizacja n1code@",
     [
       "version"
     ],
     " została wycofana."
   ],
   "b0e78051d0f50f7d": [
-    "Aktualizacja t3@",
+    "Aktualizacja n1code@",
     [
       "version"
     ],
@@ -17889,7 +17889,7 @@
     "."
   ],
   "a3bb3a0a88263cca": [
-    "Połączono ponownie z t3@",
+    "Połączono ponownie z n1code@",
     [
       "version"
     ],
@@ -17918,10 +17918,10 @@
     [
       "serverLabel"
     ],
-    ", a następnie uruchom ponownie t3 z Twoimi zwykłymi opcjami."
+    ", a następnie uruchom ponownie n1 z Twoimi zwykłymi opcjami."
   ],
   "966bdcf0e0beaf09": [
-    "Zatrzymaj t3 na ",
+    "Zatrzymaj n1 na ",
     [
       "serverLabel"
     ],
@@ -17929,7 +17929,7 @@
     [
       "command"
     ],
-    "` używając tego samego podpolecenia i opcji. To nie aktualizuje zainstalowanego polecenia t3."
+    "` używając tego samego podpolecenia i opcji. To nie aktualizuje zainstalowanego polecenia n1."
   ],
   "bb3c0629dd10fa7b": "Nie udało się skopiować polecenia aktualizacji",
   "45ef29e40d65f911": [
@@ -20784,8 +20784,8 @@
   "1b97c33e42a717f1": "Środowisko szkicu jest niedostępne do czyszczenia transkrypcji.",
   "1db011556ef33d67": "Oryginalna transkrypcja została dodana.",
   "6efe47ed9a984825": "Czyszczenie transkrypcji nie powiodło się",
-  "148bdf408bc16284": "Polecenie t3 jest niedostępne.",
-  "1fd1fd941607f813": "Nie udało się wczytać stanu polecenia t3.",
+  "148bdf408bc16284": "Polecenie n1 jest niedostępne.",
+  "1fd1fd941607f813": "Nie udało się wczytać stanu polecenia n1.",
   "9b0bc9933df21dd0": "Dostęp sieciowy desktopa jest niedostępny.",
   "cd762e21e23327b2": "Nie udało się wczytać stanu eksponowania serwera desktopa.",
   "fdc822182cb2f080": "Nie udało się wczytać rozgłaszanych punktów końcowych desktopa.",
@@ -20966,7 +20966,7 @@
     {
       "t": "code",
       "i": 1,
-      "c": "t3 auth pairing create"
+      "c": "n1 auth pairing create"
     },
     " na tym komputerze."
   ],
@@ -25823,7 +25823,7 @@
   "c246e33dafd359cc": "Dodaj",
   "6e9c8c936d00accd": "Prośba o autoryzację",
   "574d77de110f6229": "Ten link połączenia jest niekompletny",
-  "44a4ac4b96c80f53": "W tym linku brakuje prośby o autoryzację. Uruchom ponownie \\`t3 connect\\` w terminalu i otwórz świeżo wypisany adres URL.",
+  "44a4ac4b96c80f53": "W tym linku brakuje prośby o autoryzację. Uruchom ponownie \\`n1 connect\\` w terminalu i otwórz świeżo wypisany adres URL.",
   "07f8d431b51259fc": "Autoryzacja w przeglądarce",
   "4875506ed308b0d1": "Łączenie Twojego terminala",
   "ba4736db76302306": "Redirecting to authorize N1 Connect for your CLI…",
@@ -28322,7 +28322,7 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "n1"
     },
     "."
   ],
@@ -28331,7 +28331,7 @@
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "n1"
     },
     " z dowolnego terminala. Dodaje jedną linię do",
     " ",
@@ -32534,17 +32534,17 @@
       "v": "v"
     }
   ],
-  "e2965944edd98775": "Nie udało się zainstalować t3",
-  "53d25c6a8148e181": "Nie udało się usunąć t3",
-  "c5e4d388ae5d901d": "Nie udało się dodać t3 do PATH",
+  "e2965944edd98775": "Nie udało się zainstalować n1",
+  "53d25c6a8148e181": "Nie udało się usunąć n1",
+  "c5e4d388ae5d901d": "Nie udało się dodać n1 do PATH",
   "dea053c99c247cb2": [
-    "Inne t3 w ",
+    "Inne n1 w ",
     [
       "path"
     ],
     " uruchamia się pierwsze w nowym terminalu. Usuń je, aby korzystać z wersji N1 Code."
   ],
-  "ab3e41ea5650fe70": "Uruchamiaj CLI N1 Code jako `t3` z dowolnego terminala.",
+  "ab3e41ea5650fe70": "Uruchamiaj CLI N1 Code jako `n1` z dowolnego terminala.",
   "497204e7b2dfae2d": [
     "Zainstalowano w ",
     [
@@ -32575,7 +32575,7 @@
     [
       "path"
     ],
-    ", ale ten katalog nie jest jeszcze w Twoim PATH. Dodaj jego folder do PATH, aby uruchamiać `t3`."
+    ", ale ten katalog nie jest jeszcze w Twoim PATH. Dodaj jego folder do PATH, aby uruchamiać `n1`."
   ],
   "9fcba6ab75be131d": "Usuń",
   "5a7141d30e272792": "Zainstaluj",
@@ -38981,7 +38981,7 @@
   "4a586e2689f2d497": "o programie sprawdź aktualizacje pobierz zainstaluj uaktualnij wydanie",
   "22ebda96e6e5d30b": "Kanał aktualizacji",
   "44d8a71d6a8af6ff": "kanał wydań stable najnowszy nightly przedpremierowy",
-  "57e546f4a6e5972e": "komenda t3",
+  "57e546f4a6e5972e": "komenda n1",
   "53950e7deed2d40e": "cli terminal shell ścieżka instalacja wiersz poleceń",
   "91b2507cf21becbe": "Aplikacja mobilna",
   "9fd00997254ee3c0": "telefon tablet iPhone iPad iOS Android App Store Google Play QR",

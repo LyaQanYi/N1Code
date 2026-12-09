@@ -5750,7 +5750,7 @@
     [
       "host"
     ],
-    " verwendet eine ältere T3-Code-Version"
+    " verwendet eine ältere N1-Code-Version"
   ],
   "1264a8595d7f54c0": "Die Uhr dieses Geräts geht falsch",
   "0150904014a6be11": [
@@ -5857,7 +5857,7 @@
     [
       "host"
     ],
-    " Einstellungen > Freigabe & Zugriff oder führe `t3 connect status` aus."
+    " Einstellungen > Freigabe & Zugriff oder führe `n1 connect status` aus."
   ],
   "ff42d21a4652d2f7": "Verbinde dieses Gerät mit dem Internet. N1 Code verbindet sich von selbst neu.",
   "7f137f9d3268eeb9": "Warte einen Moment. N1 Code versucht es von selbst erneut.",
@@ -5881,7 +5881,7 @@
     " verbunden ist, Einstellungen > Freigabe & Zugriff und genehmige dieses Gerät."
   ],
   "f3e316ff9ac84c8f": [
-    "Oder führe `t3 auth connect-device approve ",
+    "Oder führe `n1 auth connect-device approve ",
     [
       "code"
     ],
@@ -6102,7 +6102,7 @@
     [
       "host"
     ],
-    " ist nicht mit einer kompatiblen T3-Code-Version zurückgekommen."
+    " ist nicht mit einer kompatiblen N1-Code-Version zurückgekommen."
   ],
   "967e098b5f1cd486": "Verfügbar",
   "7ca97056e5a14fad": "Offline",
@@ -7124,14 +7124,14 @@
     " ist nicht verbunden."
   ],
   "90164b8a5bf68c9f": [
-    "Es konnte nicht bestätigt werden, dass der Server mit t3@",
+    "Es konnte nicht bestätigt werden, dass der Server mit n1code@",
     [
       "version"
     ],
     " weiterläuft. Verbinde dich erneut, um das Ergebnis des Updates zu prüfen."
   ],
   "0c081aa150cccda2": [
-    "Das Update auf t3@",
+    "Das Update auf n1code@",
     [
       "version"
     ],
@@ -7139,21 +7139,21 @@
   ],
   "a21dc78925a16ea3": "Die Desktop-App wurde fortgesetzt, ohne das vorbereitete Update zu installieren.",
   "a39fc2719a7760d6": [
-    "Das Update auf t3@",
+    "Das Update auf n1code@",
     [
       "version"
     ],
     " wurde übernommen."
   ],
   "94a4108f41bb9fa7": [
-    "Das Update auf t3@",
+    "Das Update auf n1code@",
     [
       "version"
     ],
     " wurde zurückgerollt."
   ],
   "b0e78051d0f50f7d": [
-    "Das Update auf t3@",
+    "Das Update auf n1code@",
     [
       "version"
     ],
@@ -11318,7 +11318,7 @@
   ],
   "33097b99f6ffff3b": "Die Datei ist auf diesem Computer nicht verfügbar.",
   "5e082ee6394012c0": "Datei kann nicht gezogen werden",
-  "ea56fd7dd4f33c5a": "Versionskonflikt. Bringe Client und Server auf dieselbe T3-Code-Version.",
+  "ea56fd7dd4f33c5a": "Versionskonflikt. Bringe Client und Server auf dieselbe N1-Code-Version.",
   "5a9071da109c45cb": "Diese Design-Datei ist kein gültiges JSON.",
   "891e0ec4c7b45484": "VS-Code-Design",
   "a7bcc4ed3e4e3383": "Dieses VS-Code-Design hat keine Farbe „editor.background“, daher lässt sich keine Palette daraus erstellen.",
@@ -11914,7 +11914,7 @@
   "a3bf0c85c10be78d": "Nebenchats können keine Nebenchats starten.",
   "809d0e3585ae77f9": "Subagenten-Threads können keine Nebenchats starten.",
   "2bf8fbd744403f7e": "Nebenchats sind noch nicht bereit. Versuche es gleich noch einmal.",
-  "fd124cbd9764def2": "Aktualisiere den T3-Code-Server dieser Umgebung, um Nebenchats zu nutzen.",
+  "fd124cbd9764def2": "Aktualisiere den N1-Code-Server dieser Umgebung, um Nebenchats zu nutzen.",
   "04c97ae61f290b83": "Nebenchats sind nach der ersten Nachricht verfügbar.",
   "48b6684ebd5e0190": "Verfügbar, sobald der Worktree des Threads eingerichtet ist.",
   "f8abce94738017ae": "Kontext konnte nicht komprimiert werden.",
@@ -12533,7 +12533,7 @@
       "label"
     ]
   ],
-  "d9868f556e4a7002": "T3-Code-Umgebung",
+  "d9868f556e4a7002": "N1-Code-Umgebung",
   "6f06b922ea9c03e7": "Rechner nicht in dieser App",
   "ad68fc61081a248e": "Cloud-VM",
   "4d1054ac404cc03d": "Linux/WSL",
@@ -13504,7 +13504,7 @@
   ],
   "95edd468c7119d8f": "Ansicht konnte nicht wieder geöffnet werden",
   "158a785cabe10dda": "Arbeitsbereichspanel",
-  "d3e99a9adf1ee3ae": "Browservorschauen sind nur in der T3-Code-Desktop-App verfügbar.",
+  "d3e99a9adf1ee3ae": "Browservorschauen sind nur in der N1-Code-Desktop-App verfügbar.",
   "0391227db64b87f9": "Terminals sind nur aus einem Projekt-Thread verfügbar.",
   "102c7f0fb471514a": "Dateien sind nur verfügbar, wenn ein Projekt geöffnet ist.",
   "f50dec606ae09c8d": "Diffs sind nur für Server-Threads in Git-Repositorys verfügbar.",
@@ -13671,7 +13671,7 @@
     " neu gestartet."
   ],
   "a3bb3a0a88263cca": [
-    "Mit t3@",
+    "Mit n1code@",
     [
       "version"
     ],
@@ -13682,7 +13682,7 @@
   "d301890d58e8e79d": "Die Zwischenablage-API ist beim Kopieren des Neustart-Befehls nicht verfügbar.",
   "2bf4d5fc40e2f0fa": "Der Neustart-Befehl konnte nicht in die Zwischenablage kopiert werden.",
   "cd606994dca25136": [
-    "Die T3-Code-Desktop-Apps auf ",
+    "Die N1-Code-Desktop-Apps auf ",
     [
       "servers"
     ],
@@ -13700,10 +13700,10 @@
     [
       "serverLabel"
     ],
-    " aus und starte t3 dann mit deinen üblichen Optionen neu."
+    " aus und starte n1 dann mit deinen üblichen Optionen neu."
   ],
   "966bdcf0e0beaf09": [
-    "Stoppe t3 auf ",
+    "Stoppe n1 auf ",
     [
       "serverLabel"
     ],
@@ -13711,11 +13711,11 @@
     [
       "command"
     ],
-    "` und demselben Unterbefehl und denselben Optionen neu. Ein installierter t3-Befehl wird dadurch nicht aktualisiert."
+    "` und demselben Unterbefehl und denselben Optionen neu. Ein installierter n1-Befehl wird dadurch nicht aktualisiert."
   ],
   "bb3c0629dd10fa7b": "Update-Befehl konnte nicht kopiert werden",
   "45ef29e40d65f911": [
-    "Die T3-Code-Desktop-App aktualisieren, auf der ",
+    "Die N1-Code-Desktop-App aktualisieren, auf der ",
     [
       "serverLabel"
     ],
@@ -16191,8 +16191,8 @@
   "1b97c33e42a717f1": "Die Umgebung des Entwurfs ist für die Transkriptbereinigung nicht verfügbar.",
   "1db011556ef33d67": "Das ursprüngliche Transkript wurde eingefügt.",
   "6efe47ed9a984825": "Transkriptbereinigung fehlgeschlagen",
-  "148bdf408bc16284": "Der t3-Befehl ist nicht verfügbar.",
-  "1fd1fd941607f813": "Der Status des t3-Befehls konnte nicht geladen werden.",
+  "148bdf408bc16284": "Der n1-Befehl ist nicht verfügbar.",
+  "1fd1fd941607f813": "Der Status des n1-Befehls konnte nicht geladen werden.",
   "9b0bc9933df21dd0": "Netzwerkzugriff des Desktops ist nicht verfügbar.",
   "cd762e21e23327b2": "Der Freigabestatus des Desktop-Servers konnte nicht geladen werden.",
   "fdc822182cb2f080": "Die angebotenen Desktop-Endpunkte konnten nicht geladen werden.",
@@ -16372,7 +16372,7 @@
     {
       "t": "code",
       "i": 1,
-      "c": "t3 auth pairing create"
+      "c": "n1 auth pairing create"
     },
     " auf diesem Rechner."
   ],
@@ -18275,9 +18275,9 @@
   "ded43a280aed9f20": "Thread öffnen",
   "7635dd64bbbe10ec": "Automatisierung öffnen",
   "6f0e108a57a89d78": "Pull Requests nicht verfügbar",
-  "b5260b1e24e4c79d": "Aktualisiere den T3-Code-Server dieser Umgebung, um Pull Requests zu durchsuchen.",
+  "b5260b1e24e4c79d": "Aktualisiere den N1-Code-Server dieser Umgebung, um Pull Requests zu durchsuchen.",
   "9d4dd7d1d3c2c1bf": "Issues nicht verfügbar",
-  "32d3095cfdc68b2b": "Aktualisiere den T3-Code-Server dieser Umgebung, um Issues zu durchsuchen.",
+  "32d3095cfdc68b2b": "Aktualisiere den N1-Code-Server dieser Umgebung, um Issues zu durchsuchen.",
   "d11234c744676a1e": [
     [
       "label"
@@ -20817,7 +20817,7 @@
   "c246e33dafd359cc": "Hinzufügen",
   "6e9c8c936d00accd": "Autorisierungsanfrage",
   "574d77de110f6229": "Dieser Verbindungslink ist unvollständig",
-  "44a4ac4b96c80f53": "Dem Link fehlt die Autorisierungsanfrage. Führe `t3 connect` in deinem Terminal erneut aus und öffne die neu ausgegebene URL.",
+  "44a4ac4b96c80f53": "Dem Link fehlt die Autorisierungsanfrage. Führe `n1 connect` in deinem Terminal erneut aus und öffne die neu ausgegebene URL.",
   "07f8d431b51259fc": "Browser-Autorisierung",
   "4875506ed308b0d1": "Dein Terminal wird verbunden",
   "ba4736db76302306": "Redirecting to authorize N1 Connect for your CLI…",
@@ -22807,7 +22807,7 @@
     ]
   ],
   "37594e7aadec2c39": "Smartphone",
-  "628e6554ec761fc9": "T3-Code-App für iPhone und Android",
+  "628e6554ec761fc9": "N1-Code-App für iPhone und Android",
   "90f0b2599ccf9174": "Check N1 Connect",
   "0e415aaefa1cc477": "N1 Connect is on, but the app cannot reach this computer.",
   "2a87380f9cfca8b4": "Angemeldet. Gib diesen Computer frei, damit die App ihn erreichen kann.",
@@ -23009,7 +23009,7 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "n1"
     },
     " zu verwenden."
   ],
@@ -23018,7 +23018,7 @@
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "n1"
     },
     " in jedem Terminal. Fügt eine Zeile zu",
     " ",
@@ -23080,7 +23080,7 @@
   ],
   "ea8745cfdf25286d": "Cookies löschen",
   "2f7b5572591cd41e": "Cache leeren",
-  "60f17e373ce846a3": "Die Vorschau ist nur in der T3-Code-Desktop-App verfügbar.",
+  "60f17e373ce846a3": "Die Vorschau ist nur in der N1-Code-Desktop-App verfügbar.",
   "4c3c081c81a78125": "Kopple diesen Client erneut mit Vorschauzugriff, um Browservorschauen zu steuern.",
   "62b5ae473fdf126c": [
     [
@@ -23160,7 +23160,7 @@
   "b0a1af4e89b4e8f3": "Das ausgewählte Element konnte nicht erfasst werden",
   "41ac21fdaa637d6d": "Die Anmerkung wurde ohne Screenshot behalten.",
   "9549a160004549ab": "Die Seite wurde nicht geladen. Auswählen ist erst möglich, wenn die Seite gerendert ist",
-  "57f0c499c64def5d": "Dieser Tab ist in der T3-Code-Desktop-App geöffnet.",
+  "57f0c499c64def5d": "Dieser Tab ist in der N1-Code-Desktop-App geöffnet.",
   "f106196e1bc1a00a": "Vorschau kann nicht ausgelagert werden",
   "0e3e43dd1a4b9723": "Schwebende Browservorschau",
   "8e68e7854bab1b9f": "Ausgelagerte Vorschau schließen",
@@ -25323,7 +25323,7 @@
   "a29603c0eaad2794": "Pull Requests durchsuchen oder label:bug",
   "15ee8bc75c1646fe": "Wähle zuerst einen Pull Request",
   "73b5306b70c02abc": "Pull Requests werden geladen…",
-  "b4abf907c32dc7ef": "Aktualisiere deine T3-Code-Server, um Pull Requests zu durchsuchen.",
+  "b4abf907c32dc7ef": "Aktualisiere deine N1-Code-Server, um Pull Requests zu durchsuchen.",
   "afacf4f25b6a2a2a": [
     [
       "error"
@@ -26585,17 +26585,17 @@
       "v": "v"
     }
   ],
-  "e2965944edd98775": "t3 konnte nicht installiert werden",
-  "53d25c6a8148e181": "t3 konnte nicht entfernt werden",
-  "c5e4d388ae5d901d": "t3 konnte nicht zu PATH hinzugefügt werden",
+  "e2965944edd98775": "n1 konnte nicht installiert werden",
+  "53d25c6a8148e181": "n1 konnte nicht entfernt werden",
+  "c5e4d388ae5d901d": "n1 konnte nicht zu PATH hinzugefügt werden",
   "dea053c99c247cb2": [
-    "Ein anderes t3 unter ",
+    "Ein anderes n1 unter ",
     [
       "path"
     ],
     " wird in einem neuen Terminal zuerst ausgeführt. Entferne es, um das von N1 Code zu verwenden."
   ],
-  "ab3e41ea5650fe70": "Die CLI von N1 Code als `t3` in jedem Terminal ausführen.",
+  "ab3e41ea5650fe70": "Die CLI von N1 Code als `n1` in jedem Terminal ausführen.",
   "497204e7b2dfae2d": [
     "Installiert unter ",
     [
@@ -26626,7 +26626,7 @@
     [
       "path"
     ],
-    ", das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `t3` auszuführen."
+    ", das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `n1` auszuführen."
   ],
   "9fcba6ab75be131d": "Entfernen",
   "5a7141d30e272792": "Installieren",
@@ -31375,7 +31375,7 @@
   "2d5c2ae988aab0e2": "Diese Design-Datei ist ungültig.",
   "e0dba26c06830eb7": "Dateien auswählen",
   "7a0519cb192a9918": "Wird gelesen…",
-  "0a7ae48d8aa467e5": "T3-Code- oder VS-Code-.json-Dateien hier ablegen",
+  "0a7ae48d8aa467e5": "N1-Code- oder VS-Code-.json-Dateien hier ablegen",
   "d9b33fc9ec6e71e5": "Design hinzufügen",
   "bd980445dcea2bc1": "oder eine Datei importieren",
   "00980f2deaad3a4c": "Design-JSON",
@@ -32672,7 +32672,7 @@
   "4a586e2689f2d497": "info nach updates suchen herunterladen installieren upgrade version",
   "22ebda96e6e5d30b": "Update-Kanal",
   "44d8a71d6a8af6ff": "release-kanal stabil latest nightly vorabversion",
-  "57e546f4a6e5972e": "t3-Befehl",
+  "57e546f4a6e5972e": "n1-Befehl",
   "53950e7deed2d40e": "cli terminal shell pfad installieren kommandozeile",
   "91b2507cf21becbe": "Mobile App",
   "9fd00997254ee3c0": "telefon tablet iPhone iPad iOS Android App Store Google Play QR",
@@ -32811,7 +32811,7 @@
   ],
   "2fbd421139ce3c29": "Zurück",
   "c4828c33d09ed09c": "Vorwärts",
-  "ceb07198248a422b": "T3-Code-Startseite",
+  "ceb07198248a422b": "N1-Code-Startseite",
   "aba2fe3ecdb4e1ed": [
     [
       "count",

@@ -83,7 +83,7 @@ export const de: Messages = {
   download: {
     title: "N1 Code für macOS, Windows und Linux herunterladen | N1 Code",
     description:
-      "Lade die offizielle Desktop-App von N1 Code für macOS, Windows oder Linux herunter, oder hol dir die Apps für iOS und Android. t3.codes ist die einzige offizielle Download-Seite.",
+      "Lade die offizielle Desktop-App von N1 Code für macOS, Windows oder Linux herunter, oder hol dir die Apps für iOS und Android.",
     breadcrumb: "Download",
     heading: "N1 Code herunterladen",
     channelLabel: "Release-Kanal",

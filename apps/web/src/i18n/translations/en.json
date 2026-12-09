@@ -5943,7 +5943,7 @@
     [
       "host"
     ],
-    ", check Settings > Sharing & access or run `t3 connect status`."
+    ", check Settings > Sharing & access or run `n1 connect status`."
   ],
   "ff42d21a4652d2f7": "Connect this device to the internet. N1 Code reconnects on its own.",
   "7f137f9d3268eeb9": "Wait a moment. N1 Code retries on its own.",
@@ -5967,7 +5967,7 @@
     ", open Settings > Sharing & access and approve this device."
   ],
   "f3e316ff9ac84c8f": [
-    "Or run `t3 auth connect-device approve ",
+    "Or run `n1 auth connect-device approve ",
     [
       "code"
     ],
@@ -7207,14 +7207,14 @@
     " is not connected."
   ],
   "90164b8a5bf68c9f": [
-    "Could not confirm that the server resumed on t3@",
+    "Could not confirm that the server resumed on n1code@",
     [
       "version"
     ],
     ". Reconnect to check the update outcome."
   ],
   "0c081aa150cccda2": [
-    "The t3@",
+    "The n1code@",
     [
       "version"
     ],
@@ -7222,21 +7222,21 @@
   ],
   "a21dc78925a16ea3": "The desktop app resumed without installing the prepared update.",
   "a39fc2719a7760d6": [
-    "The t3@",
+    "The n1code@",
     [
       "version"
     ],
     " update committed."
   ],
   "94a4108f41bb9fa7": [
-    "The t3@",
+    "The n1code@",
     [
       "version"
     ],
     " update rolled-back."
   ],
   "b0e78051d0f50f7d": [
-    "The t3@",
+    "The n1code@",
     [
       "version"
     ],
@@ -13760,7 +13760,7 @@
     "."
   ],
   "a3bb3a0a88263cca": [
-    "Reconnected on t3@",
+    "Reconnected on n1code@",
     [
       "version"
     ],
@@ -13789,10 +13789,10 @@
     [
       "serverLabel"
     ],
-    ", then restart t3 with your usual options."
+    ", then restart n1 with your usual options."
   ],
   "966bdcf0e0beaf09": [
-    "Stop t3 on ",
+    "Stop n1 on ",
     [
       "serverLabel"
     ],
@@ -13800,7 +13800,7 @@
     [
       "command"
     ],
-    "` using the same subcommand and options. This does not update an installed t3 command."
+    "` using the same subcommand and options. This does not update an installed n1 command."
   ],
   "bb3c0629dd10fa7b": "Could not copy update command",
   "45ef29e40d65f911": [
@@ -16229,8 +16229,8 @@
   "1b97c33e42a717f1": "The draft's environment is unavailable for transcript cleanup.",
   "1db011556ef33d67": "The original transcript was added.",
   "6efe47ed9a984825": "Transcript cleanup failed",
-  "148bdf408bc16284": "The t3 command is unavailable.",
-  "1fd1fd941607f813": "Failed to load the t3 command state.",
+  "148bdf408bc16284": "The n1 command is unavailable.",
+  "1fd1fd941607f813": "Failed to load the n1 command state.",
   "9b0bc9933df21dd0": "Desktop network access is unavailable.",
   "cd762e21e23327b2": "Failed to load desktop server exposure state.",
   "fdc822182cb2f080": "Failed to load advertised desktop endpoints.",
@@ -16410,7 +16410,7 @@
     {
       "t": "code",
       "i": 1,
-      "c": "t3 auth pairing create"
+      "c": "n1 auth pairing create"
     },
     " on this machine."
   ],
@@ -20822,7 +20822,7 @@
   "c246e33dafd359cc": "Add",
   "6e9c8c936d00accd": "Authorization request",
   "574d77de110f6229": "This connect link is incomplete",
-  "44a4ac4b96c80f53": "The link is missing its authorization request. Re-run `t3 connect` in your terminal and open the freshly printed URL.",
+  "44a4ac4b96c80f53": "The link is missing its authorization request. Re-run `n1 connect` in your terminal and open the freshly printed URL.",
   "07f8d431b51259fc": "Browser authorization",
   "4875506ed308b0d1": "Connecting your terminal",
   "ba4736db76302306": "Redirecting to authorize N1 Connect for your CLI…",
@@ -23015,7 +23015,7 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "n1"
     },
     "."
   ],
@@ -23024,7 +23024,7 @@
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "n1"
     },
     " from any terminal. Adds one line to",
     " ",
@@ -26613,17 +26613,17 @@
       "v": "v"
     }
   ],
-  "e2965944edd98775": "Could not install t3",
-  "53d25c6a8148e181": "Could not remove t3",
-  "c5e4d388ae5d901d": "Could not add t3 to PATH",
+  "e2965944edd98775": "Could not install n1",
+  "53d25c6a8148e181": "Could not remove n1",
+  "c5e4d388ae5d901d": "Could not add n1 to PATH",
   "dea053c99c247cb2": [
-    "Another t3 at ",
+    "Another n1 at ",
     [
       "path"
     ],
     " runs first in a new terminal. Remove it to use N1 Code's."
   ],
-  "ab3e41ea5650fe70": "Run N1 Code's CLI as `t3` from any terminal.",
+  "ab3e41ea5650fe70": "Run N1 Code's CLI as `n1` from any terminal.",
   "497204e7b2dfae2d": [
     "Installed at ",
     [
@@ -26654,7 +26654,7 @@
     [
       "path"
     ],
-    ", which is not on your PATH yet. Add its folder to your PATH to run `t3`."
+    ", which is not on your PATH yet. Add its folder to your PATH to run `n1`."
   ],
   "9fcba6ab75be131d": "Remove",
   "5a7141d30e272792": "Install",
@@ -32721,7 +32721,7 @@
   "4a586e2689f2d497": "about check for updates download install upgrade release",
   "22ebda96e6e5d30b": "Update track",
   "44d8a71d6a8af6ff": "release channel stable latest nightly prerelease",
-  "57e546f4a6e5972e": "t3 command",
+  "57e546f4a6e5972e": "n1 command",
   "53950e7deed2d40e": "cli terminal shell path install command line",
   "91b2507cf21becbe": "Mobile app",
   "9fd00997254ee3c0": "phone tablet iPhone iPad iOS Android App Store Google Play QR",

@@ -128,7 +128,7 @@ export const layer = Layer.effect(
                 Ref.set(
                   preflightErrorRef,
                   Option.some(
-                    "Another N1 Code server is using this distro's N1 home, or an older background service is set up for it. Stop that server or pair with it, or try `t3 update` in the distro. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI in the distro. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's N1 home to each command.",
+                    "Another N1 Code server is using this distro's N1 home, or an older background service is set up for it. Stop that server or pair with it, or try `n1 update` in the distro. If the older launcher cannot update, run `n1 service uninstall` and optionally reinstall with `n1 service install` from a current CLI in the distro. Use `npx n1code@latest` if `n1` is missing or outdated, and pass `--base-dir` with the service's N1 home to each command.",
                   ),
                 ),
               ),
