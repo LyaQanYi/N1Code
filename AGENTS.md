@@ -1,54 +1,52 @@
-# T3 Code
+# N1 Code
 
-T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
+N1 Code is a local-first, zero-telemetry GUI and multi-CLI control plane for coding agents, forked from the MIT-licensed T3 Code source code. A Node WebSocket server (`n1code` npm package, `n1` CLI command, `@n1code/*` workspace packages) wraps provider CLIs and agents (Codex, Claude Code, Cursor/Grok Build, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx, ZCode, Step Code, Qoder, Kimi Code, MiniMax Code, CodeBuddy, and ACP Registry agents) and serves web, desktop, and self-built mobile clients.
 
-You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
+You can think of N1 Code as an open-source, pure-local "bring-your-own-subscription" control plane with parallel Lead CLI orchestration (`Solo` / `Orchestrate`) and safe worktree collection/merging (`collect_and_merge`).
 
-## What makes T3 Code special?
+## What makes N1 Code special?
 
-We have over 500,000 users who love T3 Code. It's important we maintain the things they love as we continue to iterate on the product. Here's a brief list of the things we can never compromise on.
+### 1. Open, pure-local, and zero-telemetry at the core
 
-### 1. Open at the core
-
-T3 Code is truly open. We share our roadmap, we share how we think about things, and of course we share all our code. A large number of our users run forks (our MIT license covers source code only, not T3 Code's trademarks or branding; see [TRADEMARK.md](TRADEMARK.md)). We work in the open, and should strive to stay that way.
+N1 Code shares all its source code under the MIT License (preserving upstream copyright attribution and following [TRADEMARK.md](TRADEMARK.md) by replacing all user-facing branding). PostHog analytics, external OTLP exporters, Relay cloud tracing, Clerk cloud auth, and remote desktop auto-updates are removed or hard-disabled at compile time and runtime—enforced by `apps/server/src/telemetry/ZeroTelemetry.test.ts`. Do not reintroduce telemetry, cloud auth bridges, or auto-updater imports.
 
 ### 2. Performance without compromise
 
-Lots of apps have gotten bogged down with bad tech decisions and "slop". We have not, and we're proud of the performance of T3 Code. We regularly audit for performance regressions, often caused by sending too much data over websockets, css animations causing gpu spikes, lists being hard to render, and more. Make sure all changes are considerate of performance impact.
+Keep N1 Code fast and lean. Audit changes for performance regressions—excessive WebSocket payloads, GPU-pegging CSS animations, heavy list renders, and unnecessary background work. Make sure all changes are considerate of performance impact.
 
-### 3. Remote ready
+### 3. Direct remote access (LAN, Tailscale, SSH)
 
-The architecture of T3 Code's websocket layer (`t3`) enables a lot of awesome remote features. These have become core to the product. Whether users are connecting directly over their local network, using Tailscale, or leaning in fully with T3 Connect (our tunnel solution, also in this repo), we need to make sure new features are properly supported.
+The architecture of N1 Code's WebSocket server (`n1`) enables direct remote control over LAN, Tailscale HTTPS, and desktop-managed SSH. Upstream's cloud relay (`T3 Connect`) and Clerk auth are hard-disabled in pure-local builds; keep direct LAN/Tailscale/SSH remote flows working cleanly when adding features.
 
 ### 4. Multi-surface
 
-T3 Code has 3 key app surfaces: **web**, **desktop**, and **mobile**.
+N1 Code has 3 app surfaces: **web**, **desktop**, and **mobile**.
 
-**Web** is kind of two surfaces, as we have the public facing "app.t3.codes" as well as locally hosting the web app through the `t3` command. Both need to be supported by all new features where reasonable.
+**Web** is locally hosted by the `n1` server (there is no hosted `app.t3.codes` surface in this fork). New features should work across both local web and Electron desktop.
 
-**Desktop** is the main surface most users install first. It's a full Electron app that bundles the server runner as well. The desktop app can also be used as the host server, allowing remote connections from app.t3.codes or the mobile app.
+**Desktop** is the primary Electron app that bundles the server runner and can also act as a host server for remote LAN/Tailscale connections.
 
-**Mobile** is a React Native app for both iOS and Android, available on the App Store and Google Play. The mobile app allows for connecting to any T3 Code server to control work remotely.
+**Mobile** is a React Native / Nitro UI client (`apps/mobile` and `apps/mobile-nitro`) for iOS and Android, self-built from source (no App Store or Google Play distribution in this fork).
 
-## A note from Theo
+## Engineering philosophy
 
-I like ambitious ideas, simple systems, and software that feels obvious. Do not preserve complexity just because it already exists. Do not introduce machinery because it looks architecturally impressive. Understand the real constraint, then fight for the smallest model that makes the correct behavior unsurprising.
+Prefer ambitious ideas implemented with simple systems and software that feels obvious. Do not preserve complexity just because it already exists, and do not introduce machinery because it looks architecturally impressive. Understand the real constraint, then fight for the smallest model that makes the correct behavior unsurprising.
 
-Channel both "measure twice, cut once" and "yagni". Fight scope creep. Try to honor the dev's intent in both a minimal and realistic fashion.
+Channel both "measure twice, cut once" and "yagni". Fight scope creep, and honor the developer's intent in a minimal and realistic fashion.
 
-The rest of this document is meant to help you navigate the codebase and make changes effectively. Think of these instructions less as "hard rules", more as "good defaults". The developer's preferences should be able to override anything here.
+The rest of this document helps you navigate the codebase and make changes effectively. Treat these instructions as strong defaults that the developer's explicit preferences can override.
 
-Of note: Most T3 Code contributions will come from T3 Code itself, often controlled remotely. This means you should be careful about accessing data, killing dev servers, and other things that may damage the T3 Code instance that the contributor is using.
+Of note: Many N1 Code contributions are made from inside N1 Code (or another coding agent running on the same machine). Be careful about accessing data, killing dev servers, and anything else that could disrupt a live instance the contributor is using.
 
 ## Terminology
 
-- **you** = the agent reading this file. **we / us / maintainers** = Theo, Julius, and the people building T3 Code. **user** = person driving coding agents in T3 Code. **agent** = coding agent running inside T3 Code.
+- **you** = the agent reading this file. **we / us / maintainers** = the N1 Code maintainers. **user** = person driving coding agents in N1 Code. **agent** = coding agent running inside N1 Code.
 - Domain terms (environment, project, thread, turn, provider, checkpoint, etc.): [00_glossary.md](docs/internals/00_glossary.md).
 
 ## The three ways to hurt yourself
 
-1. **Killing by pattern.** Never `pkill -f`, `pgrep | kill`, or `kill` a PID you found by matching a name, path, or worktree string. Your own agent process has this worktree's path in its argv, and this machine runs several other dev servers at once. Kill only a PID you captured at spawn, or the owner of your port from `ss -H -ltnp` after confirming `/proc/<pid>/cwd` is your worktree.
-2. **Writing to the live install.** `~/.t3/userdata` is the developer's real T3 Code database, in use while you work. Reading or copying from it is fine. Never start a server against it, never open it read-write, never clean it up.
+1. **Killing by pattern.** Never `pkill -f`, `pgrep | kill`, or `kill` a PID you found by matching a name, path, or worktree string. Your own agent process has this worktree's path in its argv, and this machine runs several other dev servers at once. Kill only a PID you captured at spawn, or the owner of your port from `ss -H -ltnp` (or `lsof -i -n -P`) after confirming its working directory is your worktree.
+2. **Writing to a live install.** `~/.n1/userdata` is the developer's live N1 Code database (Phase 3.5a), and `~/.t3/userdata` is any upstream T3 Code installation on the machine—**both are strictly off-limits**. Reading or copying from a database to an isolated scratch path is fine if asked, but never start a server against `~/.n1/userdata` or `~/.t3/userdata`, never open them read-write, and never clean them up.
 3. **Baking in origins.** Never set `VITE_HTTP_URL` or `VITE_WS_URL` for dev. Dev is single-origin and Vite proxies `/api`, `/ws`, `/oauth`, and `/.well-known`. Setting them bakes localhost into the bundle and silently breaks every remote browser.
 
 ## Hit every surface
@@ -57,11 +55,11 @@ The most common defect in this repo is a change that works on the path you teste
 
 - **Entry points.** Chat view, Settings, command palette, and keybindings. Fixing one is not fixing the feature.
 - **Clients.** Web, desktop (Electron shell/IPC), and both mobile clients (`apps/mobile` React Native and `apps/mobile-nitro` Nitro UI). Shared logic lives in `packages/client-runtime`.
-- **Providers.** Every provider adapter needs a decision, even if the decision is "not supported here".
+- **Providers.** Every provider adapter needs a decision, even if the decision is "not supported here" (including the 6 fork-native providers: `provider-zcode`, `provider-step`, `provider-qoder`, `provider-kimi`, `provider-minimax`, `provider-codebuddy`).
 - **Agents.** Capabilities a user triggers should be service methods reachable by MCP tools and scheduled tasks, not inline handler code.
 - **Contracts.** Wire changes go in `packages/contracts` so server, web, mobile, and desktop follow.
 - **Reverse states.** Every way in needs a way out and a way to see it (snooze/unsnooze, close/reopen). A one-way door is a bug.
-- **Connection modes.** Local, remote/relay, and tunnel; multi-device and multi-environment.
+- **Connection modes.** Local, LAN/Tailscale remote, and SSH; multi-device and multi-environment (keep cloud relay/Clerk gates closed in pure-local builds).
 - **Languages.** Translate user-facing copy in `apps/{web,mobile}/src/i18n/translations` (`vp run i18n:generate` / `vp run i18n:check`) and `apps/marketing/src/i18n`. See [14_i18n.md](docs/internals/14_i18n.md).
 - **Docs.** Check whether the change makes existing guidance inaccurate. Follow [Documentation](#documentation).
 
@@ -77,14 +75,14 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 
 ## Verifying
 
-- Before you push, run `vp run check:changed`. **Do not run repo-wide checks** (`vp check`, `vp run -r test`, `vp run -r typecheck`) unless asked—CI owns the full suite.
+- Before you push, run `vp run check:changed`. **Do not run repo-wide checks** (`vp check`, `vp run -r test`, `vp run -r typecheck`) unless asked—CI owns the full suite (global mechanical renames and upstream sync merges are explicit exceptions where full `vp run typecheck` is warranted).
 - Iterate with `vp test run <files>` (add `-t "<name>"` for large files) and `vp run typecheck` (`effect-tsgo tsrs --noEmit`). Run `node -e` snippets from the owning package (`effect` does not resolve from repo root).
 - Proof of a fix is not automatically a permanent test: commit a new test only when it clears the keep bar in [15_testing.md](docs/internals/15_testing.md) (zero new tests is valid, and almost never add a new standalone test file for a single bug fix). Follow [15_testing.md](docs/internals/15_testing.md) for draining async work (no sleeps/polling), web browser tests (`await using screen = await render(...)`), and real-app [Scenarios](docs/internals/15_testing.md#scenarios) (`vp run scenarios:prove`).
 - Give user-visible frontend changes one integrated pass in a real client: `test-t3-app` for web, `test-t3-mobile` for mobile (primary agent only; subagents do not launch dev servers). Inspect the rendered result and walk the flow as a user using the feature—checking layout, visual hierarchy, and ergonomics—and fix anything rough until you are satisfied before handing back. Use the free `Replay (dev)` provider unless the change depends on a real provider (then pick its cheapest model, e.g. Haiku or Luna). On mobile, run `vp run mobile:install <ios|android> [device-id]` before Metro rather than rebuilding from scratch.
 
 ## Evals
 
-`evals/` checks how real models behave with T3 Code's model-facing text: agent instructions, MCP tool descriptions and schemas, and generated titles. Before changing that text, read [evals/README.md](evals/README.md) and run the evals it names. When fixing a model behavior bug, add a case that fails before the fix.
+`evals/` checks how real models behave with N1 Code's model-facing text: agent instructions, MCP tool descriptions and schemas (including `t3_*` tool names kept intentionally stable until evaluated), and generated titles. Before changing that text, read [evals/README.md](evals/README.md) and run the evals it names. When fixing a model behavior bug, add a case that fails before the fix.
 
 ## Pull requests
 
@@ -109,17 +107,20 @@ Most code changes do not need an internal documentation change. Agents can read 
 
 ## Plans and work artifacts
 
-- Do not commit implementation plans, research notes, or agent scratch files (keep temporary material outside the worktree).
-- Track active maintainer work in its GitHub issue or project item; external proposals belong in Ideas discussions. A merged PR is the implementation record.
+- Do not commit implementation plans, research notes, or agent scratch files (keep temporary material outside the worktree or under gitignored `.plans/`).
+- Track active maintainer work and external proposals in this repository's GitHub Issues and Pull Requests. A merged PR is the implementation record.
 
 ## Where code lives
 
-- `apps/server` - WebSocket, event-sourced orchestration (`Orchestrator` → `EventSink` → `EffectWorker`), providers, checkpointing. Read [02_effect-services.md](docs/internals/02_effect-services.md) and `.repos/effect/LLMS.md`.
-- `apps/web` - React/Vite UI. `apps/desktop` wraps it; `apps/mobile` is React Native; `apps/mobile-nitro` is the Nitro UI mobile client; `apps/marketing` is the site.
-- `packages/contracts` - Effect/Schema wire contracts plus small derived helpers. No heavy runtime logic.
-- `packages/shared` - shared runtime utils, subpath exports, no barrel.
-- `packages/client-runtime` - client connection and domain state shared by web and mobile.
-- `.repos/` - vendored read-only references. Never edit or import from them (`vpr sync:repos` updates them; if sparse-checked-out, read via `git show origin/main:.repos/<path>`).
+Workspace packages use the `@n1code/*` scope. The CLI/server package is published as `n1code` and exposes the `n1` command.
+
+- `apps/server` (`n1code` / `n1`) - WebSocket, event-sourced orchestration (`Orchestrator` → `EventSink` → `EffectWorker`), providers, checkpointing, `WorktreeCollectMergeService`, and Solo/Orchestrate MCP gating. Read [02_effect-services.md](docs/internals/02_effect-services.md) and `.repos/effect/LLMS.md` (once `.repos/` is synced).
+- `apps/web` (`@n1code/web`) - React/Vite UI. `apps/desktop` wraps it; `apps/mobile` is React Native; `apps/mobile-nitro` is the Nitro UI mobile client; `apps/marketing` is the site.
+- `packages/contracts` (`@n1code/contracts`) - Effect/Schema wire contracts plus small derived helpers. No heavy runtime logic.
+- `packages/shared` (`@n1code/shared`) - shared runtime utils, subpath exports, no barrel.
+- `packages/client-runtime` (`@n1code/client-runtime`) - client connection and domain state shared by web and mobile.
+- `packages/provider-*` (`@n1code/provider-*`) - provider adapters, including fork-native `provider-zcode`, `provider-step`, `provider-qoder`, `provider-kimi`, `provider-minimax`, and `provider-codebuddy`.
+- `.repos/` - vendored read-only references. **Not included in the default fork checkout**—run `vp run sync:repos` if you need them locally. Never edit or import from `.repos/`.
 
 ### Internal docs by area
 
@@ -132,9 +133,9 @@ Read the matching doc before changing code in that area; code review enforces th
 | Providers & ACP                            | [03_providers.md](docs/internals/03_providers.md)                                                                                                                                                 |
 | Auth, MCP, guest links, assets, security   | [04_environment-auth.md](docs/internals/04_environment-auth.md), [SECURITY.md](SECURITY.md)                                                                                                       |
 | Remote routes, peer links, previews        | [05_remote.md](docs/internals/05_remote.md)                                                                                                                                                       |
-| T3 Connect & relay                         | [06_t3-connect.md](docs/internals/06_t3-connect.md)                                                                                                                                               |
+| Cloud relay (disabled in pure-local mode)  | [06_t3-connect.md](docs/internals/06_t3-connect.md)                                                                                                                                               |
 | Server updates & crash recovery            | [07_server-updates.md](docs/internals/07_server-updates.md)                                                                                                                                       |
-| Telemetry & analytics                      | [08_product-analytics.md](docs/internals/08_product-analytics.md)                                                                                                                                 |
+| Zero telemetry & analytics no-op           | [08_product-analytics.md](docs/internals/08_product-analytics.md)                                                                                                                                 |
 | Client connection & sync runtime           | [09_connection-runtime.md](docs/internals/09_connection-runtime.md)                                                                                                                               |
 | Web UI primitives, styles & React Compiler | [10_web-ui.md](docs/internals/10_web-ui.md)                                                                                                                                                       |
 | Mobile layout, navigation & dev lifecycle  | [11_mobile-layout.md](docs/internals/11_mobile-layout.md), [12_mobile-navigation.md](docs/internals/12_mobile-navigation.md), [13_mobile-development.md](docs/internals/13_mobile-development.md) |
@@ -142,6 +143,7 @@ Read the matching doc before changing code in that area; code review enforces th
 | Writing & reviewing tests                  | [15_testing.md](docs/internals/15_testing.md)                                                                                                                                                     |
 | Wire budgets, server metrics & perf        | [16_performance-regressions.md](docs/internals/16_performance-regressions.md)                                                                                                                     |
 | Repo & package scripts                     | [17_scripts.md](docs/internals/17_scripts.md)                                                                                                                                                     |
+| Upstream fork sync & rebrand replay        | [fork-sync.md](docs/operations/fork-sync.md)                                                                                                                                                      |
 
 ## Taste
 

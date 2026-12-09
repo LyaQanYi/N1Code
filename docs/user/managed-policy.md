@@ -100,20 +100,20 @@ Key constraints:
 
 When `maxRuntimeMode` is set, users cannot modify provider launch settings (`binaryPath`, `launchArgs`, config home, or env vars)—pin required values (including absolute `binaryPath`s so user `PATH` entries can't shadow them) in `providers.instances`. Leave `acpRegistry` out of `allowedDrivers` if you don't want users adding arbitrary ACP Registry agents.
 
-### Clients and T3 Connect
+### Clients and remote access
 
 `clients` allows any subset of `desktop`, `local-browser`, and `remote` (keep `desktop` on desktop machines).
 
-- Omitting `remote` restricts the server to loopback, revokes paired devices, disables LAN/Tailscale Serve/T3 Connect, and refuses startup if a Tailscale Serve route still forwards to T3 Code (or if a legacy service has LAN enabled—run `t3 up --no-lan`).
-- Set `"connect": false` to disable T3 Connect while allowing LAN/Tailscale remote access.
+- Omitting `remote` restricts the server to loopback, revokes paired devices, disables LAN and Tailscale Serve remote access, and refuses startup if a Tailscale Serve route still forwards to N1 Code (or if a legacy service has LAN enabled—run `n1 up --no-lan`).
+- `"connect": false` remains accepted for compatibility (cloud relay is already hard-disabled in N1 Code pure-local builds).
 
 ### Other capabilities
 
 - `webhookTasks: false`: Disables scheduled-task and workflow webhooks.
 - `browserCookieImport: false`: Disables importing cookies from other browsers.
 - `previewTunnel: false`: Disables remote `localhost` tunneling and port forwarding (streams tabs instead).
-- `worktreeLayoutCommands: false`: Disables `t3.json` `worktreeLayout` `create`/`remove` commands.
-- `telemetry: false`: Disables product usage data and relay tracing for the server, desktop app, and server-opened browsers (does not control `app.t3.codes` or mobile).
+- `worktreeLayoutCommands: false`: Disables `n1.json` / `t3.json` `worktreeLayout` `create`/`remove` commands.
+- `telemetry: false`: Telemetry and relay tracing are already hard-disabled in N1 Code's pure-local builds ([Zero telemetry and diagnostics](./telemetry.md)); keeping `telemetry: false` in policy remains supported for compatibility.
 
 ### Providers
 
@@ -122,9 +122,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 
 ### Updates
 
-- `mode`: `"auto"` or `"off"` (when updates are managed externally).
-- `feedUrl`: Custom update mirror matching GitHub Release layout (`latest*.yml` and installers at root; `t3-*` archives and `SHA256SUMS` under `v<version>/`).
-- `allowNightly: false`: Disables the nightly channel.
+Remote desktop auto-updates are hard-disabled in N1 Code builds ([Updating N1 Code](./updating.md)). Policy `updates` fields (`mode`, `feedUrl`, `allowNightly`) are accepted for schema compatibility, while runtime auto-updates remain locked to `"off"`.
 
 ## What a policy does not cover
 

@@ -1,38 +1,40 @@
-# Product usage data and diagnostics
+# Zero telemetry and diagnostics
 
-T3 Code sends lightweight product usage events and relay connection traces to keep the app reliable and fast. Prompts, responses, file contents, and credentials are never included (unless you explicitly approve an [agent feedback](#agent-feedback) card with conversation text attached).
+N1 Code operates in **pure-local, zero-telemetry mode**. Product analytics, external OpenTelemetry exporters, cloud relay tracing, Clerk cloud authentication, and remote desktop auto-updates are removed or hard-disabled at both compile time and runtime.
 
-## Product usage events
+## What is hard-disabled
 
-The server sends usage events to `ingest.t3.codes` under a hashed random install ID (plus a hashed T3 Connect account ID when signed in, and random client device IDs). Events contain provider, catalog model name (non-catalog models report as custom), reasoning effort, permission mode, turn/request outcome, duration, release channel, and token counts.
+All telemetry and cloud-service disablements are enforced in code and verified by the automated guardrail suite in [`apps/server/src/telemetry/ZeroTelemetry.test.ts`](../../apps/server/src/telemetry/ZeroTelemetry.test.ts):
 
-## Disable telemetry
+- **Product usage analytics (PostHog):** `AnalyticsService` is a pure local no-op (`record()` returns `false`, `flush` is a no-op). Zero PostHog ingest URLs or project keys exist in runtime source.
+- **External OpenTelemetry (OTLP) export:** `OtelEnvironment` is hard-locked to `disabled: true` and `resolveSignalEndpoint()` always returns `undefined`, regardless of `OTEL_EXPORTER_OTLP_*` or `T3CODE_OTLP_*` environment variables. No `OtlpTracer`, `OtlpMetrics`, or `OtlpLogger` outbound constructors exist in runtime source.
+- **Cloud relay tracing (Axiom):** `isRelayTracingEnabled()` always returns `false` and `RelayTracing.layer` provides `Option.none()`.
+- **Cloud relay & Clerk authentication:** Compile-time web build flags (`apps/web/vite.config.ts`) freeze all Clerk and relay variables to `""`, `hasCloudPublicConfig()` unconditionally returns `false` on web and server, and Electron's Clerk preload bridge and CSP allowances are removed.
+- **Remote desktop auto-updates:** Hard-disabled across three layers (update policy locked to `mode: "off"`, `ElectronUpdater` stubbed with zero runtime `electron-updater` imports, and desktop update repository hardcoded to `""`). See [Updating N1 Code](./updating.md).
 
-- **Server / CLI**: Set `T3CODE_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1` before starting (`DO_NOT_TRACK=1` takes precedence). CI environments (`CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `JENKINS_URL`) disable telemetry by default unless `T3CODE_TELEMETRY_ENABLED=true`.
-- **Desktop app**: Export `T3CODE_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1` in your shell profile (macOS/Linux) or user environment variables (Windows) and restart.
-- **Managed policy**: Administrators can set `"telemetry": false` in [managed policy](./managed-policy.md#other-capabilities) for servers and desktop apps.
-- **Mobile app**: Toggle **Send crash reports** and **Send connection traces** separately in **Settings → About T3 Code → Diagnostics**.
+## Non-telemetry public data fetches (disclosure)
 
-## Relay connection diagnostics
+N1 Code sends **no telemetry, no usage events, and no user/install identifiers**. For full transparency, two read-only public `GET` requests to public GitHub metadata files remain in the server:
 
-T3 Connect sends connection timings, request paths, environment/thread IDs, and error types (no addresses, logs, or stack frames) to Axiom. Disabled by the server telemetry opt-outs above or by `T3CODE_OTEL_SDK_DISABLED` / `OTEL_SDK_DISABLED`.
+1. **Model catalog manifest (`apps/server/src/provider/ModelManifest.ts`)**
+   - **Endpoint:** `https://raw.githubusercontent.com/pingdotgg/t3code/main/apps/server/src/provider/model-manifest.json`
+   - **When it runs:** Refreshes model metadata (1-hour TTL, cached to disk; falls back to the bundled `model-manifest.json` offline) when **Provider update checks** (`enableProviderUpdateChecks`) is enabled (defaults to `true`).
+   - **How to disable:** Turn off **Settings → Maintenance → Provider update checks** (or set `"enableProviderUpdateChecks": false` in `settings.json`).
+2. **Token pricing table (`apps/server/src/usage/UsageService.ts`)**
+   - **Endpoint:** `https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json` (with fallback to the public GitHub API metadata for the same file)
+   - **When it runs:** Read-only fetch (24-hour disk cache) when computing token cost estimates on the `/usage` page. No prompt, account, or usage counts are uploaded.
 
-## Agent feedback
+### User-initiated network connections
 
-Optional tool for agents to report T3 Code bugs or missing capabilities. Configure in **Settings → Labs → Agent feedback**:
+Outbound connections also occur only when you explicitly configure or invoke a feature:
 
-- **Off** (default): Feedback tools and `t3 feedback` are disabled.
-- **When I ask**: Agents submit a report only when you ask, shown as an interactive approval card before anything leaves your machine.
-- **Automatic**: Also sends minimal automated reports (problem kind + tool/command name only—no text or conversation) when an agent hits a T3 tool failure; enables `t3 feedback` CLI reporting (up to 10/hour).
+- **AI providers:** API calls, OAuth sign-in, quota queries, and provider CLI downloads/updates for the coding agents you enable in **Settings → Providers**.
+- **Optional downloads & integrations:** Local speech/Whisper model downloads from Hugging Face (when using on-device voice), headless Chrome-for-Testing download (when opening the built-in server preview browser), Open VSX theme search (in **Settings → Appearance**), Expo/EAS device preview, and Git remotes / issue trackers you configure.
 
-Approval cards show exact payloads (expected/actual/workaround, turn outline with no text, and optional **Include the conversation** up to 16 KB). File paths, usernames, hostnames, git remotes, and secret-like strings are scrubbed before saving, and reports use one-off random IDs. Inspect local reports with `t3 feedback list [--json]`.
+## Local diagnostics
 
-## Agent activity for mobile notifications
+Diagnostic logs and rotated server trace files are written **strictly to local disk** under `~/.n1/userdata/logs` (or your custom `--base-dir`).
 
-**Settings → Sharing & access → Publish agent activity** sends project/thread titles, model names, and turn status to the T3 Connect relay for [mobile notifications and live activities](./mobile-notifications.md). This is independent of telemetry—turn it off directly on the host if you don't want it.
-
-## Export diagnostics to your own OpenTelemetry receiver
-
-Open **Settings → Maintenance → Diagnostics** (per environment) and enter OTLP HTTP endpoints (e.g. `http://localhost:4318/v1/traces`), save, and restart the server. Use **Test** to verify connectivity.
-
-`T3CODE_OTLP_*_URL` and standard `OTEL_EXPORTER_OTLP_*` env vars override saved settings (use `T3CODE_OTLP_HEADERS` / `T3CODE_OTLP_PROTOCOL=http/protobuf` or the standard `OTEL_EXPORTER_OTLP_*` equivalents for auth and protobuf). Saved endpoints are sent without headers (neither `T3CODE_OTLP_HEADERS` nor `OTEL_EXPORTER_OTLP_*HEADERS`). For a collector that needs auth headers, set its endpoint with `T3CODE_OTLP_*_URL` plus `T3CODE_OTLP_HEADERS`, or with `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT` plus the matching `OTEL_EXPORTER_OTLP_[<SIGNAL>_]HEADERS`.
+- View live logs, local trace spans, and child processes in **Settings → Maintenance → Diagnostics**.
+- Summarize local server traces from the host terminal with `n1 trace summary` ([Maintenance and diagnostics](./diagnostics.md)).
+- External OTLP collector export is disabled in N1 Code; diagnostics never leave your machine automatically.

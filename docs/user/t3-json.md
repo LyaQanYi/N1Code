@@ -1,27 +1,26 @@
-# Project configuration (`t3.json`) and actions
+# Project configuration (`n1.json` / `t3.json`) and actions
 
-Check a `t3.json` file into your repository root to share project actions (setup, dev, test, and cleanup scripts), worktree defaults, icons, and multi-repo settings with everyone opening the repo in T3 Code.
+Check an `n1.json` file into your repository root to share project actions (setup, dev, test, and cleanup scripts), worktree defaults, icons, and multi-repo settings with everyone opening the repo in N1 Code.
+
+For compatibility with existing repositories, N1 Code looks for **`n1.json` first** and automatically falls back to **`t3.json`** if `n1.json` is not present.
 
 ## Inheritance order
 
-Settings that `t3.json` can declare resolve in this order (first non-inherited value wins):
+Settings that `n1.json` (or `t3.json`) can declare resolve in this order (first non-inherited value wins):
 
 1. **Project override** in Settings
 2. **Environment setting** in Settings
-3. **`t3.json`** in the repository
+3. **`n1.json`** (or fallback **`t3.json`**) in the repository
 4. **Built-in default**
 
-## Schema reference
-
-Add `"$schema": "https://t3.codes/schema/t3.json"` for editor autocomplete and validation:
+## Configuration example
 
 ```json
 {
-  "$schema": "https://t3.codes/schema/t3.json",
   "iconPath": "assets/logo.svg",
   "defaultThreadEnvMode": "worktree",
   "worktreeSubmodules": "top-level",
-  "worktreeSparsePatternsPath": ".t3/sparse-checkout",
+  "worktreeSparsePatternsPath": ".n1/sparse-checkout",
   "ignoreRepositories": ["vendor/big"],
   "scripts": [
     {
@@ -63,12 +62,12 @@ Add `"$schema": "https://t3.codes/schema/t3.json"` for editor autocomplete and v
 
 ## Project actions (`scripts`)
 
-Import `t3.json` scripts or define local actions in **Settings → Projects → Actions** (run them from the thread details panel, command palette, or [keybindings](./keybindings.md) via `script.<id>.run`).
+Import `n1.json` / `t3.json` scripts or define local actions in **Settings → Projects → Actions** (run them from the thread details panel, command palette, or [keybindings](./keybindings.md) via `script.<id>.run`).
 
 | Field                 | Description                                                                                                                                                                                   |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`                | Display name in the actions menu.                                                                                                                                                             |
-| `command`             | Shell command run in a T3 terminal at the project root.                                                                                                                                       |
+| `command`             | Shell command run in an N1 Code terminal at the project root.                                                                                                                                 |
 | `icon`                | `"play"` (default), `"test"`, `"lint"`, `"configure"`, `"build"`, or `"debug"`.                                                                                                               |
 | `runOnWorktreeCreate` | Runs automatically when a new worktree is created. Skipped for agent-initiated worktrees below **Full access**.                                                                               |
 | `async`               | For `runOnWorktreeCreate` only: `true` (default) starts the agent immediately; `false` waits for the script to finish first.                                                                  |
@@ -77,4 +76,4 @@ Import `t3.json` scripts or define local actions in **Settings → Projects → 
 | `previewUrl`          | Opens this URL in the in-app browser when the script runs (desktop only).                                                                                                                     |
 | `autoOpenPreview`     | Automatically opens the browser panel at `previewUrl` on script start.                                                                                                                        |
 
-> Note: In multi-repo projects, only the project folder's `t3.json` is read—nested repo `t3.json` files are ignored.
+> Note: In multi-repo projects, only the project folder's `n1.json` (or `t3.json`) is read—nested repo config files are ignored.

@@ -1,78 +1,17 @@
-# T3 Connect
+# Cloud relay & T3 Connect (disabled in N1 Code)
 
-T3 Connect uses Clerk for cloud identity. The relay manages environment links, bootstrap
-credentials, and managed tunnel allocations. Regular HTTP and WebSocket traffic goes directly from
-clients to the environment's tunnel hostname—the relay Worker is not in the data path.
+Upstream's **T3 Connect** cloud relay and **Clerk** cloud authentication are **hard-disabled at compile time and runtime** in N1 Code's pure-local builds.
 
-The one forwarded exception is automation webhooks
-([`HookForwarder.ts`](../../infra/relay/src/hooks/HookForwarder.ts)), which give senders a stable
-URL while leaving token/signature verification to the environment and keeping bodies/tokens out of
-traces. Opt-in offline holding stores raw webhook requests in a per-link Durable Object
-([`HookInboxObject.ts`](../../infra/relay/src/hooks/HookInboxObject.ts)) rather than Queues or
-Postgres because held requests need per-link ordering, retry timing, and larger payload limits.
+## Why gated stubs remain in source
 
-Deployment and Clerk configuration live in the [Connect setup runbook](../operations/02_connect-setup.md).
+To keep merge conflicts small during upstream release syncs ([`docs/operations/fork-sync.md`](../operations/fork-sync.md)), N1 Code does not strip every upstream cloud component file from the tree. Instead, it enforces compile-time and runtime hard-locks verified by [`ZeroTelemetry.test.ts`](../../apps/server/src/telemetry/ZeroTelemetry.test.ts):
 
-## The relay is a trusted broker
+- **Web compile-time lock (`apps/web/vite.config.ts`):** `VITE_CLERK_*`, `VITE_T3CODE_RELAY_URL`, `VITE_RELAY_OTLP_TRACES_*`, `VITE_HOSTED_APP_*`, and `T3CODE_DESKTOP_UPDATE_REPOSITORY` are statically replaced with `""`, allowing Vite to dead-code-eliminate `ElectronManagedAuthShell` and `BrowserManagedAuthShell` (so `ClerkProvider` never mounts).
+- **Web & server runtime lock (`apps/web/src/cloud/publicConfig.ts`, `apps/server/src/cloud/publicConfig.ts`):** `hasCloudPublicConfig()` unconditionally returns `false`. All remaining UI entry points (`CommandPalette.tsx`, `SettingsSidebarNav.tsx`, `/connect`, `/approve-agent`, onboarding dialogs) are gated behind `hasCloudPublicConfig()`.
+- **Desktop main & preload (`apps/desktop/src/app/DesktopClerk.ts`, `apps/desktop/src/preload.ts`, `apps/desktop/src/electron/ElectronProtocol.ts`):** Clerk preload bridge and CSP origins are removed; `DesktopClerk.ts` handles only local deep links / Codex OAuth callback handoff.
 
-- **DPoP-bound bootstrap minting.** For a linked user, the relay asks the environment to mint a
-  one-time bootstrap credential bound to the client's DPoP key. The client redeems it directly with
-  the environment for an [environment session](./04_environment-auth.md). The relay never sees session
-  tokens, and a bootstrap credential is useless without the client's proof key.
-- **Mutual authentication.** The environment accepts only bounded, replay-guarded relay proofs for
-  its own identity, linked user, and operation; the relay verifies signed environment responses
-  bound to the request nonce and client proof key so nothing behind the tunnel can impersonate the
-  environment ([`CloudLink.ts`](../../apps/server/src/cloud/CloudLink.ts),
-  [`EnvironmentConnector.ts`](../../infra/relay/src/environments/EnvironmentConnector.ts)).
-- **Explicit trust assumption & device approval.** DPoP protects an honest exchange, not a
-  compromised relay signing key. Enabling `requireConnectDeviceApproval` shifts trust from the relay
-  to approved DPoP key thumbprints: untrusted keys mint credentials that cannot be spent until
-  someone with `access:write` approves the key, and revoking a key revokes all of its sessions and
-  pending credentials. Approving admits a device already signed in to the owner's cloud account
-  and returns no credential to the approver, so `access:write` alone is enough, as it is for
-  turning the setting off.
-- **Key agreement is delegated; signatures are classical.** Connect has no key exchange of its
-  own. Confidentiality is the TLS of each network hop: by default the connector starts cloudflared
-  in its post-quantum mode, which refuses a classical handshake with the edge
-  ([`ManagedEndpointRuntime.ts`](../../apps/server/src/cloud/ManagedEndpointRuntime.ts)), and
-  clients and the server's outbound requests use their platform's TLS. Signatures are classical.
-  Clients sign DPoP proofs with ES256, so replacing it needs every client and server version to
-  follow. Relay and environment JWTs are Ed25519 between the relay and the server
-  ([`relayJwt.ts`](../../packages/shared/src/relayJwt.ts)), so replacing it moves those two
-  together.
-- **Anti-hijack and anti-SSRF rules.** Managed tunnels expose only the server's own loopback HTTP
-  origin (ignoring caller-supplied origins). The relay refuses to relink an active environment ID
-  under a different key until unlinked, resolves endpoints only from its own managed allocations,
-  and never follows redirects on health or mint requests.
+## Maintainer rules
 
-## Link, allocation, and tunnel lifetimes
-
-- CLI authorization, desired exposure, and a running connector have separate lifetimes: linking can
-  record intent while stopped, and logout revokes cloud credentials without uninstalling the
-  background service.
-- Normal CLI shutdown releases its paid tunnel while keeping the hostname reservation and allocation
-  record (so the environment shows offline rather than unauthorized). Client-installed links and
-  update handoffs retain the tunnel across shutdown so updates do not pay DNS/routing propagation
-  delay.
-- Every allocation mutation bumps its `generation`. Unlink commits authorization revocation before
-  external teardown, and release/reclamation lock on the claimed generation so delayed cleanup never
-  deletes a tunnel reused by a concurrent restart or relink
-  ([`ManagedEndpointProvider.ts`](../../infra/relay/src/environments/ManagedEndpointProvider.ts)).
-- Idle tunnel reclamation deletes only tunnels whose host has registered recovery (and never
-  unallocated orphans) so hosts that cannot self-heal are left alone.
-
-## T3 Chat plan cap link
-
-T3 Chat uses WorkOS rather than Clerk, so accounts link by user consent via a shared secret. T3 Chat
-owns the link and plan state; the relay stores no copy and queries T3 Chat only when an account hits
-its default cap for a new environment, failing closed to the default cap without disrupting existing
-slots.
-
-## OAuth traps
-
-- Interactive clients use Clerk session-template JWTs; the headless CLI uses a public PKCE OAuth
-  client with no secret. The relay must accept both.
-- Loopback CLI login starts on the hosted `/connect` page so sign-in finishes before Clerk's
-  authorize endpoint (going straight to authorize drops parameters across sign-in redirects).
-- SSH and headless sessions use Clerk's OAuth device authorization grant directly against Clerk's
-  token endpoint, which must stay enabled on the CLI OAuth application.
+- Never re-enable `hasCloudPublicConfig()`, add Clerk bridges to Electron, or expose cloud-relay UI entry points without gating them behind `hasCloudPublicConfig()`.
+- Never ship upstream production Clerk keys or relay URLs in `.env.example` or build scripts.
+- Keep direct remote access paths (LAN pairing, Tailscale HTTPS, and desktop-managed SSH) working cleanly without any cloud dependency; see [`docs/internals/05_remote.md`](./05_remote.md).

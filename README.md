@@ -6,9 +6,50 @@
 
 ## Key Differences from Upstream T3 Code
 
-- **Zero Telemetry & Pure Local Mode:** PostHog analytics, OTLP external trace/metric/log exporters, Relay cloud tracing, Clerk cloud auth, and remote desktop auto-updates are completely removed or hard-disabled at both compile and runtime.
-- **Lead CLI Parallel Multi-CLI Orchestration (`Solo` / `Orchestrate`):** Switch between `Solo` (direct single-agent chat with delegation tools hidden) and `Orchestrate` (autonomous Lead CLI orchestration across Codex, Claude Code, Antigravity, ACP, and other local CLIs in parallel Git worktrees).
+- **Zero Telemetry & Pure Local Mode:** PostHog analytics, OTLP external trace/metric/log exporters, Relay cloud tracing, Clerk cloud auth, and remote desktop auto-updates are removed or hard-disabled at both compile time and runtime (guarded by `ZeroTelemetry.test.ts`). See [Zero telemetry and diagnostics](./docs/user/telemetry.md) for the full audit and disclosure of read-only public metadata fetches.
+- **Lead CLI Parallel Multi-CLI Orchestration (`Solo` / `Orchestrate`):** Switch between `Solo` (direct single-agent chat with delegation tools hidden) and `Orchestrate` (autonomous Lead CLI orchestration across local coding CLIs in parallel Git worktrees).
 - **Safe Worktree Collection & Merge (`collect_and_merge`):** Per-repository serialized merge mutex, dirty working tree protection, `diff_only` / `squash` / `merge` (`--no-ff`) strategies, and automatic `git merge --abort` / `git reset --merge` conflict recovery.
+- **Expanded Native CLI Providers:** Ships native adapters for **ZCode**, **Step Code**, **Qoder**, **Kimi Code**, **MiniMax Code**, and **CodeBuddy** alongside Claude Code, Codex, Antigravity, Grok Build, OpenCode, Kiro, Pi, Muse Code, fx, and ACP Registry agents.
+- **Isolated Local State (`~/.n1`) & Project Config (`n1.json`):** Stores server data in `~/.n1` as a fresh start with no automatic migration from `~/.t3`, keeping side-by-side installs completely isolated. Reads `n1.json` first and falls back to `t3.json` for existing repositories.
+
+## Install
+
+### Command line (`n1`)
+
+Install globally from npm or run directly with `npx`:
+
+```bash
+npm i -g n1code
+n1
+```
+
+Or run once without a global install:
+
+```bash
+npx n1code
+```
+
+> **Note:** The npm package name is `n1code` and the installed CLI command is `n1`. **Never run `npx n1`** — `n1` is an unrelated package on npm.
+
+### Desktop app
+
+Download desktop builds for macOS, Windows, and Linux from this repository's **GitHub Releases**, or build from source (see [Local Development](#local-development) and [Install N1 Code](./docs/user/install.md)).
+
+Remote desktop auto-updates are disabled in N1 Code. To upgrade, install a newer GitHub Release or rebuild from source.
+
+### Mobile
+
+N1 Code does not publish builds to the Apple App Store or Google Play. The React Native mobile clients (`apps/mobile` and `apps/mobile-nitro`) are self-built from source and connect to your host over LAN or Tailscale. See [Mobile development](./docs/internals/13_mobile-development.md) and [Remote access](./docs/user/remote-access.md).
+
+### Data directory
+
+N1 Code stores its database, settings, and logs in `~/.n1` (override with `--base-dir` or `T3CODE_HOME`). This is a fresh start with **no automatic migration from `~/.t3`**, so N1 Code never touches an existing upstream T3 Code installation.
+
+### Sign in to an agent
+
+N1 Code needs at least one installed and signed-in coding agent on the host machine. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
+
+See [Provider setup](./docs/user/install.md#providers) for every supported provider, and [Install N1 Code](./docs/user/install.md) for WSL, Linux AppImage, and source builds.
 
 ## Local Development
 
@@ -17,67 +58,35 @@ pnpm install
 pnpm dev:desktop
 ```
 
-## License
-
-Source code is licensed under the [MIT License](./LICENSE).
-
-On Windows, in PowerShell:
-
-```powershell
-irm https://t3.codes/install.ps1 | iex
-```
-
-To try it once without an install, run `npx t3@latest`.
-
-### Phone
-
-Get the app from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code). Then follow [remote access](./docs/user/remote-access.md) to connect it to your computer.
-
-### Sign in to an agent
-
-T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
-
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
-
-## "Wait, what are you selling me?"
-
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
-
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork the source code and build the tool that you want, under your own name and branding.
+See the [development runbook](./docs/operations/00_development.md#first-checkout) for prerequisites, isolated dev databases, and build targets.
 
 ## Documentation
 
 - [Install and first run](./docs/user/install.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
+- [Zero telemetry and diagnostics](./docs/user/telemetry.md)
+- [Remote access (LAN, Tailscale, SSH)](./docs/user/remote-access.md)
+- [Updating N1 Code](./docs/user/updating.md)
 - [Permission modes](./docs/user/permission-modes.md)
 - [Source control](./docs/user/source-control.md)
 - [Connect outside agents over MCP](./docs/user/outside-agents.md)
 - [FAQ](./docs/user/faq.md)
 
-[All docs](./docs/README.md) has the full list.
+[All docs](./docs/README.md) has the complete index.
 
 ## Contributing
 
-We have limited review capacity. Small, focused fixes are the most likely to be merged. Features need an approved discussion first.
+Small, focused bug fixes and provider improvements are welcome via this repository's **Issues** and **Pull Requests**.
 
-- Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
-- Put feature requests in [Ideas](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-- Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout). The [architecture overview](./docs/internals/01_architecture.md) explains how it works.
-- Get help in [Discord](https://discord.gg/jn4EGJjrvv).
+- Read [CONTRIBUTING.md](./CONTRIBUTING.md) before reporting a bug or opening a pull request.
+- Open feature proposals and bug reports in this repository's **Issues**.
+- Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout), review the [architecture overview](./docs/internals/01_architecture.md), and see the [upstream sync runbook](./docs/operations/fork-sync.md) for fork maintenance.
 
 ## License
 
-The source code in this repository is licensed under the [MIT License](./LICENSE).
+The source code in this repository is licensed under the [MIT License](./LICENSE), preserving upstream copyright attribution (`Copyright (c) 2026 T3 Tools Inc.`) alongside `Copyright (c) 2026 N1 Code Maintainers`.
 
-## Trademarks and forks
+## Trademarks
 
-The MIT license applies **only to the source code**. It does not grant any rights to T3 Tools, Inc.'s trademarks, branding, or trade dress, including the **T3 Code** name, wordmark, logos, and application icons.
+N1 Code follows upstream's [TRADEMARK.md](./TRADEMARK.md) policy. The MIT License applies only to the source code and grants no rights to T3 Tools, Inc.'s trademarks, logos, wordmarks, domains, or trade dress.
 
-If you fork, redistribute, or build on T3 Code's source code:
-
-- **Use your own branding.** Replace the T3 Code name, wordmark, logos, and application icons in any public fork, redistributed build, website, package, or app store listing.
-- **Be explicitly clear that your project is unofficial.** Do not use the T3 Code name, wordmark, logo, or branding in your own projects without making it unmistakably clear that your project is unofficial and not affiliated with or endorsed by T3 Tools, Inc.
-
-Using our name, wordmark, logo, or branding in a way that suggests official status or affiliation is trademark infringement and unlawful. **Any project indicating or implying that it is an official version of T3 Code when it is not will be pursued to the full extent of the law.**
-
-See [TRADEMARK.md](./TRADEMARK.md) for the full trademark and branding policy.
+This project replaces all user-facing branding—product name, wordmark, logos, application icons, bundle/app IDs (`com.n1code.*`), workspace package scope (`@n1code/*`), npm package (`n1code`), and CLI command (`n1`)—and is maintained as an independent, unofficial fork that is not affiliated with or endorsed by T3 Tools, Inc.

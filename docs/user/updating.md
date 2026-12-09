@@ -1,53 +1,51 @@
-# Updating T3 Code
+# Updating N1 Code
 
-T3 Code clients and servers can run on different machines and must share a compatible orchestration protocol. When a server or provider is behind, the sidebar update button and **Settings → Environments** handle updates.
+Remote desktop auto-updates are **hard-disabled** in N1 Code across three layers:
 
-## Update everything at once
+1. **Update policy lock (`apps/desktop/src/updates/DesktopUpdatePolicy.ts`)**: Hardcoded to `mode: "off"` (`allowNightly: false`, `feedUrl: undefined`), so startup checks, hourly polling, and manual update checks return early without network activity.
+2. **Stubbed updater transport (`apps/desktop/src/electron/ElectronUpdater.ts`)**: `electron-updater` is removed from runtime code and replaced with a local stub that never performs network requests.
+3. **Compile-time & test guardrails (`apps/web/vite.config.ts`, `ZeroTelemetry.test.ts`)**: `T3CODE_DESKTOP_UPDATE_REPOSITORY` is frozen to `""` and CI fails if any runtime file imports `electron-updater`.
 
-Click the **Update** button at the bottom of the sidebar (web or desktop) to update outdated providers, behind servers, and the desktop app in one step.
+## Update the desktop app
 
-- Hover to preview what will update; click while running to view per-machine progress or retry failures.
-- Confirmation dialogs show which machines are skipped (offline or manual-only) and how many active threads will pause/resume.
-- Choose **Later** on the desktop restart countdown to restart when ready.
+Download the newer installer or archive for your platform from this repository's **GitHub Releases**, or pull and rebuild from source:
 
-## Switch between Stable and Nightly
+```bash
+git pull
+pnpm install
+pnpm build:desktop
+```
 
-In the desktop app, change **Settings → About → Update track** to switch connected machines together.
+## Update the `n1` CLI / server
 
-- Moving a background service to an older Stable release requires running `t3 update --channel stable --allow-downgrade` on that host.
-- A switch is blocked if the machine's database has schema changes the target track doesn't support yet. macOS desktop apps must switch on that Mac.
+| Installation method | How to update                                                                              |
+| ------------------- | ------------------------------------------------------------------------------------------ |
+| Global npm package  | Run `npm i -g n1code@latest` (then `n1 service restart` if running a background service).  |
+| `npx` runner        | Stop the running server and relaunch with `npx n1code@latest` (never `npx n1`).            |
+| Source checkout     | `git pull && pnpm install && pnpm build:desktop` and restart `node apps/server/dist/bin.mjs`. |
 
-## Continue threads after restarts
+Keep your desktop app and any remote N1 Code servers on matching versions so they share a compatible orchestration protocol.
 
-**Settings → Maintenance → Continue threads after restarts** is enabled by default. After an update, crash, or reboot (once T3 Code starts again), supported active threads automatically resume—and threads waiting on subagents or monitors are woken and notified that background work stopped.
+## Update mobile clients
 
-- Threads waiting for your approval/answer/secret—or archived, snoozed, or settled—are not auto-resumed.
-- After 3 consecutive crash recoveries of an unfinished turn, the thread waits for your next message.
-- Updating from V1? Read [Threads from older T3 Code versions](./thread-migration.md).
-
-## Update a connected server manually
-
-| Situation                           | Action                                                                                                |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Background service / desktop server | Click **Update server** in **Settings → Environments** (desktop hosts relaunch automatically).        |
-| Installed `t3` CLI                  | Run `t3 update <version>` on the host (then `t3 service restart` if you declined the restart prompt). |
-| `npx` server                        | Stop the server and relaunch with `npx t3@<version>` and your usual flags.                            |
-| Package manager (Nix, AUR)          | Update via your package manager.                                                                      |
-
-Each server checks npm/Homebrew/pnpm using its own local registry and proxy settings.
+N1 Code does not publish App Store, Google Play, or cloud OTA mobile updates. Pull the latest source and rebuild/reinstall `apps/mobile` or `apps/mobile-nitro` using the [mobile development runbook](../internals/13_mobile-development.md).
 
 ## Update providers
 
-Open **Settings → Providers** and click **Update now** on individual providers or **Update all** across connected environments. Running chats keep using their current CLI until they end; new sessions and model catalogs refresh automatically. (Provider update checks in **Settings → Maintenance** must be enabled to fetch model catalog updates.)
+Provider CLIs can still be updated independently from the app:
 
-## Mobile updates
+Open **Settings → Providers** and click **Update now** on individual providers or **Update all** across connected environments. Running chats keep using their current CLI until they end; new sessions and model catalogs refresh automatically. (Note: **Settings → Maintenance → Provider update checks** controls whether N1 Code checks for newer provider CLIs and refreshes the public model catalog.)
 
-- Update connected environments and providers from **Settings → Environments** on mobile.
-- Update the mobile app via the App Store or Google Play (background over-the-air updates apply on next app switch and preserve drafts/queued messages).
+## Continue threads after restarts
+
+**Settings → Maintenance → Continue threads after restarts** is enabled by default. After upgrading, restarting, or recovering from a crash, supported active threads automatically resume—and threads waiting on subagents or monitors are woken and notified that background work stopped.
+
+- Threads waiting for your approval, answer, or secret—or archived, snoozed, or settled—are not auto-resumed.
+- After 3 consecutive crash recoveries of an unfinished turn, the thread waits for your next message.
+- Upgrading an older V1 database? Read [Threads from older versions](./thread-migration.md).
 
 ## Troubleshooting
 
-- **Version mismatch**: Update whichever side (app or server) the connection notice names.
-- **Failed update**: Retry once; confirm you updated the host machine (not just the client) and that only one server owns the T3 home directory.
-- **macOS Alpha → Beta**: Open `/Applications/T3 Code (Beta).app` manually and re-pin it to the Dock.
-- **Desktop won't start**: Use the recovery window's **Update** button, install the linked last-working version, or **Copy details** for a bug report.
+- **Version mismatch**: Upgrade whichever side (desktop client or remote server) the connection notice names so both run the same release.
+- **Failed restart**: Confirm only one server owns the `~/.n1` data directory and restart the background service with `n1 service restart`.
+- **Desktop won't start**: Use the recovery window's **Copy details** action when filing an issue, or reinstall the previous release from GitHub Releases.

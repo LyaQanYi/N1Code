@@ -1,54 +1,27 @@
-# Product analytics
+# Product analytics and zero-telemetry invariant
 
-The server owns analytics delivery, opt-out, and identity for every connected client. Clients never
-load an analytics browser SDK, and visiting hosted web without an authenticated connection does not
-count as product use.
+N1 Code does not collect product analytics, usage telemetry, or external OTLP/relay traces. This document records the hard-lock invariants that prevent telemetry regressions—especially during upstream merges ([fork sync runbook](../operations/fork-sync.md)).
 
-## Identity
+## Hard-locked components
 
-- **`distinct_id` is the install id.** Both are the hash of a random id persisted in the state
-  directory. Events carry it under both names because older builds derived `distinct_id` from the
-  Codex or Claude sign-in files, so the ingest side counts installs by `installId`.
-- **Identity never comes from a provider.** Do not read a provider's sign-in files or derive an id
-  or owner from a user's OpenAI, Claude, or other provider account, even hashed: users did not sign
-  in to those to be identified by T3 Code.
-- **Resolve owners at query time.** `install.owner_observed` links installs to owners (Connect
-  account, client device). Two Connect accounts are never merged as one person.
-- **Hash everywhere with [one helper](../../packages/shared/src/telemetryId.ts).** Clients and
-  servers hash with the same SHA-256 helper so IDs correlate; the server accepts only hashes from
-  clients.
+- **`AnalyticsService` ([`apps/server/src/telemetry/AnalyticsService.ts`](../../apps/server/src/telemetry/AnalyticsService.ts)):** Pure local no-op implementation. `record()` returns `false`, `flush` is `Effect.void`, and no HTTP client, PostHog ingest endpoint, or install-ID hashing pipeline is wired.
+- **`OtelEnvironment` ([`packages/shared/src/otelEnvironment.ts`](../../packages/shared/src/otelEnvironment.ts)):** Hard-locked to `disabled: true`. `isRelayTracingEnabled()` always returns `false` and `resolveSignalEndpoint()` always returns `undefined`, ignoring `OTEL_EXPORTER_OTLP_*` and `T3CODE_OTLP_*` environment variables.
+- **`RelayTracing` ([`packages/shared/src/relayTracing.ts`](../../packages/shared/src/relayTracing.ts), [`apps/server/src/cloud/relayTracing.ts`](../../apps/server/src/cloud/relayTracing.ts)):** Always yields `Option.none()`; no spans leave the host.
+- **Local-only observability ([`apps/server/src/observability/Observability.ts`](../../apps/server/src/observability/Observability.ts), [`apps/server/src/serverLogger.ts`](../../apps/server/src/serverLogger.ts), [`apps/desktop/src/app/DesktopObservability.ts`](../../apps/desktop/src/app/DesktopObservability.ts)):** Write structured logs and rotated traces strictly to local disk.
 
-## Attribution boundaries
+## Automated guardrails
 
-- Client dimensions (`surface`, etc.) belong to the event's WebSocket connection, never a
-  server-global "current client". Keep client and server dimensions separate, and leave missing
-  client metadata unknown rather than backfilling from server properties.
-- Active-use reports count `client.turn.requested` (deduplicated by command ID), not connections
-  (T3 Connect sessions renew hourly).
+[`apps/server/src/telemetry/ZeroTelemetry.test.ts`](../../apps/server/src/telemetry/ZeroTelemetry.test.ts) must pass on every change and every upstream merge. It enforces both runtime behavior and static source scans across `apps/server/src`, `apps/desktop/src`, `apps/web/src`, and `packages/shared/src` (non-test files):
 
-## Collection boundary and delivery
+1. `AnalyticsService.record()` returns `false` and `flush` completes as a no-op.
+2. `OtelEnvironment` and `RelayTracing` stay disabled even when OTLP/relay environment variables or config are supplied (verified with a failing `HttpClient`).
+3. Zero runtime source matches for PostHog ingest URLs or `phc_*` keys, relay/Clerk T3 hostnames, `electron-updater` imports, Clerk Electron main/preload bridges (`createClerkBridge`, `exposeClerkBridge`), or `OtlpTracer`/`OtlpMetrics`/`OtlpLogger` constructors.
 
-- Payloads stay strictly to product metadata, closed contract enums, and normalized measurements:
-  never attach prompts, file paths, credentials, raw provider payloads, device names, conversation
-  IDs, or user-named provider instance IDs. Models in the bundled manifest or a vendor's own
-  model list report their catalog slug, with aliases and routed IDs mapped to it. Any other model
-  ID can name a user, a deployment, or a local file, so it reports only `custom:<driver>`.
-- The sole exception is opt-in `agent.feedback`, which
-  [`FeedbackService`](../../apps/server/src/feedback/FeedbackService.ts) scrubs of paths, private
-  values, and secret-shaped strings, and only attaches bounded conversation traces when the user
-  explicitly previews and sends them. Each report is sent under its own id without `installId` or
-  host properties, in a request of its own, so it links to no install or other report; reports sent
-  without a preview carry only their categories and the closed code of the tool failure they
-  follow. With no install to count, the machine dedupes instead: it sends one such report per
-  subject and code a day and keeps repeats local, so a day's reports of a problem count machines.
-- A declared tool failure reaches the MCP result as its message alone. Its code is only known where
-  the handler fails, so [`ToolFailures.ts`](../../apps/server/src/mcp/ToolFailures.ts) carries it
-  to `mcp.tool.invoked` and to feedback; reading it from the result reports `unknown`.
-- Delivery ([`AnalyticsService.ts`](../../apps/server/src/telemetry/AnalyticsService.ts)) attaches a
-  UUID per event, backs off on failure, and drops batches after bounded retries so a stuck batch
-  cannot loop forever.
-- Dev-runner servers and servers on CI runners disable telemetry (and relay tracing) by default so
-  they do not inflate install counts. CI detection is `isCiEnvironment` in
-  [`otelEnvironment.ts`](../../packages/shared/src/otelEnvironment.ts). An explicit
-  `T3CODE_TELEMETRY_ENABLED=true` overrides both defaults; a managed policy that denies telemetry
-  overrides everything.
+## Read-only public metadata fetches
+
+Two non-telemetry public `GET` fetches remain and must stay strictly read-only, cache-backed, and free of user/install identifiers (disclosed publicly in [`docs/user/telemetry.md`](../user/telemetry.md)):
+
+- [`apps/server/src/provider/ModelManifest.ts`](../../apps/server/src/provider/ModelManifest.ts): fetches public `model-manifest.json` when `settings.enableProviderUpdateChecks` is `true` (falls back to the bundled manifest offline).
+- [`apps/server/src/usage/UsageService.ts`](../../apps/server/src/usage/UsageService.ts): fetches LiteLLM's public `model_prices_and_context_window.json` for `/usage` cost calculations (24h disk cache).
+
+If either changes behavior or another background network fetch is introduced, update [`docs/user/telemetry.md`](../user/telemetry.md) in the same change.
