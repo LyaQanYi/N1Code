@@ -18,6 +18,7 @@ import { Command } from "effect/cli";
 import { describe, expect } from "vite-plus/test";
 
 import { makeCli } from "../binCli.ts";
+import { DEFAULT_BASE_DIR_NAME } from "../os-jank.ts";
 
 // Node reads this variable itself, so the test must set the real process environment.
 const setProcessEnv = (name: string, value: string) => {
@@ -174,7 +175,7 @@ describe("t3 app", () => {
                 Effect.sync(() => setProcessEnv("TMPDIR", root)),
                 (restore) => Effect.sync(restore),
               );
-              const baseDir = NodePath.join(root, ".t3");
+              const baseDir = NodePath.join(root, DEFAULT_BASE_DIR_NAME);
               const userId = yield* HostProcess.UserId;
               assert(userId !== undefined);
               const expectedUserId =

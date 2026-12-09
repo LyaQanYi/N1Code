@@ -5,6 +5,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
+/** Default hidden directory name under a user's home directory for N1 Code runtime data. */
+export const DEFAULT_BASE_DIR_NAME = ".n1";
+
 // Match worktrees/<name>; bare repos and GIT_COMMON_DIR need not use a directory named .git.
 const pointsAtLinkedWorktree = (gitFileContents: string, path: Path.Path): boolean => {
   const gitdir = gitFileContents

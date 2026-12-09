@@ -36,6 +36,7 @@ import { normalizeProjectPathForComparison } from "@n1code/shared/path";
 import { repositoryPathFromRemoteUrl } from "@n1code/source-control-core/server/SourceControlProvider";
 
 import * as ServerConfig from "../config.ts";
+import { DEFAULT_BASE_DIR_NAME } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
@@ -891,6 +892,7 @@ function isT3ManagedWorktree(
   const normalized = normalizeForWorktreeMatch(candidatePath, caseFold);
   return (
     normalized.startsWith(normalizeForWorktreeMatch(worktreesDir, caseFold)) ||
+    normalized.includes(`/${DEFAULT_BASE_DIR_NAME}/worktrees/`) ||
     normalized.includes("/.t3/worktrees/")
   );
 }

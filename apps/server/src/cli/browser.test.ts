@@ -16,7 +16,7 @@ import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 import { browserCommand } from "./browser.ts";
 
 const USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
-const BROWSER_ROOT = "/home/me/.t3/tools/chrome-headless-shell";
+const BROWSER_ROOT = "/home/me/.n1/tools/chrome-headless-shell";
 const BROWSER = `${BROWSER_ROOT}/linux64/154/chrome-headless-shell`;
 
 const notFound = (method: string, path: string) =>
@@ -34,6 +34,7 @@ const notFound = (method: string, path: string) =>
 const runSetupAsRoot = (input: {
   readonly profile: string | undefined;
   readonly missingAudioLibrary?: boolean;
+  readonly explicitBaseDir?: string | null;
 }) => {
   const environment = { SUDO_USER: "me", LC_ALL: "fr_FR.UTF-8" };
   const files = new Map([
@@ -48,22 +49,32 @@ const runSetupAsRoot = (input: {
     [BROWSER_ROOT, ["linux64"]],
     [`${BROWSER_ROOT}/linux64`, ["154"]],
   ]);
+  const accessedPaths: Array<string> = [];
   const commands: Array<string> = [];
   const fileSystem = FileSystem.makeNoop({
-    exists: (path) => Effect.succeed(files.has(path)),
+    exists: (path) => {
+      accessedPaths.push(path);
+      return Effect.succeed(files.has(path));
+    },
     readFileString: (path) => {
+      accessedPaths.push(path);
       const content = files.get(path);
       return content === undefined
         ? Effect.fail(notFound("readFileString", path))
         : Effect.succeed(content);
     },
     readDirectory: (path) => {
+      accessedPaths.push(path);
       const entries = directories.get(path);
       return entries === undefined
         ? Effect.fail(notFound("readDirectory", path))
         : Effect.succeed(entries);
     },
-    writeFileString: (path, content) => Effect.sync(() => void files.set(path, content)),
+    writeFileString: (path, content) =>
+      Effect.sync(() => {
+        accessedPaths.push(path);
+        files.set(path, content);
+      }),
   });
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.sync(() => {
@@ -71,6 +82,9 @@ const runSetupAsRoot = (input: {
       const { command: name, args, options } = command;
       commands.push([name, ...args].join(" "));
       let output = "";
+      if (name === "getent" && args[0] === "passwd" && args[1] === "me") {
+        output = "me:x:1000:1000::/home/me:/bin/bash\n";
+      }
       if (name === "fc-match") output = "/usr/share/fonts/sans.ttf";
       if (name === BROWSER) {
         output = input.missingAudioLibrary
@@ -97,16 +111,17 @@ const runSetupAsRoot = (input: {
       });
     }),
   );
+  const cliArgs =
+    input.explicitBaseDir === null
+      ? ["setup"]
+      : ["setup", "--base-dir", input.explicitBaseDir ?? "/home/me/.n1"];
   return Effect.gen(function* () {
-    yield* Command.runWith(browserCommand, { version: packageJson.version })([
-      "setup",
-      "--base-dir",
-      "/home/me/.t3",
-    ]);
+    yield* Command.runWith(browserCommand, { version: packageJson.version })(cliArgs);
     return {
       output: (yield* TestConsole.logLines).join("\n"),
       profile: files.get(PreviewBrowserHost.APPARMOR_PROFILE_PATH),
       loads: commands.filter((command) => command.startsWith("apparmor_parser")),
+      accessedPaths,
       audioPackages: commands
         .find((command) => command.startsWith("apt-get install "))
         ?.split(" ")
@@ -137,6 +152,15 @@ it.effect.each([
     expect(result.loads).toEqual([LOAD]);
     expect(result.profile).toBe(input.written);
     expect(result.output).toContain(input.said);
+    expect(result.output).toContain("This host is ready for T3's browser.");
+  }),
+);
+
+it.effect("resolves default sudo base dir to ~/.n1 and does not touch ~/.t3", () =>
+  Effect.gen(function* () {
+    const result = yield* runSetupAsRoot({ profile: undefined, explicitBaseDir: null });
+    expect(result.accessedPaths).toContain(BROWSER_ROOT);
+    expect(result.accessedPaths.some((p) => p.includes("/.t3"))).toBe(false);
     expect(result.output).toContain("This host is ready for T3's browser.");
   }),
 );

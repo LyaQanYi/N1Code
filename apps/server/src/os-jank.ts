@@ -1,4 +1,5 @@
 import * as HostProcess from "@n1code/shared/HostProcess";
+import { DEFAULT_BASE_DIR_NAME } from "@n1code/shared/devHome";
 import {
   buildEnvironmentCaptureCommand,
   extractEnvironmentValues,
@@ -299,10 +300,15 @@ export const expandHomePath = Effect.fn(function* (input: string) {
   return input;
 });
 
+export { DEFAULT_BASE_DIR_NAME };
+
+export const resolveDefaultBaseDir = (path: Path.Path, homeDirectory: string): string =>
+  path.join(homeDirectory, DEFAULT_BASE_DIR_NAME);
+
 export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
-  const { join, resolve } = yield* Path.Path;
+  const path = yield* Path.Path;
   if (!raw || raw.trim().length === 0) {
-    return join(yield* HostProcess.HomeDirectory, ".t3");
+    return resolveDefaultBaseDir(path, yield* HostProcess.HomeDirectory);
   }
-  return resolve(yield* expandHomePath(raw.trim()));
+  return path.resolve(yield* expandHomePath(raw.trim()));
 });

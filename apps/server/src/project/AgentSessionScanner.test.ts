@@ -615,19 +615,26 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect("excludes T3-managed worktree sandboxes", () =>
+    it.effect("excludes N1-managed and legacy T3-managed worktree sandboxes", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const fileSystem = yield* FileSystem.FileSystem;
 
-        const worktreeCwd = path.join(claudeHomePath, ".t3", "worktrees", "t3code", "wt-1");
-        yield* fileSystem.makeDirectory(worktreeCwd, { recursive: true });
+        const n1WorktreeCwd = path.join(claudeHomePath, ".n1", "worktrees", "n1code", "wt-1");
+        const legacyWorktreeCwd = path.join(claudeHomePath, ".t3", "worktrees", "t3code", "wt-1");
+        yield* fileSystem.makeDirectory(n1WorktreeCwd, { recursive: true });
+        yield* fileSystem.makeDirectory(legacyWorktreeCwd, { recursive: true });
         yield* writeTranscript({
           filePath: path.join(claudeHomePath, "projects", "-slug", "a.jsonl"),
-          contents: claudeSessionLine(worktreeCwd),
+          contents: claudeSessionLine(n1WorktreeCwd),
           mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
+        });
+        yield* writeTranscript({
+          filePath: path.join(claudeHomePath, "projects", "-slug", "b.jsonl"),
+          contents: claudeSessionLine(legacyWorktreeCwd),
+          mtimeMs: Date.parse("2026-01-01T00:00:01.000Z"),
         });
 
         const result = yield* runScan({ claudeHomePath, codexHomePath });
