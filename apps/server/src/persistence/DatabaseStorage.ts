@@ -33,11 +33,11 @@ export class DatabaseStorage extends Context.Service<
     /** Checks free space, then stops the server; its shutdown runs the offline repair. */
     readonly requestReclaim: Effect.Effect<void, DatabaseReclaimError>;
   }
->()("n1code/persistence/DatabaseStorage") {}
+>()("@n1-code/cli/persistence/DatabaseStorage") {}
 
 /** Stops this server so its desktop app or background service starts it again; null when run by hand. */
 export const ServerRestart = Context.Reference<Effect.Effect<void> | null>(
-  "n1code/persistence/DatabaseStorage/ServerRestart",
+  "@n1-code/cli/persistence/DatabaseStorage/ServerRestart",
   { defaultValue: () => null },
 );
 

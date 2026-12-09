@@ -154,7 +154,7 @@ export interface CreateEasSessionInput {
 
 /** Sends every operation with the resolved credential. */
 class ExpoAuth extends GraphQLMiddleware.Service<ExpoAuth>()(
-  "n1code/server/device/ExpoApi/ExpoAuth",
+  "@n1-code/cli/server/device/ExpoApi/ExpoAuth",
 ) {}
 
 const ExpoGroup = ExpoApiGraphQLGroup.middleware(ExpoAuth);

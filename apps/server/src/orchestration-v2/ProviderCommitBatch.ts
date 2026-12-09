@@ -145,7 +145,7 @@ function coalesce(jobs: ReadonlyArray<Job>): Array<Unit> {
 }
 
 const CurrentWorker = Context.Reference<number | undefined>(
-  "n1code/ProviderCommitBatch/CurrentWorker",
+  "@n1-code/cli/ProviderCommitBatch/CurrentWorker",
   {
     defaultValue: () => undefined,
   },

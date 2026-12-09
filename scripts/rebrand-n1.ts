@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Idempotent fork rebrand script: targeted @t3tools/* -> @n1code/* and CLI t3 -> n1code/n1 renames.
+// Idempotent fork rebrand script: targeted @t3tools/* -> @n1code/* and CLI t3 -> @n1-code/cli (bin: n1) renames.
 // Usage: node scripts/rebrand-n1.ts [--check]
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -166,14 +166,15 @@ function applyRules(
     text = text.replaceAll(token, literal);
   }
 
-  // Rule 2: apps/server/package.json npm name ("t3" -> "n1code") & bin key ("t3" -> "n1").
+  // Rule 2: apps/server/package.json npm name ("t3"/"n1code" -> "@n1-code/cli"),
+  // bin key ("t3" -> "n1"), and public publishConfig for the scoped package.
   if (relPath === "apps/server/package.json") {
     let nameCount = 0;
     text = text.replace(
-      /^(\s*"name":\s*)"t3"(,?\s*)$/m,
+      /^(\s*"name":\s*)"(?:t3|n1code)"(,?\s*)$/m,
       (_match, prefix: string, suffix: string) => {
         nameCount += 1;
-        return `${prefix}"n1code"${suffix}`;
+        return `${prefix}"@n1-code/cli"${suffix}`;
       },
     );
     counts["server-manifest"] += nameCount;
@@ -187,16 +188,32 @@ function applyRules(
       },
     );
     counts["server-manifest"] += binCount;
+
+    if (!text.includes('"publishConfig"')) {
+      let publishConfigCount = 0;
+      text = text.replace(
+        /^(\s*"license":\s*"MIT",?\s*)$/m,
+        (_match, line: string) => {
+          publishConfigCount += 1;
+          return `${line}\n  "publishConfig": {\n    "access": "public"\n  },`;
+        },
+      );
+      counts["server-manifest"] += publishConfigCount;
+    }
   }
 
-  // Rule 2b: Effect deterministic service/reference keys in apps/server derive from package.json name ("t3" -> "n1code").
+  // Rule 2b: Effect deterministic service/reference keys in apps/server derive from package.json name ("t3"/"n1code" -> "@n1-code/cli").
   if (relPath.startsWith("apps/server/") && relPath.endsWith(".ts")) {
-    const res = replaceWithCount(text, /(>\s*\(\)\s*\(\s*|>\s*\(\s*)"t3\//g, '$1"n1code/');
+    const res = replaceWithCount(
+      text,
+      /(>\s*\(\)\s*\(\s*|>\s*\(\s*)"(?:t3|n1code)\//g,
+      '$1"@n1-code/cli/',
+    );
     text = res.next;
     counts["server-service-keys"] += res.count;
   }
 
-  // Rule 3: Targeted workspace `--filter` references to the `t3` server package.
+  // Rule 3: Targeted workspace `--filter` references to the `t3`/`n1code` server package.
   // Matches `--filter t3`, `--filter=t3`, `--filter '!t3'`, `--filter=t3...`,
   // while never matching `--filter t3code-relay` or other longer names.
   if (
@@ -205,16 +222,19 @@ function applyRules(
     relPath.startsWith(".github/")
   ) {
     let filterCount = 0;
-    text = text.replace(/(--filter[= ]['"]?!?)t3(?=\.\.\.|['"\s]|$)/g, (_match, prefix: string) => {
-      filterCount += 1;
-      return `${prefix}n1code`;
-    });
+    text = text.replace(
+      /(--filter[= ]['"]?!?)(?:t3|n1code)(?=\.\.\.|['"\s]|$)/g,
+      (_match, prefix: string) => {
+        filterCount += 1;
+        return `${prefix}@n1-code/cli`;
+      },
+    );
     counts["workspace-filters"] += filterCount;
   }
 
-  // Rule 4: Vite+ task-graph references (`t3#build` -> `n1code#build`).
+  // Rule 4: Vite+ task-graph references (`t3#build`/`n1code#build` -> `@n1-code/cli#build`).
   if (relPath === "apps/desktop/vite.config.ts" || relPath === ".github/workflows/release.yml") {
-    const res = replaceWithCount(text, /\bt3#build\b/g, "n1code#build");
+    const res = replaceWithCount(text, /\b(?:t3|n1code)#build\b/g, "@n1-code/cli#build");
     text = res.next;
     counts["task-graph"] += res.count;
   }
@@ -223,22 +243,22 @@ function applyRules(
   if (relPath === "scripts/check-changed.ts") {
     const res = replaceWithCount(
       text,
-      /affected\.includes\("t3"\)/g,
-      'affected.includes("n1code")',
+      /affected\.includes\("(?:t3|n1code)"\)/g,
+      'affected.includes("@n1-code/cli")',
     );
     text = res.next;
     counts["workspace-package-refs"] += res.count;
   }
 
   if (relPath === ".github/scripts/ci-changes.cjs") {
-    const quotedRes = replaceWithCount(text, /"t3"/g, '"n1code"');
+    const quotedRes = replaceWithCount(text, /"(?:t3|n1code)"/g, '"@n1-code/cli"');
     text = quotedRes.next;
     counts["workspace-package-refs"] += quotedRes.count;
 
     const buildOnlyRes = replaceWithCount(
       text,
-      /const BUILD_ONLY_DEPS = \{ t3: \[/g,
-      "const BUILD_ONLY_DEPS = { n1code: [",
+      /const BUILD_ONLY_DEPS = \{ (?:t3|n1code): \[/g,
+      'const BUILD_ONLY_DEPS = { "@n1-code/cli": [',
     );
     text = buildOnlyRes.next;
     counts["workspace-package-refs"] += buildOnlyRes.count;
@@ -393,7 +413,7 @@ const command = Command.make(
   rebrandN1,
 ).pipe(
   Command.withDescription(
-    "Idempotently rename @t3tools/* scope to @n1code/* and CLI workspace package t3 to n1code/n1.",
+    "Idempotently rename @t3tools/* scope to @n1code/* and CLI workspace package t3 to @n1-code/cli (bin: n1).",
   ),
 );
 

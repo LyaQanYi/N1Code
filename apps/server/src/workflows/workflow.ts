@@ -83,7 +83,7 @@ export class RunContext extends Context.Service<
     /** Hands out the places a pause gave back. */
     readonly placesFreed: Effect.Effect<void>;
   }
->()("n1code/workflows/workflow/RunContext") {}
+>()("@n1-code/cli/workflows/workflow/RunContext") {}
 
 /** What a workflow body may require: the run it is in, the engine, and somewhere to run agents. */
 export type InRun =
@@ -686,7 +686,7 @@ export const wait = <A, I>(
 
 /** The pools the code running here holds a place in, and what took each. */
 const PoolsHeld = Context.Reference<ReadonlyMap<string, "within" | "concurrency">>(
-  "n1code/workflows/workflow/PoolsHeld",
+  "@n1-code/cli/workflows/workflow/PoolsHeld",
   { defaultValue: () => new Map() },
 );
 

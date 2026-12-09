@@ -63,7 +63,7 @@ Yes—on-device speech on iOS, Android, and macOS 26+ desktop, or via a paired e
 
 ## Does it work on Windows, Mac, and Linux?
 
-Yes, all three (desktop app and `n1` CLI via `npm i -g n1code` / `npx n1code`, plus source builds). Windows users can also run agents inside WSL. See [Install](./install.md).
+Yes, all three (desktop app and `n1` CLI via `npm i -g @n1-code/cli` / `npx @n1-code/cli`, plus source builds). Windows users can also run agents inside WSL. See [Install](./install.md).
 
 ## Why is my provider not showing up?
 

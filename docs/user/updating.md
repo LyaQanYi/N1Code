@@ -20,8 +20,8 @@ pnpm build:desktop
 
 | Installation method | How to update                                                                              |
 | ------------------- | ------------------------------------------------------------------------------------------ |
-| Global npm package  | Run `npm i -g n1code@latest` (then `n1 service restart` if running a background service).  |
-| `npx` runner        | Stop the running server and relaunch with `npx n1code@latest` (never `npx n1`).            |
+| Global npm package  | Run `npm i -g @n1-code/cli@latest` (then `n1 service restart` if running a background service).  |
+| `npx` runner        | Stop the running server and relaunch with `npx @n1-code/cli@latest` (never `npx n1`).            |
 | Source checkout     | `git pull && pnpm install && pnpm build:desktop` and restart `node apps/server/dist/bin.mjs`. |
 
 Keep your desktop app and any remote N1 Code servers on matching versions so they share a compatible orchestration protocol.

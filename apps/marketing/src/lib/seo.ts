@@ -1,17 +1,11 @@
-import { ANDROID_PLAY_STORE_URL, GITHUB_REPOSITORY_URL, IOS_APP_STORE_URL } from "./site";
+import { GITHUB_REPOSITORY_URL } from "./site";
 
-export const SITE_ORIGIN = "https://t3.codes";
+export const SITE_ORIGIN = "https://lyaqanyi.github.io";
 export const SITE_NAME = "N1 Code";
-export const SITE_TAGLINE = "The open-source control plane for coding agents";
+export const SITE_TAGLINE = "The local-first, zero-telemetry control plane for coding agents";
 
-// The canonical set of official properties. Search engines and AI answer engines read `sameAs`
-// to tie an entity to its real homes, which is the signal a look-alike domain cannot copy.
-export const OFFICIAL_PROFILES = [
-  GITHUB_REPOSITORY_URL,
-  IOS_APP_STORE_URL,
-  ANDROID_PLAY_STORE_URL,
-  "https://discord.gg/jn4EGJjrvv",
-] as const;
+// The canonical set of official properties.
+export const OFFICIAL_PROFILES = [GITHUB_REPOSITORY_URL] as const;
 
 export type JsonLd = Record<string, unknown>;
 
@@ -27,7 +21,7 @@ export const organizationJsonLd = (): JsonLd => ({
   name: "N1 Code Maintainers",
   url: SITE_ORIGIN,
   logo: absoluteUrl("/apple-touch-icon.png"),
-  sameAs: ["https://github.com/pingdotgg"],
+  sameAs: ["https://github.com/LyaQanYi"],
 });
 
 export const websiteJsonLd = (): JsonLd => ({

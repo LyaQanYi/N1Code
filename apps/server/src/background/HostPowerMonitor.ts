@@ -17,7 +17,7 @@ export class HostPowerMonitor extends Context.Service<
     readonly report: (snapshot: HostPowerSnapshot) => Effect.Effect<void>;
     readonly streamChanges: Stream.Stream<HostPowerSnapshot>;
   }
->()("n1code/background/HostPowerMonitor") {}
+>()("@n1-code/cli/background/HostPowerMonitor") {}
 
 const makeUnknownSnapshot = (
   source: HostPowerSnapshot["source"],

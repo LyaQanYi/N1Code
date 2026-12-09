@@ -81,7 +81,7 @@ export class McpServerIcons extends Context.Service<
       headers?: Readonly<Record<string, string>>,
     ) => Effect.Effect<string | undefined>;
   }
->()("n1code/mcp/McpServerIcons") {}
+>()("@n1-code/cli/mcp/McpServerIcons") {}
 
 const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;

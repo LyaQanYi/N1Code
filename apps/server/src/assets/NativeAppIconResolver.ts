@@ -31,7 +31,7 @@ export class NativeAppIconResolver extends Context.Service<
   {
     readonly resolve: (app: NativeAppIconReference) => Effect.Effect<string | null>;
   }
->()("n1code/assets/NativeAppIconResolver") {}
+>()("@n1-code/cli/assets/NativeAppIconResolver") {}
 
 function appCacheKey(app: NativeAppIconReference): string {
   return JSON.stringify(app);

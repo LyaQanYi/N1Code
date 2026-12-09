@@ -415,7 +415,7 @@ export class ServerBrowser extends Context.Service<
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
   }
->()("n1code/preview/ServerBrowser") {}
+>()("@n1-code/cli/preview/ServerBrowser") {}
 
 interface ViewerState {
   readonly id: string;

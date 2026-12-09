@@ -295,7 +295,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config build-essential
 
       - name: Test
-        run: vp run --parallel --concurrency-limit 4 --filter '!n1code' --filter '!@n1code/monorepo' --filter '!@n1code/web' test
+        run: vp run --parallel --concurrency-limit 4 --filter '!@n1-code/cli' --filter '!@n1code/monorepo' --filter '!@n1code/web' test
 
   # Web browser tests time out when they share a runner with the other package
   # suites: Chromium gets too little CPU and diff workers miss their 10s start budget.
@@ -390,7 +390,7 @@ jobs:
         run: node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
 
       - name: Test
-        run: vp run --filter n1code test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: vp run --filter @n1-code/cli test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   relay_public_config:
     name: Resolve T3 Connect public config
@@ -553,7 +553,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=n1code... --filter=@n1code/web... --filter=@n1code/desktop... --filter=@n1code/scripts...
+          install-args: --filter=@n1-code/cli... --filter=@n1code/web... --filter=@n1code/desktop... --filter=@n1code/scripts...
         env:
           pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
 
@@ -589,7 +589,7 @@ jobs:
         if: steps.bundle_build.outputs.script == 'build:desktop'
         run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config
 
-      # Runs n1code#build (which depends on @n1code/web#build) and the desktop
+      # Runs @n1-code/cli#build (which depends on @n1code/web#build) and the desktop
       # bundle, so apps/server/dist holds the server bundle plus the web client
       # and apps/desktop/dist-electron the Electron main. build:desktop:bundle
       # skips the Linux browser secret helper, which this artifact does not

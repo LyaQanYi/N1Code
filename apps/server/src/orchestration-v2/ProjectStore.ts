@@ -108,7 +108,7 @@ export class ProjectStoreV2 extends Context.Service<
       readonly workspaceRoots?: ReadonlyArray<string>;
     }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectStoreV2Error>;
   }
->()("n1code/orchestration-v2/ProjectStore/ProjectStoreV2") {}
+>()("@n1-code/cli/orchestration-v2/ProjectStore/ProjectStoreV2") {}
 
 /** @public */
 export const make = Effect.gen(function* () {

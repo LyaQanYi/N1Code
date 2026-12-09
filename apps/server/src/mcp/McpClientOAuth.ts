@@ -263,7 +263,7 @@ export class McpClientOAuth extends Context.Service<
     /** Forgets T3's sign-in to the server, and any sign-in still waiting for its address. */
     readonly signOut: (server: ResolvedMcpServer) => Effect.Effect<void, McpClientOAuthError>;
   }
->()("n1code/mcp/McpClientOAuth") {}
+>()("@n1-code/cli/mcp/McpClientOAuth") {}
 
 const make = Effect.gen(function* () {
   const store = yield* ServerSecretStore.ServerSecretStore;

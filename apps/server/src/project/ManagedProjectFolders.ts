@@ -134,7 +134,7 @@ export class ManagedProjectFolders extends Context.Service<
       NamedProjectError
     >;
   }
->()("n1code/project/ManagedProjectFolders") {}
+>()("@n1-code/cli/project/ManagedProjectFolders") {}
 
 const folderWords = (text: string) =>
   foldLatinDiacritics(text)

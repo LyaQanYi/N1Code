@@ -5571,41 +5571,41 @@
     ],
     " 未连接。"
   ],
-  "90164b8a5bf68c9f": [
-    "无法确认服务器已在 n1code@",
+  "3b7010159934fef5": [
+    "Could not confirm that the server resumed on @n1-code/cli@",
     [
       "version"
     ],
-    " 上恢复。请重新连接以查看更新结果。"
+    ". Reconnect to check the update outcome."
   ],
-  "0c081aa150cccda2": [
-    "n1code@",
+  "b3ec50681d106894": [
+    "The @n1-code/cli@",
     [
       "version"
     ],
-    " 更新在服务器接受重启前结束。"
+    " update ended before the server accepted the restart."
   ],
   "a21dc78925a16ea3": "桌面应用已恢复，但未安装准备好的更新。",
-  "a39fc2719a7760d6": [
-    "n1code@",
+  "d9265fb37b1ceeb7": [
+    "The @n1-code/cli@",
     [
       "version"
     ],
-    " 更新已提交。"
+    " update committed."
   ],
-  "94a4108f41bb9fa7": [
-    "n1code@",
+  "3dd3040116072080": [
+    "The @n1-code/cli@",
     [
       "version"
     ],
-    " 更新已回滚。"
+    " update rolled-back."
   ],
-  "b0e78051d0f50f7d": [
-    "n1code@",
+  "7023d01ced35ab75": [
+    "The @n1-code/cli@",
     [
       "version"
     ],
-    " 更新失败。"
+    " update failed."
   ],
   "271334d88b8554f9": "服务器更新失败。",
   "65a0c52354e19a48": [
@@ -11829,12 +11829,12 @@
     ],
     "。"
   ],
-  "a3bb3a0a88263cca": [
-    "已重新连接到 n1code@",
+  "4de7fdf2c5ed4d65": [
+    "Reconnected on @n1-code/cli@",
     [
       "version"
     ],
-    "。"
+    "."
   ],
   "90d7f42565532a9d": "复制更新命令时剪贴板 API 不可用。",
   "a44c52a5872e5f6a": "无法将更新命令复制到剪贴板。",
@@ -29298,6 +29298,7 @@
   "a2095e1dd5ceb0a2": "最大",
   "21c4783f565470ea": "快速模式",
   "6c454ad3dfb0f8f3": "思考",
+  "f35d47a40c5f77bb": "Default",
   "3b240ec4e6df5717": "关闭",
   "a520461deea14bce": "最低",
   "9c53bd6985434b6b": "构建",

@@ -9,7 +9,7 @@ body:
     attributes:
       value: |
         Use this form for broken behavior, regressions, crashes, or reliability problems.
-        Feature requests belong in [Discussions](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
+        Feature requests can also be opened in [Issues](https://github.com/LyaQanYi/N1Code/issues).
         Search existing issues first and keep the report focused on one problem.
 
   - type: checkboxes

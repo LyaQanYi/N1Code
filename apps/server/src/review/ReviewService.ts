@@ -41,7 +41,7 @@ export class ReviewService extends Context.Service<
       input: ReviewDiffFileContentsInput,
     ) => Effect.Effect<ReviewDiffFileContentsResult, ReviewDiffPreviewError>;
   }
->()("n1code/review/ReviewService") {}
+>()("@n1-code/cli/review/ReviewService") {}
 
 /** @public */
 export const make = Effect.gen(function* () {

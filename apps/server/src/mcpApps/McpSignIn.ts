@@ -91,7 +91,7 @@ export class McpSignIn extends Context.Service<
       readonly config: McpServerConfig | null;
     }) => Effect.Effect<ServerSettingsValue, ServerSettingsError | ProviderMcpSignInError>;
   }
->()("n1code/mcpApps/McpSignIn") {}
+>()("@n1-code/cli/mcpApps/McpSignIn") {}
 
 /** How long a server may take to say whether it takes a sign-in before the page shows none. */
 const GATEWAY_STATUS_WAIT = "10 seconds";

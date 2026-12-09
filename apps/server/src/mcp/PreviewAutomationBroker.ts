@@ -74,7 +74,7 @@ export class PreviewAutomationBroker extends Context.Service<
       request: PreviewAutomationInvokeInput,
     ) => Effect.Effect<A, PreviewAutomationError>;
   }
->()("n1code/mcp/PreviewAutomationBroker") {}
+>()("@n1-code/cli/mcp/PreviewAutomationBroker") {}
 
 interface ClientConnection {
   readonly clientId: string;

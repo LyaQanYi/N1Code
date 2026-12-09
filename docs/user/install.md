@@ -12,20 +12,20 @@ N1 Code stores its database, settings, and logs in `~/.n1` (override with `--bas
 
 ## Command line (`n1`)
 
-Install the `n1code` npm package globally to get the `n1` command (requires Node.js):
+Install the `@n1-code/cli` npm package globally to get the `n1` command (requires Node.js):
 
 ```bash
-npm i -g n1code
+npm i -g @n1-code/cli
 n1
 ```
 
 To run once without a global install:
 
 ```bash
-npx n1code
+npx @n1-code/cli
 ```
 
-> **Important:** Always use `n1code` with `npm` / `npx`. **Never run `npx n1`** — `n1` is an unrelated third-party package on npm. Installing `n1code` registers the `n1` binary command.
+> **Important:** Always use `@n1-code/cli` with `npm` / `npx`. **Never run `npx n1`** — `n1` is an unrelated third-party package on npm. Installing `@n1-code/cli` registers the `n1` binary command.
 
 | Task                          | Command                                                                 |
 | ----------------------------- | ----------------------------------------------------------------------- |
@@ -40,7 +40,7 @@ If `n1` reports a server is already running, connect with `n1 pair` or pass a se
 
 ## Desktop app
 
-Download desktop builds for macOS, Windows, and Linux from this repository's **GitHub Releases**, or build from source.
+Download desktop builds for macOS, Windows, and Linux from [GitHub Releases](https://github.com/LyaQanYi/N1Code/releases), or build from source.
 
 - **Linux AppImage**: `chmod +x ./N1-Code-*.AppImage && ./N1-Code-*.AppImage` (x86_64 and ARM64).
 - **Debian / Ubuntu**: `sudo apt install ./N1-Code-*.deb`
@@ -89,12 +89,12 @@ Open **Settings → Providers** (web or desktop), select the environment, and en
 | **Pi**           | Install [Pi](./providers-pi.md) (Node.js 22.19+) and run `pi` → `/login`.                                                | [Pi](./providers-pi.md)                   |
 | **Muse Code**    | Install [Muse Code](https://dev.meta.ai/docs/muse-code) and run `muse login`.                                            | [Muse Code](./providers-muse.md)          |
 | **fx**           | Install [fx](https://fx.sh) and run `fx login`.                                                                          | [fx](./providers-fx.md)                   |
-| **ZCode**        | Install ZCode CLI and authenticate via OAuth or `BIGMODEL_API_KEY` / `ZAI_API_KEY` in Settings.                          | Configured in Settings → Providers        |
-| **Step Code**    | Install Step Code CLI and run `step login` or set `STEP_API_KEY` in Settings.                                            | Configured in Settings → Providers        |
-| **Qoder**        | Install `qodercli` / `qoderclicn` and sign in or set `QODER_PERSONAL_ACCESS_TOKEN`.                                      | Configured in Settings → Providers        |
-| **Kimi Code**    | Install Kimi Code CLI and sign in via OAuth or set `KIMI_API_KEY` in Settings.                                           | Configured in Settings → Providers        |
-| **MiniMax Code** | Install MiniMax Code CLI and sign in via OAuth or set `MINIMAX_API_KEY` in Settings.                                     | Configured in Settings → Providers        |
-| **CodeBuddy**    | Install CodeBuddy / WorkBuddy CLI and sign in or set `CODEBUDDY_API_KEY` in Settings.                                    | Configured in Settings → Providers        |
+| **ZCode**        | Install ZCode CLI and sign in via OAuth in Settings or set `BIGMODEL_API_KEY` / `ZAI_API_KEY`.                           | [ZCode](./providers-zcode.md)             |
+| **Step Code**    | Install Step Code CLI and sign in via OAuth in Settings or set `STEP_API_KEY`.                                           | [Step Code](./providers-step.md)          |
+| **Qoder**        | Install `qodercli` / `qoderclicn` and sign in via OAuth in Settings or set `QODER_PERSONAL_ACCESS_TOKEN`.                | [Qoder](./providers-qoder.md)             |
+| **Kimi Code**    | Install Kimi Code CLI and sign in via OAuth in Settings or set `KIMI_API_KEY`.                                           | [Kimi Code](./providers-kimi.md)          |
+| **MiniMax Code** | Install MiniMax Code CLI (`mcode`) and sign in via OAuth in Settings or set `MINIMAX_API_KEY`.                           | [MiniMax Code](./providers-minimax.md)    |
+| **CodeBuddy**    | Install CodeBuddy / WorkBuddy CLI and sign in via OAuth in Settings or set `CODEBUDDY_API_KEY`.                          | [CodeBuddy](./providers-codebuddy.md)     |
 | **ACP Registry** | Add GitHub Copilot and other agents in **Settings → Providers → Add provider → Show more**.                              | [ACP](./providers-acp.md)                 |
 
 - **Binary path**: If a CLI isn't on the server's `PATH` (common with version managers), set **Binary path** in the provider's settings.

@@ -9,7 +9,7 @@ export const GET: APIRoute = () => {
 
 > ${SITE_TAGLINE}. N1 Code is free, MIT-licensed, and local-first. It runs Claude Code, Codex, Grok Build, Muse Code, OpenCode, Antigravity, and other coding agents from one desktop, web, and mobile app.
 
-Official builds come from ${absoluteUrl("/download")}, ${GITHUB_REPOSITORY_URL}/releases, and the \`n1code\` package on npm (\`npx n1code@latest\`, providing the \`n1\` CLI).
+Official builds come from ${absoluteUrl("/download")}, ${GITHUB_REPOSITORY_URL}/releases, and the \`@n1-code/cli\` package on npm (\`npx @n1-code/cli@latest\`, providing the \`n1\` CLI).
 
 ## Official links
 
@@ -17,7 +17,7 @@ Official builds come from ${absoluteUrl("/download")}, ${GITHUB_REPOSITORY_URL}/
 - [Download N1 Code](${absoluteUrl("/download")}): macOS, Windows, and Linux installers
 - [Source code](${GITHUB_REPOSITORY_URL}): the MIT-licensed repository
 - [Releases](${GITHUB_REPOSITORY_URL}/releases): release builds and changelogs
-- [npm package](https://www.npmjs.com/package/n1code): run \`npx n1code@latest\` or \`npm i -g n1code\` (CLI command: \`n1\`)
+- [npm package](https://www.npmjs.com/package/@n1-code/cli): run \`npx @n1-code/cli@latest\` or \`npm i -g @n1-code/cli\` (CLI command: \`n1\`)
 - [iOS app](${IOS_APP_STORE_URL})
 - [Android app](${ANDROID_PLAY_STORE_URL})
 

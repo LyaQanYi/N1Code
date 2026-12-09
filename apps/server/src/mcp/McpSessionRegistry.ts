@@ -41,7 +41,7 @@ export interface McpSessionRegistryShape {
 export class McpSessionRegistry extends Context.Service<
   McpSessionRegistry,
   McpSessionRegistryShape
->()("n1code/mcp/McpSessionRegistry") {}
+>()("@n1-code/cli/mcp/McpSessionRegistry") {}
 
 interface AliveMark {
   readonly wallMs: number;

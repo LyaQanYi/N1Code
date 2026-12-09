@@ -21,14 +21,14 @@ const RUNS_EVERYTHING = [
 // Includes cross-package reads absent from package.json dependencies.
 const EXTRA_OWNERS = [
   // Vite configs and tsconfigs of these apps import scripts/lib directly.
-  [/^scripts\/lib\//, ["@n1code/desktop", "@n1code/mobile", "@n1code/web", "n1code"]],
+  [/^scripts\/lib\//, ["@n1code/desktop", "@n1code/mobile", "@n1code/web", "@n1-code/cli"]],
   // scripts/build-desktop-artifact.ts reads the GNOME extension manifest.
   [/^apps\/desktop\/gnome-extension\//, ["@n1code/scripts"]],
   [/^native\/browser-secret\//, ["@n1code/desktop"]],
   [/^native\/kde-snap-shot\//, ["@n1code/desktop"]],
   [/^native\/libghostty-vt\//, ["@n1code/web", "@n1code/mobile-nitro"]],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
-  [/^docs\/user\/t3-connect-troubleshooting\.md$/, ["n1code"]],
+  [/^docs\/user\/t3-connect-troubleshooting\.md$/, ["@n1-code/cli"]],
   // apps/mobile-nitro imports/bundles/symlinks shared catalogs, assets, browser streams, and native sources from apps/mobile.
   [/^apps\/mobile\/gt\.config\.json$/, ["@n1code/mobile-nitro"]],
   [/^apps\/mobile\/src\/i18n\/translations\//, ["@n1code/mobile-nitro"]],
@@ -48,18 +48,18 @@ const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 // These tests read other packages without declaring dependencies.
 const TEST_ONLY_DEPS = {
   // Evals import the server's source to test its real model-facing text.
-  "@n1code/evals": ["n1code"],
+  "@n1code/evals": ["@n1-code/cli"],
   "@n1code/provider-pi": ["@n1code/client-runtime"],
   "@n1code/scripts": [
     "@n1code/desktop",
     "@n1code/mobile",
     "@n1code/web",
-    "n1code",
+    "@n1-code/cli",
     "@n1code/provider-cursor",
   ],
 };
 // The server bundles the web build without importing it.
-const BUILD_ONLY_DEPS = { n1code: ["@n1code/web"] };
+const BUILD_ONLY_DEPS = { "@n1-code/cli": ["@n1code/web"] };
 
 const MOBILE_NATIVE =
   /^apps\/mobile\/.*\.(swift|kt|kts)$|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^package\.json$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//;
@@ -79,7 +79,7 @@ const DESKTOP_LAUNCH = [
   /^scripts\/(smoke-desktop-app\.ts|fixtures\/desktop-launch\/)/,
 ];
 
-const OWN_TEST_JOB = new Set(["n1code", "@n1code/web", "@n1code/monorepo"]);
+const OWN_TEST_JOB = new Set(["@n1-code/cli", "@n1code/web", "@n1code/monorepo"]);
 
 function readWorkspace() {
   const patterns = [];
@@ -189,13 +189,13 @@ function decide(files, packages, full) {
     affected: [...affected].sort(),
     outputs: {
       typecheck: affected.size > 0,
-      build: has("@n1code/desktop") || has("n1code") || has("@n1code/web") || desktopLaunch,
+      build: has("@n1code/desktop") || has("@n1-code/cli") || has("@n1code/web") || desktopLaunch,
       desktop_launch: desktopLaunch,
       test: tested.length > 0,
       // Empty means every package the Test job covers.
       test_packages: everything ? "" : tested.map((pkg) => pkg.name).join(" "),
       test_web: has("@n1code/web"),
-      test_server: has("n1code"),
+      test_server: has("@n1-code/cli"),
       rust: everything || rust,
       release_smoke: scriptsChanged,
       mobile_native: files === null || files.some((file) => MOBILE_NATIVE.test(file)),

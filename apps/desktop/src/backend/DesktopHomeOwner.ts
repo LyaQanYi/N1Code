@@ -96,7 +96,7 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
     onNone: () =>
       m(
         msg(
-          "Another N1 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `n1 update`. If the older launcher cannot update, run `n1 service uninstall` and optionally reinstall with `n1 service install` from a current CLI. Use `npx n1code@latest` if `n1` is missing or outdated, and pass `--base-dir` with the service's N1 home to each command. Then reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server.",
+          "Another N1 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `n1 update`. If the older launcher cannot update, run `n1 service uninstall` and optionally reinstall with `n1 service install` from a current CLI. Use `npx @n1-code/cli@latest` if `n1` is missing or outdated, and pass `--base-dir` with the service's N1 home to each command. Then reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server.",
         ),
       ),
     onSome: (owner) => {

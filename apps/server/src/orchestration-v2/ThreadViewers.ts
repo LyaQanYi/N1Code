@@ -14,7 +14,7 @@ export class ThreadViewers extends Context.Service<
     readonly previewTheme: (threadId: string) => HtmlPreviewTheme | undefined;
     readonly watchPreviewTheme: (threadId: string, theme: HtmlPreviewTheme) => Stream.Stream<true>;
   }
->()("n1code/orchestration-v2/ThreadViewers") {}
+>()("@n1-code/cli/orchestration-v2/ThreadViewers") {}
 
 export const layer = Layer.sync(ThreadViewers, () => {
   const viewers = new Map<string, number>();

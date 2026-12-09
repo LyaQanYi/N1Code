@@ -84,7 +84,7 @@ export interface CommandReceiptStoreV2Shape {
 export class CommandReceiptStoreV2 extends Context.Service<
   CommandReceiptStoreV2,
   CommandReceiptStoreV2Shape
->()("n1code/orchestration-v2/CommandReceiptStore/CommandReceiptStoreV2") {}
+>()("@n1-code/cli/orchestration-v2/CommandReceiptStore/CommandReceiptStoreV2") {}
 
 const decodeReceipt = Schema.decodeUnknownEffect(
   CommandReceiptV2.mapFields((fields) => ({

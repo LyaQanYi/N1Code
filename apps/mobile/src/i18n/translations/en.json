@@ -14385,37 +14385,37 @@
     ],
     " is not connected."
   ],
-  "90164b8a5bf68c9f": [
-    "Could not confirm that the server resumed on t3@",
+  "3b7010159934fef5": [
+    "Could not confirm that the server resumed on @n1-code/cli@",
     [
       "version"
     ],
     ". Reconnect to check the update outcome."
   ],
-  "0c081aa150cccda2": [
-    "The t3@",
+  "b3ec50681d106894": [
+    "The @n1-code/cli@",
     [
       "version"
     ],
     " update ended before the server accepted the restart."
   ],
   "a21dc78925a16ea3": "The desktop app resumed without installing the prepared update.",
-  "a39fc2719a7760d6": [
-    "The t3@",
+  "d9265fb37b1ceeb7": [
+    "The @n1-code/cli@",
     [
       "version"
     ],
     " update committed."
   ],
-  "94a4108f41bb9fa7": [
-    "The t3@",
+  "3dd3040116072080": [
+    "The @n1-code/cli@",
     [
       "version"
     ],
     " update rolled-back."
   ],
-  "b0e78051d0f50f7d": [
-    "The t3@",
+  "7023d01ced35ab75": [
+    "The @n1-code/cli@",
     [
       "version"
     ],

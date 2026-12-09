@@ -623,7 +623,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   );
   yield* requireInput(
     path.join(webClient, "index.html"),
-    "Run `vp run --filter n1code build` first.",
+    "Run `vp run --filter @n1-code/cli build` first.",
   );
   yield* requireInput(
     resourceMonitorDir,

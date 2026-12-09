@@ -17,7 +17,7 @@ Install the `n1` CLI first ([Command line](./install.md#command-line-n1)), then 
 | Remove service, launcher, and downloads | `n1 uninstall` (keeps `~/.n1/userdata` and `service.env`) |
 
 - Pairing codes are never written to logs; run `n1 pair` or `n1 up --lan` on the host to connect a device.
-- To upgrade the background service to a newer release, upgrade `n1code` (`npm i -g n1code@latest` or rebuild from source) and run `n1 service restart` ([Updating N1 Code](./updating.md)).
+- To upgrade the background service to a newer release, upgrade `@n1-code/cli` (`npm i -g @n1-code/cli@latest` or rebuild from source) and run `n1 service restart` ([Updating N1 Code](./updating.md)).
 
 ## Local network access
 

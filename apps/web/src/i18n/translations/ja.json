@@ -5446,41 +5446,41 @@
     ],
     " は接続されていません。"
   ],
-  "90164b8a5bf68c9f": [
-    "サーバーが n1code@",
+  "3b7010159934fef5": [
+    "Could not confirm that the server resumed on @n1-code/cli@",
     [
       "version"
     ],
-    " で再開したことを確認できませんでした。更新の結果を確認するには再接続してください。"
+    ". Reconnect to check the update outcome."
   ],
-  "0c081aa150cccda2": [
-    "サーバーが再起動を受け付ける前に n1code@",
+  "b3ec50681d106894": [
+    "The @n1-code/cli@",
     [
       "version"
     ],
-    " の更新が終了しました。"
+    " update ended before the server accepted the restart."
   ],
   "a21dc78925a16ea3": "デスクトップアプリは準備済みの更新をインストールせずに再開しました。",
-  "a39fc2719a7760d6": [
-    "n1code@",
+  "d9265fb37b1ceeb7": [
+    "The @n1-code/cli@",
     [
       "version"
     ],
-    " の更新が確定しました。"
+    " update committed."
   ],
-  "94a4108f41bb9fa7": [
-    "n1code@",
+  "3dd3040116072080": [
+    "The @n1-code/cli@",
     [
       "version"
     ],
-    " の更新はロールバックされました。"
+    " update rolled-back."
   ],
-  "b0e78051d0f50f7d": [
-    "n1code@",
+  "7023d01ced35ab75": [
+    "The @n1-code/cli@",
     [
       "version"
     ],
-    " の更新に失敗しました。"
+    " update failed."
   ],
   "271334d88b8554f9": "サーバーの更新に失敗しました。",
   "65a0c52354e19a48": [
@@ -11660,12 +11660,12 @@
     ],
     " で再起動しました。"
   ],
-  "a3bb3a0a88263cca": [
-    "n1code@",
+  "4de7fdf2c5ed4d65": [
+    "Reconnected on @n1-code/cli@",
     [
       "version"
     ],
-    " で再接続しました。"
+    "."
   ],
   "90d7f42565532a9d": "更新コマンドをコピーする際にクリップボード API を利用できませんでした。",
   "a44c52a5872e5f6a": "更新コマンドをクリップボードにコピーできませんでした。",
@@ -29015,6 +29015,7 @@
   "a2095e1dd5ceb0a2": "最大",
   "21c4783f565470ea": "高速モード",
   "6c454ad3dfb0f8f3": "思考",
+  "f35d47a40c5f77bb": "Default",
   "3b240ec4e6df5717": "オフ",
   "a520461deea14bce": "最小",
   "9c53bd6985434b6b": "Build",

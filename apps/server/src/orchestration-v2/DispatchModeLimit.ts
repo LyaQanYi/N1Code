@@ -24,7 +24,7 @@ export interface DispatchModeLimitValue extends DispatchModes {
 }
 
 export const DispatchModeLimit = Context.Reference<DispatchModeLimitValue | undefined>(
-  "n1code/orchestration-v2/DispatchModeLimit",
+  "@n1-code/cli/orchestration-v2/DispatchModeLimit",
   { defaultValue: () => undefined },
 );
 

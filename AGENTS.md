@@ -1,6 +1,6 @@
 # N1 Code
 
-N1 Code is a local-first, zero-telemetry GUI and multi-CLI control plane for coding agents, forked from the MIT-licensed T3 Code source code. A Node WebSocket server (`n1code` npm package, `n1` CLI command, `@n1code/*` workspace packages) wraps provider CLIs and agents (Codex, Claude Code, Cursor/Grok Build, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx, ZCode, Step Code, Qoder, Kimi Code, MiniMax Code, CodeBuddy, and ACP Registry agents) and serves web, desktop, and self-built mobile clients.
+N1 Code is a local-first, zero-telemetry GUI and multi-CLI control plane for coding agents, forked from the MIT-licensed T3 Code source code. A Node WebSocket server (`@n1-code/cli` npm package, `n1` CLI command, `@n1code/*` internal workspace packages) wraps provider CLIs and agents (Codex, Claude Code, Cursor/Grok Build, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx, ZCode, Step Code, Qoder, Kimi Code, MiniMax Code, CodeBuddy, and ACP Registry agents) and serves web, desktop, and self-built mobile clients.
 
 You can think of N1 Code as an open-source, pure-local "bring-your-own-subscription" control plane with parallel Lead CLI orchestration (`Solo` / `Orchestrate`) and safe worktree collection/merging (`collect_and_merge`).
 
@@ -112,9 +112,9 @@ Most code changes do not need an internal documentation change. Agents can read 
 
 ## Where code lives
 
-Workspace packages use the `@n1code/*` scope. The CLI/server package is published as `n1code` and exposes the `n1` command.
+Internal workspace packages use the `@n1code/*` scope. The CLI/server package is published as `@n1-code/cli` and exposes the `n1` command.
 
-- `apps/server` (`n1code` / `n1`) - WebSocket, event-sourced orchestration (`Orchestrator` → `EventSink` → `EffectWorker`), providers, checkpointing, `WorktreeCollectMergeService`, and Solo/Orchestrate MCP gating. Read [02_effect-services.md](docs/internals/02_effect-services.md) and `.repos/effect/LLMS.md` (once `.repos/` is synced).
+- `apps/server` (`@n1-code/cli` / `n1`) - WebSocket, event-sourced orchestration (`Orchestrator` → `EventSink` → `EffectWorker`), providers, checkpointing, `WorktreeCollectMergeService`, and Solo/Orchestrate MCP gating. Read [02_effect-services.md](docs/internals/02_effect-services.md) and `.repos/effect/LLMS.md` (once `.repos/` is synced).
 - `apps/web` (`@n1code/web`) - React/Vite UI. `apps/desktop` wraps it; `apps/mobile` is React Native; `apps/mobile-nitro` is the Nitro UI mobile client; `apps/marketing` is the site.
 - `packages/contracts` (`@n1code/contracts`) - Effect/Schema wire contracts plus small derived helpers. No heavy runtime logic.
 - `packages/shared` (`@n1code/shared`) - shared runtime utils, subpath exports, no barrel.

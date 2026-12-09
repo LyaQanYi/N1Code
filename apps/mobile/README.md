@@ -1,7 +1,7 @@
 # N1 Code Mobile
 
 > [!NOTE]
-> To install the released app from the App Store or Google Play, see [Mobile app](../../docs/user/install.md#mobile-app). This guide covers building it from source.
+> N1 Code does not publish builds to the App Store or Google Play; see [Mobile app (self-built from source)](../../docs/user/install.md#mobile-app-self-built-from-source). This guide covers building it from source.
 
 ## Quickstart
 
@@ -16,9 +16,7 @@ This app has three variants:
 
 Run commands from `apps/mobile`.
 
-T3 Connect is optional and disabled in a fresh clone. Public configuration belongs in the
-repository-root `.env` or `.env.local`, not an `apps/mobile/.env` file. See
-[`../../.env.example`](../../.env.example).
+Cloud relay / Clerk auth is disabled in pure-local N1 Code builds; pair directly over LAN or Tailscale. See [`../../.env.example`](../../.env.example).
 
 ## Development
 
@@ -35,9 +33,8 @@ The device argument can be omitted when exactly one device is booted or connecte
 compares this checkout's Expo fingerprint and the installed binary with its last install record,
 and reuses a matching client. Otherwise it installs the build for that fingerprint from
 `~/.cache/t3code/native-clients/artifacts`, then the shared task cache, and builds only when
-neither has it. A build runs in the `Mobile Dev Client` workflow (Blacksmith runners with warm
-Gradle and ccache state, and a macOS runner for iOS) when `gh` may dispatch workflows on
-`pingdotgg/t3code` and HEAD is pushed; the helper waits for the client in the shared cache.
+neither has it. A build runs in the `Mobile Dev Client` workflow when `gh` may dispatch workflows on
+`LyaQanYi/N1Code` and HEAD is pushed; the helper waits for the client in the shared cache.
 Otherwise, or when HEAD lacks your native edits or `T3_NATIVE_CLIENT_BUILD=local` is set, it builds
 on this machine. Main's client is built there on every native change, so most checkouts hit. One
 iOS simulator build serves every iPhone and iPad simulator, and one APK per ABI (x86_64 or

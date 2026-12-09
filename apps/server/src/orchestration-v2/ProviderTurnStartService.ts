@@ -441,7 +441,7 @@ export function resolveEffectiveModelSelectionForOrchestrationMode(
 export class ProviderTurnStartServiceV2 extends Context.Service<
   ProviderTurnStartServiceV2,
   ProviderTurnStartServiceV2Shape
->()("n1code/orchestration-v2/ProviderTurnStartService/ProviderTurnStartServiceV2") {}
+>()("@n1-code/cli/orchestration-v2/ProviderTurnStartService/ProviderTurnStartServiceV2") {}
 
 export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,

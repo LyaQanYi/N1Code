@@ -1,5 +1,5 @@
-blank_issues_enabled: false
+blank_issues_enabled: true
 contact_links:
-  - name: Feature request
-    url: https://github.com/pingdotgg/t3code/discussions/categories/ideas
-    about: Suggest an improvement or new capability in Discussions.
+  - name: Feature request / Question
+    url: https://github.com/LyaQanYi/N1Code/issues/new
+    about: Suggest an improvement, provider integration, or ask a question in Issues.

@@ -1,6 +1,8 @@
-# T3 Connect setup
+# Cloud relay reference (disabled in N1 Code)
 
-Deployment and client configuration for T3 Connect. See [T3 Connect](../internals/06_t3-connect.md) for trust boundaries and [infra/relay/README.md](../../infra/relay/README.md#deployment) for relay provisioning.
+> **Status in N1 Code:** Upstream's T3 Connect cloud relay and Clerk cloud authentication are **hard-disabled at compile time and runtime** in N1 Code's pure-local builds (`hasCloudPublicConfig() === false`). See [Cloud relay (disabled in N1 Code)](../internals/06_t3-connect.md) and [Remote access](../user/remote-access.md) for direct LAN, Tailscale, and SSH access.
+>
+> The upstream reference below is retained only for understanding the dormant relay configuration surface when syncing upstream releases.
 
 ## Public application configuration
 
@@ -75,5 +77,5 @@ Unsigned `dev:desktop` cannot exercise passkeys. For renderer HMR with passkeys,
 
 ```sh
 VITE_DEV_SERVER_URL=http://127.0.0.1:5733 T3CODE_PORT=13773 \
-  "/Applications/T3 Code (Alpha).app/Contents/MacOS/T3 Code (Alpha)"
+  "/Applications/N1 Code.app/Contents/MacOS/N1 Code"
 ```

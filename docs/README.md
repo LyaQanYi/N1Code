@@ -27,7 +27,7 @@ New to N1 Code? Start with the **[User Guide & Index](./user/README.md)** for ho
 
 ### Providers
 
-[Codex](./user/providers-codex.md) · [Claude](./user/providers-claude.md) · [Grok Build](./user/providers-grok.md) · [Antigravity](./user/providers-antigravity.md) · [OpenCode](./user/providers-opencode.md) · [Kiro](./user/providers-kiro.md) · [Pi](./user/providers-pi.md) · [Muse Code](./user/providers-muse.md) · [fx](./user/providers-fx.md) · [ACP providers](./user/providers-acp.md) — plus native adapters for **ZCode**, **Step Code**, **Qoder**, **Kimi Code**, **MiniMax Code**, and **CodeBuddy** ([Provider setup](./user/install.md#providers)).
+[Codex](./user/providers-codex.md) · [Claude](./user/providers-claude.md) · [Grok Build](./user/providers-grok.md) · [Antigravity](./user/providers-antigravity.md) · [OpenCode](./user/providers-opencode.md) · [Kiro](./user/providers-kiro.md) · [Pi](./user/providers-pi.md) · [Muse Code](./user/providers-muse.md) · [fx](./user/providers-fx.md) · [ZCode](./user/providers-zcode.md) · [Step Code](./user/providers-step.md) · [Qoder](./user/providers-qoder.md) · [Kimi Code](./user/providers-kimi.md) · [MiniMax Code](./user/providers-minimax.md) · [CodeBuddy](./user/providers-codebuddy.md) · [ACP providers](./user/providers-acp.md)
 
 ---
 

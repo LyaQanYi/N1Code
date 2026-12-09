@@ -69,7 +69,7 @@ export class FeedbackService extends Context.Service<
       | FeedbackStorageError
     >;
   }
->()("n1code/feedback/FeedbackService") {}
+>()("@n1-code/cli/feedback/FeedbackService") {}
 
 const storageError = (cause: unknown) => new FeedbackStorageError({ cause });
 

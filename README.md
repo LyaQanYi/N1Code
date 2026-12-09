@@ -19,21 +19,21 @@
 Install globally from npm or run directly with `npx`:
 
 ```bash
-npm i -g n1code
+npm i -g @n1-code/cli
 n1
 ```
 
 Or run once without a global install:
 
 ```bash
-npx n1code
+npx @n1-code/cli
 ```
 
-> **Note:** The npm package name is `n1code` and the installed CLI command is `n1`. **Never run `npx n1`** — `n1` is an unrelated package on npm.
+> **Note:** The npm package name is `@n1-code/cli` and the installed CLI command is `n1`. **Never run `npx n1`** — `n1` is an unrelated package on npm.
 
 ### Desktop app
 
-Download desktop builds for macOS, Windows, and Linux from this repository's **GitHub Releases**, or build from source (see [Local Development](#local-development) and [Install N1 Code](./docs/user/install.md)).
+Download desktop builds for macOS, Windows, and Linux from [GitHub Releases](https://github.com/LyaQanYi/N1Code/releases), or build from source (see [Local Development](#local-development) and [Install N1 Code](./docs/user/install.md)).
 
 Remote desktop auto-updates are disabled in N1 Code. To upgrade, install a newer GitHub Release or rebuild from source.
 
@@ -75,10 +75,10 @@ See the [development runbook](./docs/operations/00_development.md#first-checkout
 
 ## Contributing
 
-Small, focused bug fixes and provider improvements are welcome via this repository's **Issues** and **Pull Requests**.
+Small, focused bug fixes and provider improvements are welcome via [GitHub Issues](https://github.com/LyaQanYi/N1Code/issues) and [Pull Requests](https://github.com/LyaQanYi/N1Code/pulls).
 
 - Read [CONTRIBUTING.md](./CONTRIBUTING.md) before reporting a bug or opening a pull request.
-- Open feature proposals and bug reports in this repository's **Issues**.
+- Open feature proposals and bug reports in [GitHub Issues](https://github.com/LyaQanYi/N1Code/issues).
 - Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout), review the [architecture overview](./docs/internals/01_architecture.md), and see the [upstream sync runbook](./docs/operations/fork-sync.md) for fork maintenance.
 
 ## License
@@ -89,4 +89,4 @@ The source code in this repository is licensed under the [MIT License](./LICENSE
 
 N1 Code follows upstream's [TRADEMARK.md](./TRADEMARK.md) policy. The MIT License applies only to the source code and grants no rights to T3 Tools, Inc.'s trademarks, logos, wordmarks, domains, or trade dress.
 
-This project replaces all user-facing branding—product name, wordmark, logos, application icons, bundle/app IDs (`com.n1code.*`), workspace package scope (`@n1code/*`), npm package (`n1code`), and CLI command (`n1`)—and is maintained as an independent, unofficial fork that is not affiliated with or endorsed by T3 Tools, Inc.
+This project replaces all user-facing branding—product name, wordmark, logos, application icons, bundle/app IDs (`com.n1code.*`), internal workspace package scope (`@n1code/*`), published npm package (`@n1-code/cli`), and CLI command (`n1`)—and is maintained as an independent, unofficial fork that is not affiliated with or endorsed by T3 Tools, Inc.

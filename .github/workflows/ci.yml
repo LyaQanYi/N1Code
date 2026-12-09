@@ -109,7 +109,7 @@ jobs:
         run: vp run --filter @n1code/source-control-github generate --check
 
       - name: Check generated Expo GraphQL operations
-        run: vp run --filter n1code generate --check
+        run: vp run --filter @n1-code/cli generate --check
 
       - name: Check generated Linear GraphQL operations
         run: vp run --filter @n1code/issue-tracker-linear generate --check
@@ -359,7 +359,7 @@ jobs:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
         run: |
           set -o pipefail
-          filters=(--filter '!n1code' --filter '!@n1code/monorepo' --filter '!@n1code/web')
+          filters=(--filter '!@n1-code/cli' --filter '!@n1code/monorepo' --filter '!@n1code/web')
           if [[ -n "$TEST_PACKAGES" ]]; then
             filters=()
             for package in $TEST_PACKAGES; do filters+=(--filter "$package"); done

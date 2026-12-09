@@ -67,7 +67,7 @@
   "6a397c015d841ac1": "N1 Code utilisera le backend Windows pour ce lancement et réessaiera WSL au prochain démarrage de l’app.",
   "1d2cdba7f33a334f": "Le backend WSL n’a pas pu démarrer",
   "b721e7fe3cafe2f8": "Retour au backend Windows pour que N1 Code puisse s’ouvrir. Réactivez le backend WSL depuis Paramètres > Partage et accès une fois la distribution WSL réparée.",
-  "ef074d4a6e1190b9": "Another N1 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `n1 update`. If the older launcher cannot update, run `n1 service uninstall` and optionally reinstall with `n1 service install` from a current CLI. Use `npx n1code@latest` if `n1` is missing or outdated, and pass `--base-dir` with the service's N1 home to each command. Then reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server.",
+  "a7782ad3592509bd": "Another N1 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `n1 update`. If the older launcher cannot update, run `n1 service uninstall` and optionally reinstall with `n1 service install` from a current CLI. Use `npx @n1-code/cli@latest` if `n1` is missing or outdated, and pass `--base-dir` with the service's N1 home to each command. Then reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server.",
   "fbc87d09845c53bb": [
     "The N1 Code background service is using this N1 home (PID ",
     [

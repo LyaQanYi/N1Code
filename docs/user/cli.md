@@ -1,8 +1,8 @@
 # CLI reference (`n1`)
 
-The `n1` command (installed via the `n1code` npm package) runs and manages N1 Code servers, background services, direct remote access, threads, workflows, and diagnostics. Run `n1 --help` or `n1 <command> --help` for full flags.
+The `n1` command (installed via the `@n1-code/cli` npm package) runs and manages N1 Code servers, background services, direct remote access, threads, workflows, and diagnostics. Run `n1 --help` or `n1 <command> --help` for full flags.
 
-See [Install N1 Code](./install.md#command-line-n1) for installation (`npm i -g n1code` or `npx n1code` — never run `npx n1`).
+See [Install N1 Code](./install.md#command-line-n1) for installation (`npm i -g @n1-code/cli` or `npx @n1-code/cli` — never run `npx n1`).
 
 ## Running and connecting
 
@@ -24,13 +24,13 @@ See [Install N1 Code](./install.md#command-line-n1) for installation (`npm i -g 
 | `n1 service`                  | Manage the background service (`install`, `status`, `restart`, `uninstall`, `protect [--undo]`). See [Background service](./background-service.md). |
 | `n1 install` / `n1 uninstall` | Install or remove the `n1` launcher and background service (keeps `~/.n1/userdata`).                                                                |
 
-To upgrade the CLI, run `npm i -g n1code@latest` or rebuild from source ([Updating N1 Code](./updating.md)).
+To upgrade the CLI, run `npm i -g @n1-code/cli@latest` or rebuild from source ([Updating N1 Code](./updating.md)).
 
 ## Threads, projects, and workflows
 
 | Command       | Description                                                                                                                                                                                                   |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `n1 thread`   | Script threads on the host (`start`, `send`, `show`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-t3-thread). |
+| `n1 thread`   | Script threads on the host (`start`, `send`, `show`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-n1-thread). |
 | `n1 project`  | Manage projects on the host (e.g. `n1 project add <path> --track <folder>`).                                                                                                                                  |
 | `n1 workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                        |
 

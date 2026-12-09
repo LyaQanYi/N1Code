@@ -38,7 +38,7 @@ export type {
 } from "@n1code/provider-core/server/textGeneration";
 
 export class TextGeneration extends Context.Service<TextGeneration, ProviderTextGeneration>()(
-  "n1code/textGeneration/TextGeneration",
+  "@n1-code/cli/textGeneration/TextGeneration",
 ) {}
 
 type TextGenerationOp =

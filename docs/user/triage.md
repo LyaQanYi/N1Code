@@ -13,10 +13,10 @@ If the app won't start or in-app triage fails, run:
 ```sh
 n1 triage
 # Or without a global install (never run `npx n1`):
-npx n1code triage
+npx @n1-code/cli triage
 # Or choose a specific CLI agent and model:
-npx n1code triage --agent codex --model <model-id>
-npx n1code triage --agent antigravity
+npx @n1-code/cli triage --agent codex --model <model-id>
+npx @n1-code/cli triage --agent antigravity
 ```
 
 Supports Claude Code, Codex, and standalone Antigravity (`agy` on `PATH` with its own sign-in; N1 Code's managed ACP runtime does not include the standalone terminal CLI).

@@ -119,4 +119,4 @@ export class WorkflowAgents extends Context.Service<
       options?: { readonly once?: boolean },
     ) => Effect.Effect<"stopped" | "ended", WorkflowAgentError>;
   }
->()("n1code/workflows/WorkflowAgents") {}
+>()("@n1-code/cli/workflows/WorkflowAgents") {}

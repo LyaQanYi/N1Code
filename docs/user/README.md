@@ -41,7 +41,7 @@ N1 Code is a local-first, zero-telemetry open-source control plane for coding ag
 
 ### Getting started
 
-- [Install N1 Code](./install.md) — Desktop app, `n1` CLI (`n1code` npm package), source builds, WSL, and provider setup.
+- [Install N1 Code](./install.md) — Desktop app, `n1` CLI (`@n1-code/cli` npm package), source builds, WSL, and provider setup.
 - [Welcome page](./welcome-page.md) — First-run setup and importing existing Claude, Codex, and Pi sessions.
 - [FAQ](./faq.md) — Common questions on subscriptions, privacy, pure-local mode, and troubleshooting.
 - [Threads from older versions](./thread-migration.md) — V1 → V2 database migration and recovery backups.
@@ -93,8 +93,13 @@ N1 Code is a local-first, zero-telemetry open-source control plane for coding ag
 - [Pi](./providers-pi.md) — Pi setup, extensions, thinking/speed tiers, and folder trust.
 - [Muse Code](./providers-muse.md) — Muse CLI, `META_API_KEY`, and limitations.
 - [fx](./providers-fx.md) — fx backends, effort, skills, and permissions.
+- [ZCode](./providers-zcode.md) — BigModel (China) / Z.AI (Global) OAuth, API keys, and usage quota key.
+- [Step Code](./providers-step.md) — Step Plan (China / Overseas) OAuth and `STEP_API_KEY`.
+- [Qoder](./providers-qoder.md) — `qodercli` / `qoderclicn` OAuth and personal access tokens.
+- [Kimi Code](./providers-kimi.md) — Device Flow OAuth (Mainland China / Global) and `KIMI_API_KEY`.
+- [MiniMax Code](./providers-minimax.md) — `mcode` OAuth (China / Global) and `MINIMAX_API_KEY`.
+- [CodeBuddy](./providers-codebuddy.md) — CodeBuddy / WorkBuddy ACP OAuth, quota tracking, and `CODEBUDDY_API_KEY`.
 - [ACP providers](./providers-acp.md) — ACP Registry agents and local ACP commands.
-- **Additional native CLI providers** — ZCode, Step Code, Qoder, Kimi Code, MiniMax Code, and CodeBuddy ([Provider setup](./install.md#providers)).
 
 ### Remote, mobile & integrations
 

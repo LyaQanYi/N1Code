@@ -360,7 +360,7 @@ export interface GitRemoteStatusOptions {
  * slow status fetch land. Its status read waits for a running fetch instead of using the last
  * fetched references after five seconds. The fetch keeps its own safety limit.
  */
-export const AwaitStatusFetch = Context.Reference<boolean>("n1code/vcs/AwaitStatusFetch", {
+export const AwaitStatusFetch = Context.Reference<boolean>("@n1-code/cli/vcs/AwaitStatusFetch", {
   defaultValue: () => false,
 });
 
@@ -409,14 +409,14 @@ export type RepositoryHooksPolicy =
   | { readonly _tag: "approved-push"; readonly digest: string | null };
 
 export const RepositoryHooks = Context.Reference<RepositoryHooksPolicy>(
-  "n1code/vcs/RepositoryHooks",
+  "@n1-code/cli/vcs/RepositoryHooks",
   {
     defaultValue: () => ({ _tag: "all" }),
   },
 );
 
 /** Set by background discovery so its Git commands run in their own small lane, not the user's. */
-export const BackgroundGitWork = Context.Reference<boolean>("n1code/vcs/BackgroundGitWork", {
+export const BackgroundGitWork = Context.Reference<boolean>("@n1-code/cli/vcs/BackgroundGitWork", {
   defaultValue: () => false,
 });
 
@@ -610,7 +610,7 @@ export class GitVcsDriver extends Context.Service<
     readonly invalidateRefs: (cwd: string) => Effect.Effect<void>;
     readonly listLocalBranchNames: (cwd: string) => Effect.Effect<string[], GitCommandError>;
   }
->()("n1code/vcs/GitVcsDriver") {}
+>()("@n1-code/cli/vcs/GitVcsDriver") {}
 
 const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const FLAGGED_INDEX_ENTRIES_MAX_BYTES = 1024 * 1024;

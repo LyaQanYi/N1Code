@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 export class DatabaseMigrationProgress extends Context.Service<
   DatabaseMigrationProgress,
   { readonly current: Ref.Ref<Progress | null> }
->()("n1code/persistence/DatabaseMigrationProgress") {}
+>()("@n1-code/cli/persistence/DatabaseMigrationProgress") {}
 
 export const layer = Layer.effect(
   DatabaseMigrationProgress,

@@ -67,7 +67,7 @@ export class SpeechModelStore extends Context.Service<
     /** Removes N1 Code's file or link; a linked file itself is left in place. */
     readonly remove: (model: ModelFile) => Effect.Effect<void, PlatformError>;
   }
->()("n1code/speech/SpeechModelStore") {}
+>()("@n1-code/cli/speech/SpeechModelStore") {}
 
 const DOWNLOAD_ATTEMPTS = 3;
 const PARTIAL_FILENAME =

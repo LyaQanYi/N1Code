@@ -212,4 +212,4 @@ export class DeviceHost extends Context.Service<
     /** Stops helpers. Devices themselves keep running; the user owns those. */
     readonly stop: Effect.Effect<void>;
   }
->()("n1code/device/DeviceHost") {}
+>()("@n1-code/cli/device/DeviceHost") {}

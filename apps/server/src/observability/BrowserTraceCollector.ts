@@ -8,7 +8,7 @@ export class BrowserTraceCollector extends Context.Service<
   {
     readonly record: (records: ReadonlyArray<TraceRecord>) => Effect.Effect<void>;
   }
->()("n1code/observability/BrowserTraceCollector") {}
+>()("@n1-code/cli/observability/BrowserTraceCollector") {}
 
 /** @public */
 export const make = (sink: TraceSink): BrowserTraceCollector["Service"] =>

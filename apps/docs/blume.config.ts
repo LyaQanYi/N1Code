@@ -33,17 +33,17 @@ export default defineConfig({
   title: "N1 Code Docs",
   description:
     "How to install, use, and run N1 Code, the open-source control plane for coding agents.",
-  logo: { image: "/logo.svg", text: "Code", href: "https://t3.codes" },
-  github: { owner: "pingdotgg", repo: "t3code", dir: "apps/docs" },
+  logo: { image: "/logo.svg", text: "N1 Code", href: "https://github.com/LyaQanYi/N1Code" },
+  github: { owner: "LyaQanYi", repo: "N1Code", dir: "apps/docs" },
   theme: { mode: "dark", toggle: false },
   content: { root: DOCS_ROOT },
   navigation: {
     sidebar: sidebarFromReadme(),
-    actions: [{ href: "https://t3.codes/download", label: "Download" }],
+    actions: [{ href: "https://github.com/LyaQanYi/N1Code/releases", label: "Download" }],
   },
   feedback: false,
   // apps/marketing serves the site-wide robots.txt.
   seo: { robots: false },
-  // Served from apps/marketing's output at t3.codes/docs.
-  deployment: { site: "https://t3.codes", base: "/docs" },
+  // Served from apps/marketing's output under /docs.
+  deployment: { site: "https://lyaqanyi.github.io", base: "/docs" },
 });

@@ -67,7 +67,7 @@
   "6a397c015d841ac1": "本次启动 N1 Code 将使用 Windows 后端，并在下次启动应用时重试 WSL。",
   "1d2cdba7f33a334f": "WSL 后端无法启动",
   "b721e7fe3cafe2f8": "正在回退到 Windows 后端，以便打开 N1 Code。修复 WSL 发行版后，请在“设置 > 共享与访问”中重新启用 WSL 后端。",
-  "ef074d4a6e1190b9": "另一个 N1 Code 服务器（例如后台服务）正在使用此数据目录，或此目录已配置旧版后台服务。请停止该服务器，或尝试 `n1 update`。如果旧版启动器无法更新，请运行 `n1 service uninstall`，并可使用当前 CLI 运行 `n1 service install` 重新安装。如果 `n1` 缺失或过旧，请使用 `npx n1code@latest`，并在每条命令中通过 `--base-dir` 指定该服务的 N1 主目录。然后重新打开 N1 Code。你也可以设置单独的 T3CODE_HOME，并与正在运行的服务器配对。",
+  "a7782ad3592509bd": "Another N1 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `n1 update`. If the older launcher cannot update, run `n1 service uninstall` and optionally reinstall with `n1 service install` from a current CLI. Use `npx @n1-code/cli@latest` if `n1` is missing or outdated, and pass `--base-dir` with the service's N1 home to each command. Then reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server.",
   "fbc87d09845c53bb": [
     "N1 Code 后台服务正在使用此 N1 主目录（PID ",
     [

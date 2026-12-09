@@ -295,7 +295,7 @@ export class GitManager extends Context.Service<
       Scope.Scope
     >;
   }
->()("n1code/git/GitManager") {}
+>()("@n1-code/cli/git/GitManager") {}
 
 const COMMIT_TIMEOUT_MS = 10 * 60_000;
 const MAX_PROGRESS_TEXT_LENGTH = 500;
@@ -354,7 +354,7 @@ interface SharedPrLookupGitReads {
 }
 
 const prLookupGitReads = Context.Reference<SharedPrLookupGitReads | null>(
-  "n1code/GitManager/prLookupGitReads",
+  "@n1-code/cli/GitManager/prLookupGitReads",
   { defaultValue: () => null },
 );
 

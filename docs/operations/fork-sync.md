@@ -43,7 +43,7 @@ Apply two strict rules during conflict resolution:
 
 #### Rule A — Mechanical rename conflicts: take upstream, then replay `rebrand-n1.ts`
 
-Because renaming the upstream `@t3tools` scope → `@n1code` scope and `t3` → `n1code`/`n1` touches ~4,777 files, **never hand-merge mechanical rename conflicts**. On any file whose only fork difference is package-scope or CLI-name rebranding, accept upstream's content:
+Because renaming the upstream `@t3tools` scope → `@n1code` scope and `t3` → `@n1-code/cli` (`bin: n1`) touches ~4,777 files, **never hand-merge mechanical rename conflicts**. On any file whose only fork difference is package-scope or CLI-name rebranding, accept upstream's content:
 
 ```bash
 git checkout --theirs <path>

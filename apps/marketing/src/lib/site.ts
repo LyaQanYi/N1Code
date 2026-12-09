@@ -1,7 +1,7 @@
-export const GITHUB_REPOSITORY_URL = "https://github.com/pingdotgg/t3code";
+export const GITHUB_REPOSITORY_URL = "https://github.com/LyaQanYi/N1Code";
 
 export const IOS_APP_STORE_URL =
-  "https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824";
+  "https://github.com/LyaQanYi/N1Code/blob/main/docs/internals/13_mobile-development.md";
 
 export const ANDROID_PLAY_STORE_URL =
-  "https://play.google.com/store/apps/details?id=com.n1code.n1code";
+  "https://github.com/LyaQanYi/N1Code/blob/main/docs/internals/13_mobile-development.md";

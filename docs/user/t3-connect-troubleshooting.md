@@ -34,7 +34,7 @@ To reach a host remotely in N1 Code, use **LAN pairing**, **Tailscale HTTPS**, o
 
 ### Version mismatch between client and host
 
-Client and server must share a compatible orchestration protocol. Upgrade whichever side the notice names from GitHub Releases, `npm i -g n1code@latest`, or source ([Updating N1 Code](./updating.md)).
+Client and server must share a compatible orchestration protocol. Upgrade whichever side the notice names from GitHub Releases, `npm i -g @n1-code/cli@latest`, or source ([Updating N1 Code](./updating.md)).
 
 ### Background service stops after SSH logout
 
