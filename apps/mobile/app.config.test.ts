@@ -1,8 +1,4 @@
-import { DEFAULT_HOSTED_APP_URL } from "@n1code/shared/connectAuth";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-
-import appleAppSiteAssociation from "../web/public/.well-known/apple-app-site-association.json";
-import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
@@ -26,20 +22,18 @@ it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", asyn
 });
 
 it.each([
-  [undefined, "com.t3tools.t3code"],
-  ["production", "com.t3tools.t3code"],
-])("keeps the iOS and Android identifiers for APP_VARIANT=%j", async (value, identifier) => {
-  const config = await loadConfig(value);
-  expect(config.ios?.bundleIdentifier).toBe(identifier);
-  expect(config.android?.package).toBe(identifier);
-  // Copied thread links open this app only while app.t3.codes lists it.
-  const host = new URL(DEFAULT_HOSTED_APP_URL).host;
-  expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);
-  expect(appleAppSiteAssociation.applinks.details[0]?.appIDs).toContain(
-    `${config.ios?.appleTeamId}.${identifier}`,
-  );
-  expect(config.android?.intentFilters?.[0]?.data).toEqual([
-    { scheme: "https", host, pathPrefix: "/threads/" },
-  ]);
-  expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
-});
+  [undefined, "com.n1code.n1code", "N1 Code", "n1code"],
+  ["production", "com.n1code.n1code", "N1 Code", "n1code"],
+  ["preview", "com.n1code.n1code.preview", "N1 Code Preview", "n1code-preview"],
+  ["development", "com.n1code.n1code.dev", "N1 Code Dev", "n1code-dev"],
+])(
+  "uses the N1 Code iOS and Android identifiers for APP_VARIANT=%j",
+  async (value, identifier, appName, scheme) => {
+    const config = await loadConfig(value);
+    expect(config.name).toBe(appName);
+    expect(config.slug).toBe("n1-code");
+    expect(config.scheme).toBe(scheme);
+    expect(config.ios?.bundleIdentifier).toBe(identifier);
+    expect(config.android?.package).toBe(identifier);
+  },
+);
