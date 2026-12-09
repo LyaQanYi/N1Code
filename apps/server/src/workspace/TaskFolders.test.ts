@@ -1185,3 +1185,54 @@ it.live("leaves an approved layout command unrun when policy turns layout comman
     },
   ),
 );
+
+it.live(
+  "reads worktreeLayout from n1.json, falls back to t3.json, and prefers n1.json when both exist",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, repository } = yield* fixture;
+        const taskFolders = yield* TaskFolders.TaskFolders;
+
+        // 1. n1.json only
+        const n1Only = yield* repository("n1-only");
+        yield* fileSystem.writeFileString(
+          path.join(n1Only, "n1.json"),
+          JSON.stringify({ worktreeLayout: { create: "echo from-n1" } }),
+        );
+        state.workspaceRoot = n1Only;
+        assert.deepEqual(
+          (yield* taskFolders.layoutCommands(projectId)).commands.map((c) => c.command),
+          ["echo from-n1"],
+        );
+
+        // 2. t3.json fallback only
+        const t3Only = yield* repository("t3-only");
+        yield* fileSystem.writeFileString(
+          path.join(t3Only, "t3.json"),
+          JSON.stringify({ worktreeLayout: { create: "echo from-t3" } }),
+        );
+        state.workspaceRoot = t3Only;
+        assert.deepEqual(
+          (yield* taskFolders.layoutCommands(projectId)).commands.map((c) => c.command),
+          ["echo from-t3"],
+        );
+
+        // 3. Both exist: n1.json takes precedence over t3.json
+        const both = yield* repository("both");
+        yield* fileSystem.writeFileString(
+          path.join(both, "n1.json"),
+          JSON.stringify({ worktreeLayout: { create: "echo winner-n1" } }),
+        );
+        yield* fileSystem.writeFileString(
+          path.join(both, "t3.json"),
+          JSON.stringify({ worktreeLayout: { create: "echo loser-t3" } }),
+        );
+        state.workspaceRoot = both;
+        assert.deepEqual(
+          (yield* taskFolders.layoutCommands(projectId)).commands.map((c) => c.command),
+          ["echo winner-n1"],
+        );
+      }),
+    ),
+);

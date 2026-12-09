@@ -18,7 +18,7 @@ import {
   type VcsCreateWorktreeResult,
   type WorkspaceLayoutCommandsResult,
   type WorktreeLayoutCommandKind,
-  T3_PROJECT_FILE_NAME,
+  N1_PROJECT_FILE_NAME,
 } from "@n1code/contracts";
 import { resolveProjectSettings } from "@n1code/shared/projectSettings";
 import { flattenTemporaryWorktreeBranchName, isTemporaryWorktreeBranch } from "@n1code/shared/git";
@@ -43,6 +43,7 @@ import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { readProjectFileText } from "../project/T3ProjectFileLoader.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -312,8 +313,8 @@ interface ClearedLayoutCommand {
   >;
 }
 
-const layoutRefusedDetail = (refusal: string) =>
-  `This project lays out its worktrees with its own command (worktreeLayout in ${T3_PROJECT_FILE_NAME}), ${refusal}`;
+const layoutRefusedDetail = (refusal: string, fileName: string = N1_PROJECT_FILE_NAME) =>
+  `This project lays out its worktrees with its own command (worktreeLayout in ${fileName}), ${refusal}`;
 
 const failureDetail = (cause: unknown) =>
   typeof cause === "object" &&
@@ -425,10 +426,13 @@ const make = Effect.gen(function* () {
     (cause: unknown): TaskFolderError =>
       new TaskFolderError({ operation, detail: `${prefix}: ${failureDetail(cause)}`, cause });
 
-  // A project that lays its own thread folder out says so in its `t3.json`.
+  // A project that lays its own thread folder out says so in its `n1.json` (or legacy `t3.json`).
   const projectFile = (projectRoot: string) =>
-    fileSystem.readFileString(path.join(projectRoot, T3_PROJECT_FILE_NAME)).pipe(
-      Effect.map(parseT3ProjectFile),
+    readProjectFileText(projectRoot, { path }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.map((loaded) =>
+        Option.isSome(loaded) ? parseT3ProjectFile(loaded.value.contents) : null,
+      ),
       Effect.orElseSucceed(() => null),
     );
   const worktreeLayout = (projectRoot: string) =>

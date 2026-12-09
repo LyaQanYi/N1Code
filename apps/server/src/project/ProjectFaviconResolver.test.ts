@@ -42,7 +42,7 @@ const writeTextFile = Effect.fn("writeTextFile")(function* (
 
 it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
   describe("resolvePath", () => {
-    it.effect("prefers a t3.json iconPath over well-known files", () =>
+    it.effect("prefers a t3.json iconPath over well-known files (fallback)", () =>
       Effect.gen(function* () {
         const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
         const path = yield* Path.Path;
@@ -55,6 +55,25 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
 
         expect(resolved).not.toBeNull();
         expect(resolved).toBe(path.join(cwd, "brand", "mark.svg"));
+      }),
+    );
+
+    it.effect("reads iconPath from n1.json and prefers n1.json over t3.json when both exist", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const path = yield* Path.Path;
+
+        const n1Only = yield* makeTempDir;
+        yield* writeTextFile(n1Only, "n1.json", '{ "iconPath": "brand/n1.svg" }');
+        yield* writeTextFile(n1Only, "brand/n1.svg", "<svg>n1</svg>");
+        expect(yield* resolver.resolvePath(n1Only)).toBe(path.join(n1Only, "brand", "n1.svg"));
+
+        const both = yield* makeTempDir;
+        yield* writeTextFile(both, "n1.json", '{ "iconPath": "brand/n1.svg" }');
+        yield* writeTextFile(both, "t3.json", '{ "iconPath": "brand/t3.svg" }');
+        yield* writeTextFile(both, "brand/n1.svg", "<svg>n1</svg>");
+        yield* writeTextFile(both, "brand/t3.svg", "<svg>t3</svg>");
+        expect(yield* resolver.resolvePath(both)).toBe(path.join(both, "brand", "n1.svg"));
       }),
     );
 

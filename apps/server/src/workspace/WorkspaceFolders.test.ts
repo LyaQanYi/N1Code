@@ -316,8 +316,59 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
     }),
   );
 
+  it.effect("prefers n1.json over t3.json and falls back to t3.json for ignoreRepositories", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const setupWorkspace = Effect.gen(function* () {
+        const root = yield* makeTempDir;
+        for (const repo of ["alpha", "beta", "gamma"]) {
+          yield* fileSystem.makeDirectory(path.join(root, repo, ".git"), { recursive: true });
+        }
+        return root;
+      });
+
+      // n1.json only
+      const n1Only = yield* setupWorkspace;
+      yield* fileSystem.writeFileString(
+        path.join(n1Only, "n1.json"),
+        JSON.stringify({ ignoreRepositories: ["alpha"] }),
+      );
+      assert.deepEqual(
+        (yield* WorkspaceFolders.discoverFolders(n1Only)).map((folder) => folder.name).toSorted(),
+        ["beta", "gamma"],
+      );
+
+      // t3.json fallback only
+      const t3Only = yield* setupWorkspace;
+      yield* fileSystem.writeFileString(
+        path.join(t3Only, "t3.json"),
+        JSON.stringify({ ignoreRepositories: ["beta"] }),
+      );
+      assert.deepEqual(
+        (yield* WorkspaceFolders.discoverFolders(t3Only)).map((folder) => folder.name).toSorted(),
+        ["alpha", "gamma"],
+      );
+
+      // Both exist: n1.json takes precedence over t3.json
+      const both = yield* setupWorkspace;
+      yield* fileSystem.writeFileString(
+        path.join(both, "n1.json"),
+        JSON.stringify({ ignoreRepositories: ["gamma"] }),
+      );
+      yield* fileSystem.writeFileString(
+        path.join(both, "t3.json"),
+        JSON.stringify({ ignoreRepositories: ["alpha", "beta"] }),
+      );
+      assert.deepEqual(
+        (yield* WorkspaceFolders.discoverFolders(both)).map((folder) => folder.name).toSorted(),
+        ["alpha", "beta"],
+      );
+    }),
+  );
+
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "skips a FIFO t3.json or .gitmodules instead of blocking discovery",
+    "skips a FIFO n1.json, t3.json, or .gitmodules instead of blocking discovery",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -326,7 +377,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         yield* fileSystem.makeDirectory(path.join(workspaceRoot, "api", ".git"), {
           recursive: true,
         });
-        for (const name of ["t3.json", ".gitmodules"]) {
+        for (const name of ["n1.json", "t3.json", ".gitmodules"]) {
           NodeChildProcess.execFileSync("mkfifo", [path.join(workspaceRoot, name)]);
         }
 

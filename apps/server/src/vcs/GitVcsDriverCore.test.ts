@@ -5608,6 +5608,44 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }).pipe(withGitFileProtocol),
     );
 
+    it.effect("prefers n1.json over t3.json for sparse patterns when both exist", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const pathService = yield* Path.Path;
+        const repo = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(repo);
+        yield* writeTextFile(repo, "src/app.ts", "export {};\n");
+        yield* writeTextFile(repo, "assets/large.bin", "large\n");
+        yield* writeTextFile(repo, "n1-patterns.txt", "/*\n!/assets/\n");
+        yield* writeTextFile(repo, "t3-patterns.txt", "/*\n!/src/\n");
+        yield* writeTextFile(
+          repo,
+          "n1.json",
+          `{ "worktreeSparsePatternsPath": "./n1-patterns.txt" }`,
+        );
+        yield* writeTextFile(
+          repo,
+          "t3.json",
+          `{ "worktreeSparsePatternsPath": "./t3-patterns.txt" }`,
+        );
+        yield* git(repo, ["add", "."]);
+        yield* git(repo, ["commit", "-m", "both project configs"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const worktrees = yield* makeTmpDir("git-worktrees-");
+        const sparse = pathService.join(worktrees, "sparse-n1");
+
+        yield* driver.createWorktree({
+          cwd: repo,
+          path: sparse,
+          refName: initialBranch,
+          newRefName: "feature/sparse-n1",
+        });
+
+        assert.isTrue(yield* fileSystem.exists(pathService.join(sparse, "src", "app.ts")));
+        assert.isFalse(yield* fileSystem.exists(pathService.join(sparse, "assets", "large.bin")));
+      }),
+    );
+
     it.effect("checks out only the t3.json sparse patterns in a new worktree", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;

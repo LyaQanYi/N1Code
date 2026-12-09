@@ -14,7 +14,6 @@ import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
 import { splitsSurrogatePair } from "@n1code/shared/assistantCitations";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import { fromLenientJson } from "@n1code/shared/schemaJson";
-import { T3_PROJECT_FILE_NAME } from "@n1code/contracts";
 import { parseT3ProjectFile } from "@n1code/shared/t3ProjectFile";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -25,6 +24,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { readProjectFileText } from "../project/T3ProjectFileLoader.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
@@ -334,7 +334,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
 
 /**
  * The repositories inside a project folder, read from disk: the ones a scan finds there, less
- * those the project's `t3.json` leaves out. A folder outside it is never found this way, since
+ * those the project's `n1.json` (or legacy `t3.json`) leaves out. A folder outside it is never found this way, since
  * tracking one grants agents a place they could not reach before.
  */
 export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* (
@@ -343,12 +343,12 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
   const path = yield* Path.Path;
   const { realPath, ownsHistory } = yield* folderProbes;
   const root = path.resolve(expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory));
+  const projectFile = yield* readProjectFileText(root, { regularFileOnly: true, path }).pipe(
+    Effect.orElseSucceed(() => Option.none()),
+  );
   const ignored = (
-    parseT3ProjectFile(
-      yield* readRegularFile(path.join(root, T3_PROJECT_FILE_NAME)).pipe(
-        Effect.orElseSucceed(() => ""),
-      ),
-    )?.ignoreRepositories ?? []
+    (Option.isSome(projectFile) ? parseT3ProjectFile(projectFile.value.contents) : null)
+      ?.ignoreRepositories ?? []
   ).map((entry) => path.resolve(root, entry));
   // Everything the scan could find would be dropped, so skip the walk.
   if (ignored.some((entry) => isWithinRoot(path, root, entry))) return [];
