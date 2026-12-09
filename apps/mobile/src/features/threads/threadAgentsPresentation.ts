@@ -3,17 +3,17 @@ import {
   resolveSubagentMetadata,
   subagentCardDetail,
   subagentDetailPreview,
-} from "@t3tools/client-runtime/state/subagent-display";
+} from "@n1code/client-runtime/state/subagent-display";
 import {
   isActiveSubagentStatus,
   promptTitle,
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
-} from "@t3tools/client-runtime/state/subagentRuntime";
-import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
-import type { OrchestrationV2Subagent, ServerProvider } from "@t3tools/contracts";
-import { copySorted } from "@t3tools/shared/Array";
-import { resolveSelectableModel } from "@t3tools/shared/model";
+} from "@n1code/client-runtime/state/subagentRuntime";
+import { REASONING_EFFORT_OPTION_IDS } from "@n1code/client-runtime/state/thread-execution";
+import type { OrchestrationV2Subagent, ServerProvider } from "@n1code/contracts";
+import { copySorted } from "@n1code/shared/Array";
+import { resolveSelectableModel } from "@n1code/shared/model";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";

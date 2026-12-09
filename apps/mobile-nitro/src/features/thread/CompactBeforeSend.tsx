@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
-import type { ModelSelection, ScopedThreadRef, ServerConfig } from "@t3tools/contracts";
-import { formatTokens } from "@t3tools/shared/usageFormat";
+import { compactBeforeSendTokens } from "@n1code/client-runtime/state/context-window";
+import type { ModelSelection, ScopedThreadRef, ServerConfig } from "@n1code/contracts";
+import { formatTokens } from "@n1code/shared/usageFormat";
 import { Atom } from "effect/reactivity";
 import { Text } from "nitro-ui-renderer";
 

@@ -1,4 +1,4 @@
-import type { IssueListEntry } from "@t3tools/contracts";
+import type { IssueListEntry } from "@n1code/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 

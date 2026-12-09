@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { formatBytes } from "@t3tools/shared/formatBytes";
+import { runAtomCommand } from "@n1code/client-runtime/state/runtime";
+import type { EnvironmentId } from "@n1code/contracts";
+import { formatBytes } from "@n1code/shared/formatBytes";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -45,10 +45,10 @@ export function AboutScreen() {
         footer={
           isAndroid
             ? m(
-                msg`${{ product: "N1 Code" }} for Android, built on NitroUI. It shares ${{ package: "@t3tools/client-runtime" }} with the other clients.`,
+                msg`${{ product: "N1 Code" }} for Android, built on NitroUI. It shares ${{ package: "@n1code/client-runtime" }} with the other clients.`,
               )
             : m(
-                msg`${{ product: "N1 Code" }} for iOS, built on NitroUI. It shares ${{ package: "@t3tools/client-runtime" }} with the other clients.`,
+                msg`${{ product: "N1 Code" }} for iOS, built on NitroUI. It shares ${{ package: "@n1code/client-runtime" }} with the other clients.`,
               )
         }
       >

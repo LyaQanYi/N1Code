@@ -2,8 +2,8 @@ import {
   issueAssigneeHeld,
   issueAssigneesAfterPicks,
   issueLabelsAfterPicks,
-} from "@t3tools/client-runtime/issue-selection";
-import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
+} from "@n1code/client-runtime/issue-selection";
+import { isSelected, toggleSelection } from "@n1code/client-runtime/pull-request-selection";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";

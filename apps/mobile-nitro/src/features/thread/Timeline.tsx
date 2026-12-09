@@ -1,23 +1,23 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n1code/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
+} from "@n1code/client-runtime/state/runtime";
+import { formatMessageTimestamp } from "@n1code/shared/messageTimestamp";
 import {
   formatSubagentDisplayTitle,
   summarizeSubagentStatuses,
-} from "@t3tools/client-runtime/state/subagent-display";
-import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+} from "@n1code/client-runtime/state/subagent-display";
+import { isActiveSubagentStatus } from "@n1code/client-runtime/state/subagentRuntime";
+import { resolveUserMessagePresentation } from "@n1code/client-runtime/user-message";
 import {
   isJsonToolText,
   toolCallLines,
   turnItemDetailRevision,
   turnItemOutputText,
-} from "@t3tools/client-runtime/work-log/item-detail";
+} from "@n1code/client-runtime/work-log/item-detail";
 import {
   formatItemFullDetail,
   isContextCompactionActivityGroup,
@@ -25,12 +25,12 @@ import {
   type ThreadFeedActivity,
   type ThreadFeedEntry,
   workEntryRowLabel,
-} from "@t3tools/client-runtime/work-log/thread-feed";
+} from "@n1code/client-runtime/work-log/thread-feed";
 import {
   resolveWorkEntryToolPresentation,
   type ToolGroupSummaryKind,
   toolGroupAction,
-} from "@t3tools/client-runtime/work-log/presentation";
+} from "@n1code/client-runtime/work-log/presentation";
 import {
   type AssistantCitation,
   type ChatAttachment,
@@ -40,15 +40,15 @@ import {
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import {
   assistantCitationLabel,
   assistantCitationsToPlainText,
   collectAssistantCitations,
-} from "@t3tools/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
+} from "@n1code/shared/assistantCitations";
+import { replaceComposerContextReferences } from "@n1code/shared/composerContextReferences";
+import { formatDuration } from "@n1code/shared/orchestrationTimingCopy";
+import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@n1code/shared/proposedPlanText";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, memo, useContext, useRef, useState } from "react";

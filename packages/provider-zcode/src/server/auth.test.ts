@@ -1,8 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, type ProviderAuthState } from "@t3tools/contracts";
-import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+import { ProviderInstanceId, type ProviderAuthState } from "@n1code/contracts";
+import { writeFakeCli } from "@n1code/provider-testing/fakeCli";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -151,70 +151,75 @@ describe("provider-zcode auth helpers", () => {
 });
 
 describe("makeZcodeAuth", () => {
-  it.live("lists methods, streams OAuth URL from zcode login --no-browser --json, and completes", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const pathService = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "zcode-auth-ok-" });
-      const gateFile = pathService.join(tempDir, "complete.flag");
-      const binaryPath = writeFakeCli({
-        directory: tempDir,
-        name: "zcode",
-        source: FAKE_ZCODE_AUTH_CLI_SOURCE,
-      });
+  it.live(
+    "lists methods, streams OAuth URL from zcode login --no-browser --json, and completes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const pathService = yield* Path.Path;
+        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "zcode-auth-ok-" });
+        const gateFile = pathService.join(tempDir, "complete.flag");
+        const binaryPath = writeFakeCli({
+          directory: tempDir,
+          name: "zcode",
+          source: FAKE_ZCODE_AUTH_CLI_SOURCE,
+        });
 
-      let signedInState: boolean | undefined;
-      const controller = yield* makeZcodeAuth({
-        instanceId: INSTANCE_ID,
-        settings: decodeZcodeSettings({ enabled: true, binaryPath }),
-        environment: {
-          HOME: tempDir,
-          ZCODE_DATA_BASE_DIR: tempDir,
-          FAKE_ZCODE_GATE_FILE: gateFile,
-        },
-        homeDirectory: tempDir,
-        cwd: tempDir,
-        dataBaseDir: tempDir,
-        defaultDomain: "bigmodel",
-        onChanged: (signedIn) =>
-          Effect.sync(() => {
-            signedInState = signedIn;
-          }),
-      });
+        let signedInState: boolean | undefined;
+        const controller = yield* makeZcodeAuth({
+          instanceId: INSTANCE_ID,
+          settings: decodeZcodeSettings({ enabled: true, binaryPath }),
+          environment: {
+            HOME: tempDir,
+            ZCODE_DATA_BASE_DIR: tempDir,
+            FAKE_ZCODE_GATE_FILE: gateFile,
+          },
+          homeDirectory: tempDir,
+          cwd: tempDir,
+          dataBaseDir: tempDir,
+          defaultDomain: "bigmodel",
+          onChanged: (signedIn) =>
+            Effect.sync(() => {
+              signedInState = signedIn;
+            }),
+        });
 
-      const initial = yield* waitForPhase(
-        controller.subscribe("client-1"),
-        (state) => (state.methods?.length ?? 0) === 2,
-      );
-      assert.deepStrictEqual(
-        initial.methods?.map((m) => m.id),
-        ["bigmodel", "zai"],
-      );
-      assert.strictEqual(initial.credentialOwner, "provider");
+        const initial = yield* waitForPhase(
+          controller.subscribe("client-1"),
+          (state) => (state.methods?.length ?? 0) === 2,
+        );
+        assert.deepStrictEqual(
+          initial.methods?.map((m) => m.id),
+          ["bigmodel", "zai"],
+        );
+        assert.strictEqual(initial.credentialOwner, "provider");
 
-      const started = yield* controller.start("client-1", Effect.void, "zai");
-      assert.strictEqual(started.phase, "starting");
+        const started = yield* controller.start("client-1", Effect.void, "zai");
+        assert.strictEqual(started.phase, "starting");
 
-      const waiting = yield* waitForPhase(
-        controller.subscribe("client-1"),
-        (state) => state.phase === "waiting",
-      );
-      assert.strictEqual(waiting.authorizationUrl, "https://z.ai/login?appId=zcode&state=zai-123");
-      assert.deepStrictEqual(waiting.interaction, {
-        type: "browser",
-        id: `${started.flowId}:browser`,
-        url: "https://z.ai/login?appId=zcode&state=zai-123",
-        requiresConsent: false,
-      });
+        const waiting = yield* waitForPhase(
+          controller.subscribe("client-1"),
+          (state) => state.phase === "waiting",
+        );
+        assert.strictEqual(
+          waiting.authorizationUrl,
+          "https://z.ai/login?appId=zcode&state=zai-123",
+        );
+        assert.deepStrictEqual(waiting.interaction, {
+          type: "browser",
+          id: `${started.flowId}:browser`,
+          url: "https://z.ai/login?appId=zcode&state=zai-123",
+          requiresConsent: false,
+        });
 
-      yield* fs.writeFileString(gateFile, "done");
-      const succeeded = yield* waitForPhase(
-        controller.subscribe("client-1"),
-        (state) => state.phase === "succeeded",
-      );
-      assert.strictEqual(succeeded.phase, "succeeded");
-      assert.strictEqual(signedInState, true);
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+        yield* fs.writeFileString(gateFile, "done");
+        const succeeded = yield* waitForPhase(
+          controller.subscribe("client-1"),
+          (state) => state.phase === "succeeded",
+        );
+        assert.strictEqual(succeeded.phase, "succeeded");
+        assert.strictEqual(signedInState, true);
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.live("cancels an active login and terminates the child process cleanly", () =>
@@ -258,80 +263,82 @@ describe("makeZcodeAuth", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.live("surfaces sanitized login failures, performs CLI logout, and blocks when env API key is set", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "zcode-auth-err-" });
-      const binaryPath = writeFakeCli({
-        directory: tempDir,
-        name: "zcode",
-        source: FAKE_ZCODE_AUTH_CLI_SOURCE,
-      });
+  it.live(
+    "surfaces sanitized login failures, performs CLI logout, and blocks when env API key is set",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "zcode-auth-err-" });
+        const binaryPath = writeFakeCli({
+          directory: tempDir,
+          name: "zcode",
+          source: FAKE_ZCODE_AUTH_CLI_SOURCE,
+        });
 
-      // 1. Failing login sanitizes URL from stderr error message
-      const failingController = yield* makeZcodeAuth({
-        instanceId: INSTANCE_ID,
-        settings: decodeZcodeSettings({ enabled: true, binaryPath }),
-        environment: {
-          HOME: tempDir,
-          ZCODE_DATA_BASE_DIR: tempDir,
-          FAKE_ZCODE_LOGIN_MODE: "fail",
-        },
-        homeDirectory: tempDir,
-        cwd: tempDir,
-        dataBaseDir: tempDir,
-        onChanged: () => Effect.void,
-      });
-      yield* failingController.start("client-1");
-      const failed = yield* waitForPhase(
-        failingController.subscribe("client-1"),
-        (state) => state.phase === "failed",
-      );
-      assert.include(failed.message ?? "", "Authorization failed");
-      assert.notInclude(failed.message ?? "", "https://");
+        // 1. Failing login sanitizes URL from stderr error message
+        const failingController = yield* makeZcodeAuth({
+          instanceId: INSTANCE_ID,
+          settings: decodeZcodeSettings({ enabled: true, binaryPath }),
+          environment: {
+            HOME: tempDir,
+            ZCODE_DATA_BASE_DIR: tempDir,
+            FAKE_ZCODE_LOGIN_MODE: "fail",
+          },
+          homeDirectory: tempDir,
+          cwd: tempDir,
+          dataBaseDir: tempDir,
+          onChanged: () => Effect.void,
+        });
+        yield* failingController.start("client-1");
+        const failed = yield* waitForPhase(
+          failingController.subscribe("client-1"),
+          (state) => state.phase === "failed",
+        );
+        assert.include(failed.message ?? "", "Authorization failed");
+        assert.notInclude(failed.message ?? "", "https://");
 
-      // 2. Successful logout via `zcode logout --json`
-      let signedInState: boolean | undefined;
-      const okController = yield* makeZcodeAuth({
-        instanceId: INSTANCE_ID,
-        settings: decodeZcodeSettings({ enabled: true, binaryPath }),
-        environment: { HOME: tempDir, ZCODE_DATA_BASE_DIR: tempDir },
-        homeDirectory: tempDir,
-        cwd: tempDir,
-        dataBaseDir: tempDir,
-        onChanged: (signedIn) =>
-          Effect.sync(() => {
-            signedInState = signedIn;
-          }),
-      });
-      const loggedOut = yield* okController.logout(Effect.void);
-      assert.strictEqual(loggedOut.phase, "idle");
-      assert.strictEqual(loggedOut.message, "Signed out of ZCode.");
-      assert.strictEqual(signedInState, false);
+        // 2. Successful logout via `zcode logout --json`
+        let signedInState: boolean | undefined;
+        const okController = yield* makeZcodeAuth({
+          instanceId: INSTANCE_ID,
+          settings: decodeZcodeSettings({ enabled: true, binaryPath }),
+          environment: { HOME: tempDir, ZCODE_DATA_BASE_DIR: tempDir },
+          homeDirectory: tempDir,
+          cwd: tempDir,
+          dataBaseDir: tempDir,
+          onChanged: (signedIn) =>
+            Effect.sync(() => {
+              signedInState = signedIn;
+            }),
+        });
+        const loggedOut = yield* okController.logout(Effect.void);
+        assert.strictEqual(loggedOut.phase, "idle");
+        assert.strictEqual(loggedOut.message, "Signed out of ZCode.");
+        assert.strictEqual(signedInState, false);
 
-      // 3. Env API key blocks browser login and logout
-      const envKeyController = yield* makeZcodeAuth({
-        instanceId: INSTANCE_ID,
-        settings: decodeZcodeSettings({ enabled: true, binaryPath }),
-        environment: {
-          HOME: tempDir,
-          ZCODE_DATA_BASE_DIR: tempDir,
-          BIGMODEL_API_KEY: "bm-env-key",
-        },
-        homeDirectory: tempDir,
-        cwd: tempDir,
-        dataBaseDir: tempDir,
-        onChanged: () => Effect.void,
-      });
-      yield* envKeyController.start("client-1");
-      const blocked = yield* waitForPhase(
-        envKeyController.subscribe("client-1"),
-        (state) => state.phase === "failed",
-      );
-      assert.include(blocked.message ?? "", "BIGMODEL_API_KEY");
+        // 3. Env API key blocks browser login and logout
+        const envKeyController = yield* makeZcodeAuth({
+          instanceId: INSTANCE_ID,
+          settings: decodeZcodeSettings({ enabled: true, binaryPath }),
+          environment: {
+            HOME: tempDir,
+            ZCODE_DATA_BASE_DIR: tempDir,
+            BIGMODEL_API_KEY: "bm-env-key",
+          },
+          homeDirectory: tempDir,
+          cwd: tempDir,
+          dataBaseDir: tempDir,
+          onChanged: () => Effect.void,
+        });
+        yield* envKeyController.start("client-1");
+        const blocked = yield* waitForPhase(
+          envKeyController.subscribe("client-1"),
+          (state) => state.phase === "failed",
+        );
+        assert.include(blocked.message ?? "", "BIGMODEL_API_KEY");
 
-      const logoutExit = yield* envKeyController.logout(Effect.void).pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(logoutExit));
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+        const logoutExit = yield* envKeyController.logout(Effect.void).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(logoutExit));
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });

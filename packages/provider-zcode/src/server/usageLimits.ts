@@ -1,5 +1,5 @@
-import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t3tools/contracts";
-import { clampPercent, makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@n1code/contracts";
+import { clampPercent, makeUsageLimits } from "@n1code/provider-core/server/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -282,9 +282,7 @@ export const readZcodeManualQuotaCredentials = Effect.fn(
   const path = yield* Path.Path;
   const configPath =
     personalConfigPath ?? path.join(dataBaseDir, ".zcode", "v2", "provider_config.json");
-  const rawText = yield* fs
-    .readFileString(configPath)
-    .pipe(Effect.orElseSucceed(() => undefined));
+  const rawText = yield* fs.readFileString(configPath).pipe(Effect.orElseSucceed(() => undefined));
   if (rawText === undefined) return [];
 
   const root = parseZcodeJsonRecord(rawText);
@@ -322,8 +320,8 @@ function buildCodingPlanQuotaUrl(
       : new URL(
           ZCODE_CODING_PLAN_QUOTA_PATH,
           region === "global"
-            ? (environment["ZAI_BUSINESS_BASE_URL"]?.trim() || ZCODE_QUOTA_DEFAULT_ORIGIN.global)
-            : (environment["BIGMODEL_API_BASE_URL"]?.trim() || ZCODE_QUOTA_DEFAULT_ORIGIN.cn),
+            ? environment["ZAI_BUSINESS_BASE_URL"]?.trim() || ZCODE_QUOTA_DEFAULT_ORIGIN.global
+            : environment["BIGMODEL_API_BASE_URL"]?.trim() || ZCODE_QUOTA_DEFAULT_ORIGIN.cn,
         ).toString();
   if (!options?.isTeam) return baseUrl;
   const url = new URL(baseUrl);
@@ -357,33 +355,37 @@ const fetchCodingPlanQuota = Effect.fn("ZcodeUsageLimits.fetchCodingPlanQuota")(
   return parseZcodeCodingPlanQuota(response.value, checkedAt);
 });
 
-const fetchStartPlanBalance = Effect.fn("ZcodeUsageLimits.fetchStartPlanBalance")(function* (input: {
-  readonly jwtToken: string;
-  readonly environment: NodeJS.ProcessEnv;
-  readonly version?: string | null | undefined;
-}): Effect.fn.Return<ServerProviderUsageLimits | undefined, never, HttpClient.HttpClient> {
-  const httpClient = yield* HttpClient.HttpClient;
-  const origin =
-    input.environment["ZCODE_BASE_URL"]?.trim() ||
-    input.environment["ZCODE_ENDPOINT_ORIGIN"]?.trim() ||
-    ZCODE_START_PLAN_DEFAULT_ORIGIN;
-  const url = new URL(ZCODE_START_PLAN_BALANCE_PATH, origin);
-  if (input.version?.trim()) {
-    url.searchParams.set("app_version", input.version.trim());
-  }
-  const request = HttpClientRequest.get(url.toString()).pipe(
-    HttpClientRequest.setHeader("Accept", "application/json"),
-    HttpClientRequest.setHeader("Authorization", `Bearer ${input.jwtToken}`),
-  );
-  const response = yield* httpClient.execute(request).pipe(
-    Effect.flatMap((res) => (res.status >= 200 && res.status < 300 ? res.json : Effect.undefined)),
-    Effect.timeoutOption(ZCODE_QUOTA_TIMEOUT),
-    Effect.orElseSucceed(() => Option.none<unknown>()),
-  );
-  if (Option.isNone(response) || response.value === undefined) return undefined;
-  const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  return parseZcodeStartPlanBalance(response.value, checkedAt);
-});
+const fetchStartPlanBalance = Effect.fn("ZcodeUsageLimits.fetchStartPlanBalance")(
+  function* (input: {
+    readonly jwtToken: string;
+    readonly environment: NodeJS.ProcessEnv;
+    readonly version?: string | null | undefined;
+  }): Effect.fn.Return<ServerProviderUsageLimits | undefined, never, HttpClient.HttpClient> {
+    const httpClient = yield* HttpClient.HttpClient;
+    const origin =
+      input.environment["ZCODE_BASE_URL"]?.trim() ||
+      input.environment["ZCODE_ENDPOINT_ORIGIN"]?.trim() ||
+      ZCODE_START_PLAN_DEFAULT_ORIGIN;
+    const url = new URL(ZCODE_START_PLAN_BALANCE_PATH, origin);
+    if (input.version?.trim()) {
+      url.searchParams.set("app_version", input.version.trim());
+    }
+    const request = HttpClientRequest.get(url.toString()).pipe(
+      HttpClientRequest.setHeader("Accept", "application/json"),
+      HttpClientRequest.setHeader("Authorization", `Bearer ${input.jwtToken}`),
+    );
+    const response = yield* httpClient.execute(request).pipe(
+      Effect.flatMap((res) =>
+        res.status >= 200 && res.status < 300 ? res.json : Effect.undefined,
+      ),
+      Effect.timeoutOption(ZCODE_QUOTA_TIMEOUT),
+      Effect.orElseSucceed(() => Option.none<unknown>()),
+    );
+    if (Option.isNone(response) || response.value === undefined) return undefined;
+    const checkedAt = DateTime.formatIso(yield* DateTime.now);
+    return parseZcodeStartPlanBalance(response.value, checkedAt);
+  },
+);
 
 /**
  * Probes ZCode's live GLM Coding Plan quota (5-hour + Weekly + optional MCP window) or

@@ -4,7 +4,7 @@ import {
   EnvironmentId,
   MessageId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { serializeAssistantCitation } from "./assistantCitations.ts";

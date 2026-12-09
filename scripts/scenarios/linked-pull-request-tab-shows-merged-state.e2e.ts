@@ -5,7 +5,7 @@ import {
   ThreadId,
   type PullRequestActivity,
   type PullRequestDetail,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 

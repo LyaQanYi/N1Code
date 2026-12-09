@@ -1,4 +1,4 @@
-import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
+import { resolveMarkdownFileIcon } from "@n1code/shared/markdownFileIcon";
 import { SymbolIconView } from "app-t3uikit";
 import { memo } from "react";
 import { Platform } from "nitro-ui-core";

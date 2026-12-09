@@ -1,6 +1,6 @@
-import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t3tools/contracts";
-import type { VcsListRefsResult } from "@t3tools/contracts";
-import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@n1code/contracts";
+import type { VcsListRefsResult } from "@n1code/contracts";
+import { resolveAutoFeatureBranchName } from "@n1code/shared/git";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";

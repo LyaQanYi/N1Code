@@ -11,11 +11,11 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { FetchHttpClient } from "effect/http";
-import { ManagedRelay } from "@t3tools/client-runtime/relay";
+import { ManagedRelay } from "@n1code/client-runtime/relay";
 
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
-import { verifyDpopProof } from "@t3tools/shared/dpop";
+import type { EnvironmentId, ThreadId } from "@n1code/contracts";
+import type { RelayAgentActivityAggregateState } from "@n1code/contracts/relay";
+import { verifyDpopProof } from "@n1code/shared/dpop";
 import * as Dpop from "../cloud/dpop";
 import * as ManagedRelayLayer from "../cloud/managedRelayLayer";
 import {

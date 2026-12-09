@@ -7,17 +7,17 @@ import {
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
   type ServerProviderUsageLimits,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import {
   brokenVersionDetail,
   noCompatibilityPolicy,
   type ProviderCompatibilityLookup,
-} from "@t3tools/provider-core/server/compatibility";
+} from "@n1code/provider-core/server/compatibility";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   type ProviderMaintenanceCapabilities,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+} from "@n1code/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@n1code/provider-core/server/ProviderLatestVersions";
 import {
   AUTH_PROBE_TIMEOUT_MS,
   buildSelectOptionDescriptor,
@@ -31,11 +31,11 @@ import {
   spawnAndCollect,
   type ServerProviderDraft,
   type ServerProviderPresentation,
-} from "@t3tools/provider-core/server/snapshotProbe";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { createModelCapabilities } from "@t3tools/shared/model";
-import { causeErrorTag } from "@t3tools/shared/observability";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+} from "@n1code/provider-core/server/snapshotProbe";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { createModelCapabilities } from "@n1code/shared/model";
+import { causeErrorTag } from "@n1code/shared/observability";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -378,49 +378,44 @@ const runMinimaxCli = Effect.fn("MinimaxProviderStatus.runCli")(function* (
   );
 });
 
-const probeMinimaxViaAcp = Effect.fn("MinimaxProviderStatus.probeViaAcp")(
-  function* (input: {
-    readonly settings: MinimaxSettings;
-    readonly environment: NodeJS.ProcessEnv;
-    readonly cwd: string;
-    readonly homeDirectory: string;
-  }) {
-    let latestCommands: ReadonlyArray<EffectAcpSchema.AvailableCommand> = [];
-    const commandsReady = yield* Deferred.make<void>();
-    const runtime = yield* makeMinimaxAcpRuntime({
-      settings: input.settings,
-      environment: input.environment,
-      homeDirectory: input.homeDirectory,
-      cwd: input.cwd,
-      clientInfo: { name: "n1-code-provider-probe", version: "0.0.0" },
-    });
-    yield* runtime.handleSessionUpdate((notification) => {
-      if (notification.update.sessionUpdate === "available_commands_update") {
-        latestCommands = notification.update.availableCommands;
-        if (
-          latestCommands.some((command) => /^\[Skill\]/i.test(command.description?.trim() ?? ""))
-        ) {
-          return Deferred.succeed(commandsReady, undefined).pipe(Effect.asVoid);
-        }
+const probeMinimaxViaAcp = Effect.fn("MinimaxProviderStatus.probeViaAcp")(function* (input: {
+  readonly settings: MinimaxSettings;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly cwd: string;
+  readonly homeDirectory: string;
+}) {
+  let latestCommands: ReadonlyArray<EffectAcpSchema.AvailableCommand> = [];
+  const commandsReady = yield* Deferred.make<void>();
+  const runtime = yield* makeMinimaxAcpRuntime({
+    settings: input.settings,
+    environment: input.environment,
+    homeDirectory: input.homeDirectory,
+    cwd: input.cwd,
+    clientInfo: { name: "n1-code-provider-probe", version: "0.0.0" },
+  });
+  yield* runtime.handleSessionUpdate((notification) => {
+    if (notification.update.sessionUpdate === "available_commands_update") {
+      latestCommands = notification.update.availableCommands;
+      if (latestCommands.some((command) => /^\[Skill\]/i.test(command.description?.trim() ?? ""))) {
+        return Deferred.succeed(commandsReady, undefined).pipe(Effect.asVoid);
       }
-      return Effect.void;
-    });
-    const started = yield* runtime.start();
-    // `mcode acp` emits built-in commands then a full commands + `[Skill]` update right after `session/new`.
-    yield* Deferred.await(commandsReady).pipe(
-      Effect.timeoutOption(Duration.millis(COMMANDS_SETTLE_DELAY_MS)),
-    );
-    const models = parseMinimaxAcpModels(started.sessionSetupResult);
-    const { slashCommands, skills } = parseMinimaxAcpCommandsAndSkills(latestCommands);
-    return {
-      models,
-      slashCommands,
-      skills,
-      version: started.initializeResult.agentInfo?.version ?? null,
-    };
-  },
-  Effect.scoped,
-);
+    }
+    return Effect.void;
+  });
+  const started = yield* runtime.start();
+  // `mcode acp` emits built-in commands then a full commands + `[Skill]` update right after `session/new`.
+  yield* Deferred.await(commandsReady).pipe(
+    Effect.timeoutOption(Duration.millis(COMMANDS_SETTLE_DELAY_MS)),
+  );
+  const models = parseMinimaxAcpModels(started.sessionSetupResult);
+  const { slashCommands, skills } = parseMinimaxAcpCommandsAndSkills(latestCommands);
+  return {
+    models,
+    slashCommands,
+    skills,
+    version: started.initializeResult.agentInfo?.version ?? null,
+  };
+}, Effect.scoped);
 
 export const makePendingMinimaxProvider = Effect.fn("MinimaxProviderStatus.makePending")(function* (
   settings: MinimaxSettings,

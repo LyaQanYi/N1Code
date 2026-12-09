@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { resolveThreadActivityTimestamp } from "@n1code/client-runtime/state/thread-sort";
 import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   SIDEBAR_ROW_ITEMS,
@@ -16,12 +16,12 @@ import {
   type SidebarRowItemForm,
   type SidebarRowLayout,
   type SidebarRowToken,
-} from "@t3tools/client-runtime/thread-row-layout";
+} from "@n1code/client-runtime/thread-row-layout";
 import {
   previewThreads,
   seededPreviewRandom,
-} from "@t3tools/client-runtime/thread-row-preview-threads";
-import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+} from "@n1code/client-runtime/thread-row-preview-threads";
+import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@n1code/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";

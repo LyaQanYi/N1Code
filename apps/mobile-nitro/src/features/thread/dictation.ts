@@ -2,7 +2,7 @@ import {
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
   type VoiceInputState,
-} from "@t3tools/client-runtime/voice-input";
+} from "@n1code/client-runtime/voice-input";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { useIsFocused } from "../../lib/screenState.ts";

@@ -9,7 +9,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import * as DateTime from "effect/DateTime";
 import { mFallback, msg, type M } from "gt-i18n";
 

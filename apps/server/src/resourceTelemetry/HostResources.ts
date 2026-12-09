@@ -7,10 +7,10 @@ import type {
   HostPressureLevel,
   HostPressureSevereSince,
   HostResourcesSnapshot,
-} from "@t3tools/contracts";
-import { CALM_HOST_PRESSURE, HOST_PRESSURE_KINDS, ThreadId } from "@t3tools/contracts";
-import * as AgentScope from "@t3tools/shared/AgentScope";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@n1code/contracts";
+import { CALM_HOST_PRESSURE, HOST_PRESSURE_KINDS, ThreadId } from "@n1code/contracts";
+import * as AgentScope from "@n1code/shared/AgentScope";
+import * as HostProcess from "@n1code/shared/HostProcess";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -35,7 +35,7 @@ export class HostResources extends Context.Service<
     /** The latest pressure, sampling once when nobody listens. */
     readonly readPressure: Effect.Effect<HostPressure>;
   }
->()("t3/resourceTelemetry/HostResources") {}
+>()("n1code/resourceTelemetry/HostResources") {}
 
 // Linux CPU list syntax, as in Cpus_allowed_list: "0-3,8,10-11".
 function parseCpuList(list: string): ReadonlySet<number> | null {

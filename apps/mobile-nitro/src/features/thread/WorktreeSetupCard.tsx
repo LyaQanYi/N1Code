@@ -3,15 +3,15 @@ import {
   type HeldWorktreeSetup,
   resolveVisibleWorktreeSetup,
   worktreeSetupAgentStarted,
-} from "@t3tools/client-runtime/worktree-setup";
+} from "@n1code/client-runtime/worktree-setup";
 import {
   type EnvironmentId,
   type ThreadId,
   WORKTREE_SETUP_STAGE_ORDER,
   type WorktreeSetupSnapshot,
   type WorktreeSetupStage,
-} from "@t3tools/contracts";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+} from "@n1code/contracts";
+import { formatDuration } from "@n1code/shared/orchestrationTimingCopy";
 import { T3UIKit } from "app-t3uikit";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, type Msg } from "gt-i18n";

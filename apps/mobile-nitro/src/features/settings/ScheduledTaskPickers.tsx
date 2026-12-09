@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { scheduledTaskWorktreeBaseRef } from "@n1code/client-runtime/scheduled-task-worktree";
+import type { EnvironmentProject } from "@n1code/client-runtime/state/shell";
 import {
   isListedThreadLineage,
   trimAsciiWhitespace,
@@ -8,8 +8,8 @@ import {
   type ThreadId,
   type VcsListRefsResult,
   type VcsRef,
-} from "@t3tools/contracts";
-import { foldRefSearchText, sanitizeNewRefName } from "@t3tools/shared/git";
+} from "@n1code/contracts";
+import { foldRefSearchText, sanitizeNewRefName } from "@n1code/shared/git";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";

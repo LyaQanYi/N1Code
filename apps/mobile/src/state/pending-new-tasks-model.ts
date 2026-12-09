@@ -1,5 +1,5 @@
-import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, MessageId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentShellStatus } from "@n1code/client-runtime/state/shell";
+import type { EnvironmentId, MessageId, ProjectId } from "@n1code/contracts";
 
 import { m, type MessageResolver } from "../i18n/messages";
 import { deriveUnsentThreadTitle } from "../lib/projectThreadStartTurn";

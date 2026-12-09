@@ -69,13 +69,13 @@ import {
   latestProviderTurnForAttempt,
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
-} from "@t3tools/contracts";
-import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { formatThreadLink } from "@t3tools/shared/threadLinks";
-import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
+} from "@n1code/contracts";
+import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@n1code/shared/model";
+import { backgroundWorkHoldsCompletion } from "@n1code/shared/orchestrationV2PendingBackgroundWork";
+import { runRanAfter } from "@n1code/shared/orchestrationV2ThreadError";
+import { resolveProjectSettings } from "@n1code/shared/projectSettings";
+import { formatThreadLink } from "@n1code/shared/threadLinks";
+import { threadPullRequestUpdatedAtMs } from "@n1code/shared/threadPullRequests";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -101,7 +101,7 @@ import {
   delegatedTaskProgress,
   delegatedTaskReportRuns,
   monitorUpdateRunIds,
-} from "@t3tools/provider-core/server/subagentProjection";
+} from "@n1code/provider-core/server/subagentProjection";
 import {
   DispatchModeLimit,
   type DispatchModeRefusal,
@@ -275,7 +275,7 @@ export interface OrchestratorMcpServiceShape {
 export class OrchestratorMcpService extends Context.Service<
   OrchestratorMcpService,
   OrchestratorMcpServiceShape
->()("t3/mcp/OrchestratorMcpService") {}
+>()("n1code/mcp/OrchestratorMcpService") {}
 
 export const isThreadManagementError = Schema.is(ThreadManagementService.ThreadManagementError);
 
@@ -4201,11 +4201,13 @@ const make = Effect.gen(function* () {
             "Worktree collection and merge is disabled while this thread is in Solo mode. Switch the thread to Orchestrate mode.",
           );
         }
-        const childShell = yield* threadManagement.getThreadShell(input.childThreadId).pipe(
-          Effect.mapError((cause) =>
-            failure("orchestration_error", `Unable to load child thread: ${errorMessage(cause)}`),
-          ),
-        );
+        const childShell = yield* threadManagement
+          .getThreadShell(input.childThreadId)
+          .pipe(
+            Effect.mapError((cause) =>
+              failure("orchestration_error", `Unable to load child thread: ${errorMessage(cause)}`),
+            ),
+          );
         if (childShell === null || childShell.deletedAt !== null) {
           return yield* failure(
             "thread_not_found",

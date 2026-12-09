@@ -1,8 +1,8 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@n1code/client-runtime/state/shell";
 import {
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestBadge,
-} from "@t3tools/client-runtime/thread-pull-requests";
+} from "@n1code/client-runtime/thread-pull-requests";
 
 import { pullRequestStatus } from "../pull-requests/pullRequestPresentation.ts";
 

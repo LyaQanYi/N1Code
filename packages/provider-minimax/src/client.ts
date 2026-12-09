@@ -1,11 +1,7 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
-import { defineProviderClient } from "@t3tools/provider-core/client";
+import { ProviderDriverKind } from "@n1code/contracts";
+import { defineProviderClient } from "@n1code/provider-core/client";
 
-import {
-  MINIMAX_API_KEY_ENV_VAR,
-  MINIMAX_DATA_DIR_ENV_VAR,
-  MinimaxSettings,
-} from "./settings.ts";
+import { MINIMAX_API_KEY_ENV_VAR, MINIMAX_DATA_DIR_ENV_VAR, MinimaxSettings } from "./settings.ts";
 
 export const minimaxClient = defineProviderClient({
   driverKind: ProviderDriverKind.make("minimax"),

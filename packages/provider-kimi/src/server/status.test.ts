@@ -4,7 +4,7 @@ import type * as NodeNet from "node:net";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@n1code/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -115,11 +115,8 @@ describe("checkKimiProviderStatus", () => {
         Effect.succeed(processHandle({ stdout: "2.9.0\n", exitCode: 0 })),
       );
 
-      const brokenDraft = yield* checkKimiProviderStatus(
-        BASE_SETTINGS,
-        {},
-        undefined,
-        () => Effect.succeed(BROKEN_ADVISORY),
+      const brokenDraft = yield* checkKimiProviderStatus(BASE_SETTINGS, {}, undefined, () =>
+        Effect.succeed(BROKEN_ADVISORY),
       ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
       assert.strictEqual(brokenDraft.status, "error");
       assert.strictEqual(brokenDraft.version, "2.9.0");
@@ -375,221 +372,232 @@ if (args[0] === "web") {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("reports warning and unauthenticated status when managed OAuth session is expired", () =>
-    Effect.gen(function* () {
-      const server = yield* Effect.acquireRelease(
-        Effect.promise(async () => {
-          const srv = NodeHttp.createServer((req, res) => {
-            res.setHeader("Content-Type", "application/json");
-            const env = (data: unknown) =>
-              JSON.stringify({ code: 0, msg: "success", data, request_id: "r1" });
-            if (req.url === "/api/v1/meta") {
+  it.effect(
+    "reports warning and unauthenticated status when managed OAuth session is expired",
+    () =>
+      Effect.gen(function* () {
+        const server = yield* Effect.acquireRelease(
+          Effect.promise(async () => {
+            const srv = NodeHttp.createServer((req, res) => {
+              res.setHeader("Content-Type", "application/json");
+              const env = (data: unknown) =>
+                JSON.stringify({ code: 0, msg: "success", data, request_id: "r1" });
+              if (req.url === "/api/v1/meta") {
+                res.end(
+                  env({
+                    kimi_agent_protocol_version: "1.0.0",
+                    server_version: "2.9.0",
+                    product: "kimi-code-cli",
+                    capabilities: {
+                      websocket: true,
+                      file_upload: true,
+                      fs_query: true,
+                      mcp: true,
+                      tasks: true,
+                      interactions_list: true,
+                      session_wait: true,
+                      agent_close: true,
+                      session_continue: true,
+                    },
+                  }),
+                );
+                return;
+              }
+              if (req.url === "/api/v1/auth") {
+                res.end(
+                  env({
+                    models_ready: false,
+                    providers_count: 1,
+                    managed_provider: { name: "managed:kimi-code", status: "expired" },
+                  }),
+                );
+                return;
+              }
+              if (req.url === "/api/v1/models") {
+                res.end(env({ items: [] }));
+                return;
+              }
+              if (req.url === "/api/v1/config") {
+                res.end(env({ providers: {} }));
+                return;
+              }
+              res.writeHead(404);
               res.end(
-                env({
-                  kimi_agent_protocol_version: "1.0.0",
-                  server_version: "2.9.0",
-                  product: "kimi-code-cli",
-                  capabilities: {
-                    websocket: true,
-                    file_upload: true,
-                    fs_query: true,
-                    mcp: true,
-                    tasks: true,
-                    interactions_list: true,
-                    session_wait: true,
-                    agent_close: true,
-                    session_continue: true,
-                  },
-                }),
+                JSON.stringify({ code: 40401, msg: "not found", data: null, request_id: "x" }),
               );
-              return;
-            }
-            if (req.url === "/api/v1/auth") {
-              res.end(
-                env({
-                  models_ready: false,
-                  providers_count: 1,
-                  managed_provider: { name: "managed:kimi-code", status: "expired" },
-                }),
-              );
-              return;
-            }
-            if (req.url === "/api/v1/models") {
-              res.end(env({ items: [] }));
-              return;
-            }
-            if (req.url === "/api/v1/config") {
-              res.end(env({ providers: {} }));
-              return;
-            }
-            res.writeHead(404);
-            res.end(JSON.stringify({ code: 40401, msg: "not found", data: null, request_id: "x" }));
-          });
-          await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
-          return srv;
-        }),
-        (srv) => Effect.promise(() => new Promise<void>((resolve) => srv.close(() => resolve()))),
-      );
-      const port = (server.address() as NodeNet.AddressInfo).port;
-      const draft = yield* checkKimiProviderStatus(
-        {
-          ...BASE_SETTINGS,
-          serverUrl: `http://127.0.0.1:${port}`,
-        },
-        {},
-      ).pipe(Effect.provide(NodeServices.layer));
+            });
+            await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
+            return srv;
+          }),
+          (srv) => Effect.promise(() => new Promise<void>((resolve) => srv.close(() => resolve()))),
+        );
+        const port = (server.address() as NodeNet.AddressInfo).port;
+        const draft = yield* checkKimiProviderStatus(
+          {
+            ...BASE_SETTINGS,
+            serverUrl: `http://127.0.0.1:${port}`,
+          },
+          {},
+        ).pipe(Effect.provide(NodeServices.layer));
 
-      assert.strictEqual(draft.status, "warning");
-      assert.strictEqual(draft.auth.status, "unauthenticated");
-      assert.strictEqual(draft.message?.includes("expired"), true);
-    }).pipe(Effect.scoped),
+        assert.strictEqual(draft.status, "warning");
+        assert.strictEqual(draft.auth.status, "unauthenticated");
+        assert.strictEqual(draft.message?.includes("expired"), true);
+      }).pipe(Effect.scoped),
   );
 });
 
 describe("makeKimiTextGeneration", () => {
-  it.effect("generates structured JSON via ephemeral KAP session and deletes session afterward", () =>
-    Effect.gen(function* () {
-      let deletedSessionId: string | undefined;
-      let capturedAgentConfig: Record<string, unknown> | undefined;
-      const server = yield* Effect.acquireRelease(
-        Effect.promise(async () => {
-          const srv = NodeHttp.createServer((req, res) => {
-            const chunks: Buffer[] = [];
-            req.on("data", (c: Buffer) => chunks.push(c));
-            req.on("end", () => {
-              const raw = Buffer.concat(chunks).toString("utf8");
-              const body = raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {};
-              res.setHeader("Content-Type", "application/json");
-              const env = (data: unknown) =>
-                JSON.stringify({ code: 0, msg: "success", data, request_id: "tg-1" });
-              if (req.method === "POST" && req.url === "/api/v1/sessions") {
-                capturedAgentConfig = body["agent_config"] as Record<string, unknown> | undefined;
-                res.end(
-                  env({
-                    id: "ephemeral-tg-1",
-                    workspace_id: "wd_tmp_111111111111",
-                    cwd: "/tmp",
-                    title: "N1 Code text generation",
-                    activity: "idle",
-                  }),
-                );
-                return;
-              }
-              if (req.method === "POST" && req.url === "/api/v1/sessions/ephemeral-tg-1/prompts") {
-                res.end(
-                  env({
-                    prompt_id: String(body["prompt_id"] ?? "p1"),
-                    user_message_id: "um1",
-                    status: "running",
-                    content: [],
-                  }),
-                );
-                return;
-              }
-              if (req.method === "POST" && req.url === "/api/v1/sessions/ephemeral-tg-1:wait") {
-                res.end(
-                  env({
-                    session: {
+  it.effect(
+    "generates structured JSON via ephemeral KAP session and deletes session afterward",
+    () =>
+      Effect.gen(function* () {
+        let deletedSessionId: string | undefined;
+        let capturedAgentConfig: Record<string, unknown> | undefined;
+        const server = yield* Effect.acquireRelease(
+          Effect.promise(async () => {
+            const srv = NodeHttp.createServer((req, res) => {
+              const chunks: Buffer[] = [];
+              req.on("data", (c: Buffer) => chunks.push(c));
+              req.on("end", () => {
+                const raw = Buffer.concat(chunks).toString("utf8");
+                const body = raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {};
+                res.setHeader("Content-Type", "application/json");
+                const env = (data: unknown) =>
+                  JSON.stringify({ code: 0, msg: "success", data, request_id: "tg-1" });
+                if (req.method === "POST" && req.url === "/api/v1/sessions") {
+                  capturedAgentConfig = body["agent_config"] as Record<string, unknown> | undefined;
+                  res.end(
+                    env({
                       id: "ephemeral-tg-1",
                       workspace_id: "wd_tmp_111111111111",
                       cwd: "/tmp",
                       title: "N1 Code text generation",
                       activity: "idle",
-                      last_turn_outcome: "completed",
-                    },
-                    pending_interactions: [],
-                    timed_out: false,
-                  }),
-                );
-                return;
-              }
-              if (
-                req.method === "GET" &&
-                req.url?.startsWith("/api/v1/sessions/ephemeral-tg-1/agents/main/turns")
-              ) {
-                res.end(
-                  env({
-                    turns: [
-                      {
-                        turn_id: "t1",
-                        ordinal: 0,
-                        kind: "agent",
-                        status: "ended",
-                        outcome: "completed",
-                        steps: [],
-                        items: [
-                          {
-                            type: "assistant_message",
-                            item_id: "a1",
-                            status: "ended",
-                            text: '{"title":"Add Kimi KAP driver"}',
-                          },
-                        ],
+                    }),
+                  );
+                  return;
+                }
+                if (
+                  req.method === "POST" &&
+                  req.url === "/api/v1/sessions/ephemeral-tg-1/prompts"
+                ) {
+                  res.end(
+                    env({
+                      prompt_id: String(body["prompt_id"] ?? "p1"),
+                      user_message_id: "um1",
+                      status: "running",
+                      content: [],
+                    }),
+                  );
+                  return;
+                }
+                if (req.method === "POST" && req.url === "/api/v1/sessions/ephemeral-tg-1:wait") {
+                  res.end(
+                    env({
+                      session: {
+                        id: "ephemeral-tg-1",
+                        workspace_id: "wd_tmp_111111111111",
+                        cwd: "/tmp",
+                        title: "N1 Code text generation",
+                        activity: "idle",
+                        last_turn_outcome: "completed",
                       },
-                    ],
-                    has_more: false,
-                  }),
+                      pending_interactions: [],
+                      timed_out: false,
+                    }),
+                  );
+                  return;
+                }
+                if (
+                  req.method === "GET" &&
+                  req.url?.startsWith("/api/v1/sessions/ephemeral-tg-1/agents/main/turns")
+                ) {
+                  res.end(
+                    env({
+                      turns: [
+                        {
+                          turn_id: "t1",
+                          ordinal: 0,
+                          kind: "agent",
+                          status: "ended",
+                          outcome: "completed",
+                          steps: [],
+                          items: [
+                            {
+                              type: "assistant_message",
+                              item_id: "a1",
+                              status: "ended",
+                              text: '{"title":"Add Kimi KAP driver"}',
+                            },
+                          ],
+                        },
+                      ],
+                      has_more: false,
+                    }),
+                  );
+                  return;
+                }
+                if (req.method === "POST" && req.url === "/api/v1/sessions/ephemeral-tg-1:delete") {
+                  deletedSessionId = "ephemeral-tg-1";
+                  res.end(env({ deleted: true }));
+                  return;
+                }
+                res.writeHead(404);
+                res.end(
+                  JSON.stringify({ code: 40401, msg: "not found", data: null, request_id: "x" }),
                 );
-                return;
-              }
-              if (req.method === "POST" && req.url === "/api/v1/sessions/ephemeral-tg-1:delete") {
-                deletedSessionId = "ephemeral-tg-1";
-                res.end(env({ deleted: true }));
-                return;
-              }
-              res.writeHead(404);
-              res.end(JSON.stringify({ code: 40401, msg: "not found", data: null, request_id: "x" }));
+              });
             });
-          });
-          await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
-          return srv;
-        }),
-        (srv) => Effect.promise(() => new Promise<void>((resolve) => srv.close(() => resolve()))),
-      );
-      const port = (server.address() as NodeNet.AddressInfo).port;
-      const textGen = yield* makeKimiTextGeneration({
-        ...BASE_SETTINGS,
-        serverUrl: `http://127.0.0.1:${port}`,
-        serverToken: "tok",
-      });
+            await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
+            return srv;
+          }),
+          (srv) => Effect.promise(() => new Promise<void>((resolve) => srv.close(() => resolve()))),
+        );
+        const port = (server.address() as NodeNet.AddressInfo).port;
+        const textGen = yield* makeKimiTextGeneration({
+          ...BASE_SETTINGS,
+          serverUrl: `http://127.0.0.1:${port}`,
+          serverToken: "tok",
+        });
 
-      const titleResult = yield* textGen.generateThreadTitle({
-        cwd: "/tmp",
-        message: "Implement native Kimi KAP 1.0.0 provider driver",
-        modelSelection: {
-          instanceId: ProviderInstanceId.make("kimi"),
-          model: "kimi-code/k3-256k",
-          options: [{ id: "reasoningEffort", value: "low" }],
-        },
-      });
-      assert.strictEqual(titleResult.title, "Add Kimi KAP driver");
-      assert.strictEqual(deletedSessionId, "ephemeral-tg-1");
-      assert.deepStrictEqual(capturedAgentConfig, {
-        permission_mode: "manual",
-        plan_mode: false,
-        model: "kimi-code/k3-256k",
-        thinking: "low",
-      });
-
-      // Review guide investigation is explicitly unsupported.
-      const reviewExit = yield* Effect.exit(
-        textGen.generateReviewGuide({
+        const titleResult = yield* textGen.generateThreadTitle({
           cwd: "/tmp",
-          projectCwd: "/tmp",
-          number: 1,
-          title: "Test PR",
-          description: "",
-          baseBranch: "main",
-          baseCommit: "abc",
-          settledReview: "",
+          message: "Implement native Kimi KAP 1.0.0 provider driver",
           modelSelection: {
             instanceId: ProviderInstanceId.make("kimi"),
-            model: "default",
+            model: "kimi-code/k3-256k",
+            options: [{ id: "reasoningEffort", value: "low" }],
           },
-        }),
-      );
-      assert.strictEqual(Exit.isFailure(reviewExit), true);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+        });
+        assert.strictEqual(titleResult.title, "Add Kimi KAP driver");
+        assert.strictEqual(deletedSessionId, "ephemeral-tg-1");
+        assert.deepStrictEqual(capturedAgentConfig, {
+          permission_mode: "manual",
+          plan_mode: false,
+          model: "kimi-code/k3-256k",
+          thinking: "low",
+        });
+
+        // Review guide investigation is explicitly unsupported.
+        const reviewExit = yield* Effect.exit(
+          textGen.generateReviewGuide({
+            cwd: "/tmp",
+            projectCwd: "/tmp",
+            number: 1,
+            title: "Test PR",
+            description: "",
+            baseBranch: "main",
+            baseCommit: "abc",
+            settledReview: "",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("kimi"),
+              model: "default",
+            },
+          }),
+        );
+        assert.strictEqual(Exit.isFailure(reviewExit), true);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect(
@@ -622,7 +630,10 @@ describe("makeKimiTextGeneration", () => {
                   );
                   return;
                 }
-                if (req.method === "POST" && req.url === "/api/v1/sessions/ephemeral-tg-2/prompts") {
+                if (
+                  req.method === "POST" &&
+                  req.url === "/api/v1/sessions/ephemeral-tg-2/prompts"
+                ) {
                   res.end(
                     env({
                       prompt_id: String(body["prompt_id"] ?? "p1"),

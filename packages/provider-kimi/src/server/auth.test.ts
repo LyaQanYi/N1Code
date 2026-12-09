@@ -5,17 +5,13 @@ import type * as NodeNet from "node:net";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ProviderInstanceId,
-  ProviderSetupError,
-  type ProviderAuthState,
-} from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ProviderInstanceId, ProviderSetupError, type ProviderAuthState } from "@n1code/contracts";
+import * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
+import * as ProviderLatestVersions from "@n1code/provider-core/server/ProviderLatestVersions";
+import * as TestProviderHost from "@n1code/provider-testing/TestProviderHost";
+import * as HostProcess from "@n1code/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -105,7 +101,10 @@ function makeControlledProcess() {
       pid: ChildProcessSpawner.ProcessId(900_001_001),
       exitCode: Deferred.await(exitDeferred).pipe(Effect.map(ChildProcessSpawner.ExitCode)),
       exitStatus: Deferred.await(exitDeferred).pipe(
-        Effect.map((code) => ({ _tag: "Exited" as const, code: ChildProcessSpawner.ExitCode(code) })),
+        Effect.map((code) => ({
+          _tag: "Exited" as const,
+          code: ChildProcessSpawner.ExitCode(code),
+        })),
       ),
       isRunning: Effect.sync(() => !exited),
       kill: () =>
@@ -128,8 +127,10 @@ function makeControlledProcess() {
 
     return {
       handle,
-      pushStdout: (text: string) => Queue.offer(stdoutQueue, encoder.encode(text)).pipe(Effect.asVoid),
-      pushStderr: (text: string) => Queue.offer(stderrQueue, encoder.encode(text)).pipe(Effect.asVoid),
+      pushStdout: (text: string) =>
+        Queue.offer(stdoutQueue, encoder.encode(text)).pipe(Effect.asVoid),
+      pushStderr: (text: string) =>
+        Queue.offer(stderrQueue, encoder.encode(text)).pipe(Effect.asVoid),
       finish,
       isKilled: () => killed,
       stdinReceived,
@@ -294,7 +295,11 @@ describe("makeKimiAuth", () => {
           [KIMI_AUTH_METHOD_MAINLAND_CN, KIMI_AUTH_METHOD_GLOBAL],
         );
 
-        const started = yield* auth.controller.start("client-1", Effect.void, KIMI_AUTH_METHOD_GLOBAL);
+        const started = yield* auth.controller.start(
+          "client-1",
+          Effect.void,
+          KIMI_AUTH_METHOD_GLOBAL,
+        );
         assert.strictEqual(started.phase, "starting");
 
         yield* proc.pushStderr(
@@ -334,55 +339,57 @@ describe("makeKimiAuth", () => {
       }).pipe(Effect.provide(baseLayer)),
   );
 
-  it.effect("falls back to browser interaction and upgrades to deviceCode when code arrives later", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "kimi-auth-upgrade-" });
-      const proc = yield* makeControlledProcess();
-      const spawner = ChildProcessSpawner.make(() => Effect.succeed(proc.handle));
+  it.effect(
+    "falls back to browser interaction and upgrades to deviceCode when code arrives later",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "kimi-auth-upgrade-" });
+        const proc = yield* makeControlledProcess();
+        const spawner = ChildProcessSpawner.make(() => Effect.succeed(proc.handle));
 
-      const auth = yield* makeKimiAuth({
-        instanceId: INSTANCE_ID,
-        settings: BASE_SETTINGS,
-        environment: {},
-        homeDirectory: tmp,
-        cwd: tmp,
-        credentialBindingKey: "kimi:default",
-        onChanged: () => Effect.void,
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        const auth = yield* makeKimiAuth({
+          instanceId: INSTANCE_ID,
+          settings: BASE_SETTINGS,
+          environment: {},
+          homeDirectory: tmp,
+          cwd: tmp,
+          credentialBindingKey: "kimi:default",
+          onChanged: () => Effect.void,
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
-      const started = yield* auth.controller.start("client-1");
-      yield* proc.pushStderr("Open: https://www.kimi.com/code/authorize_device\n");
+        const started = yield* auth.controller.start("client-1");
+        yield* proc.pushStderr("Open: https://www.kimi.com/code/authorize_device\n");
 
-      const browserState = yield* waitForAuthState(
-        auth.controller.subscribe("client-1"),
-        (state) => state.phase === "waiting" && state.interaction?.type === "browser",
-      );
-      assert.deepStrictEqual(browserState.interaction, {
-        type: "browser",
-        id: `${started.flowId}:browser`,
-        url: "https://www.kimi.com/code/authorize_device",
-        requiresConsent: false,
-      });
+        const browserState = yield* waitForAuthState(
+          auth.controller.subscribe("client-1"),
+          (state) => state.phase === "waiting" && state.interaction?.type === "browser",
+        );
+        assert.deepStrictEqual(browserState.interaction, {
+          type: "browser",
+          id: `${started.flowId}:browser`,
+          url: "https://www.kimi.com/code/authorize_device",
+          requiresConsent: false,
+        });
 
-      yield* proc.pushStderr("Enter code: UPGR-4321\n");
-      const deviceState = yield* waitForAuthState(
-        auth.controller.subscribe("client-1"),
-        (state) => state.phase === "waiting" && state.interaction?.type === "deviceCode",
-      );
-      assert.deepStrictEqual(deviceState.interaction, {
-        type: "deviceCode",
-        id: `${started.flowId}:device`,
-        url: "https://www.kimi.com/code/authorize_device",
-        userCode: "UPGR-4321",
-      });
+        yield* proc.pushStderr("Enter code: UPGR-4321\n");
+        const deviceState = yield* waitForAuthState(
+          auth.controller.subscribe("client-1"),
+          (state) => state.phase === "waiting" && state.interaction?.type === "deviceCode",
+        );
+        assert.deepStrictEqual(deviceState.interaction, {
+          type: "deviceCode",
+          id: `${started.flowId}:device`,
+          url: "https://www.kimi.com/code/authorize_device",
+          userCode: "UPGR-4321",
+        });
 
-      yield* proc.finish(0);
-      yield* waitForAuthState(
-        auth.controller.subscribe("client-1"),
-        (state) => state.phase === "succeeded",
-      );
-    }).pipe(Effect.provide(baseLayer)),
+        yield* proc.finish(0);
+        yield* waitForAuthState(
+          auth.controller.subscribe("client-1"),
+          (state) => state.phase === "succeeded",
+        );
+      }).pipe(Effect.provide(baseLayer)),
   );
 
   it.live("falls back to terminal interaction when no URL appears and forwards stdin input", () =>
@@ -489,165 +496,169 @@ describe("makeKimiAuth", () => {
     }).pipe(Effect.provide(baseLayer)),
   );
 
-  it.effect("surfaces safe error on non-zero exit and blocks start/logout when KIMI_API_KEY is set", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "kimi-auth-err-" });
-      const proc = yield* makeControlledProcess();
-      const spawner = ChildProcessSpawner.make(() => Effect.succeed(proc.handle));
+  it.effect(
+    "surfaces safe error on non-zero exit and blocks start/logout when KIMI_API_KEY is set",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "kimi-auth-err-" });
+        const proc = yield* makeControlledProcess();
+        const spawner = ChildProcessSpawner.make(() => Effect.succeed(proc.handle));
 
-      const auth = yield* makeKimiAuth({
-        instanceId: INSTANCE_ID,
-        settings: BASE_SETTINGS,
-        environment: {},
-        homeDirectory: tmp,
-        cwd: tmp,
-        credentialBindingKey: "kimi:default",
-        onChanged: () => Effect.void,
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        const auth = yield* makeKimiAuth({
+          instanceId: INSTANCE_ID,
+          settings: BASE_SETTINGS,
+          environment: {},
+          homeDirectory: tmp,
+          cwd: tmp,
+          credentialBindingKey: "kimi:default",
+          onChanged: () => Effect.void,
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
-      yield* auth.controller.start("client-1");
-      yield* proc.pushStderr(
-        "Opening browser for Kimi device login: https://www.kimi.com/code/authorize_device?user_code=LEAK-0000\nLogin failed: network error\n",
-      );
-      yield* proc.finish(1);
+        yield* auth.controller.start("client-1");
+        yield* proc.pushStderr(
+          "Opening browser for Kimi device login: https://www.kimi.com/code/authorize_device?user_code=LEAK-0000\nLogin failed: network error\n",
+        );
+        yield* proc.finish(1);
 
-      const failed = yield* waitForAuthState(
-        auth.controller.subscribe("client-1"),
-        (state) => state.phase === "failed",
-      );
-      assert.strictEqual(failed.message?.includes("LEAK-0000"), false);
-      assert.strictEqual(failed.message?.includes("https://"), false);
-      assert.strictEqual(failed.message?.includes("network"), true);
+        const failed = yield* waitForAuthState(
+          auth.controller.subscribe("client-1"),
+          (state) => state.phase === "failed",
+        );
+        assert.strictEqual(failed.message?.includes("LEAK-0000"), false);
+        assert.strictEqual(failed.message?.includes("https://"), false);
+        assert.strictEqual(failed.message?.includes("network"), true);
 
-      // With KIMI_API_KEY set, start fails with ProviderSetupError and logout rejects.
-      const apiKeyAuth = yield* makeKimiAuth({
-        instanceId: INSTANCE_ID,
-        settings: BASE_SETTINGS,
-        environment: { KIMI_API_KEY: "sk-kimi-secret" },
-        homeDirectory: tmp,
-        cwd: tmp,
-        credentialBindingKey: "kimi:default",
-        onChanged: () => Effect.void,
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        // With KIMI_API_KEY set, start fails with ProviderSetupError and logout rejects.
+        const apiKeyAuth = yield* makeKimiAuth({
+          instanceId: INSTANCE_ID,
+          settings: BASE_SETTINGS,
+          environment: { KIMI_API_KEY: "sk-kimi-secret" },
+          homeDirectory: tmp,
+          cwd: tmp,
+          credentialBindingKey: "kimi:default",
+          onChanged: () => Effect.void,
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
-      assert.strictEqual(apiKeyAuth.usesApiKey, true);
-      yield* apiKeyAuth.controller.start("client-1");
-      const apiKeyFailed = yield* waitForAuthState(
-        apiKeyAuth.controller.subscribe("client-1"),
-        (state) => state.phase === "failed",
-      );
-      assert.strictEqual(apiKeyFailed.message?.includes("KIMI_API_KEY"), true);
+        assert.strictEqual(apiKeyAuth.usesApiKey, true);
+        yield* apiKeyAuth.controller.start("client-1");
+        const apiKeyFailed = yield* waitForAuthState(
+          apiKeyAuth.controller.subscribe("client-1"),
+          (state) => state.phase === "failed",
+        );
+        assert.strictEqual(apiKeyFailed.message?.includes("KIMI_API_KEY"), true);
 
-      const logoutExit = yield* Effect.exit(apiKeyAuth.controller.logout(Effect.void));
-      assert.strictEqual(Exit.isFailure(logoutExit), true);
-    }).pipe(Effect.provide(baseLayer)),
+        const logoutExit = yield* Effect.exit(apiKeyAuth.controller.logout(Effect.void));
+        assert.strictEqual(Exit.isFailure(logoutExit), true);
+      }).pipe(Effect.provide(baseLayer)),
   );
 
-  it.live("logs out via KAP POST /api/v1/oauth/logout and falls back to local credential removal", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "kimi-auth-logout-" });
+  it.live(
+    "logs out via KAP POST /api/v1/oauth/logout and falls back to local credential removal",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "kimi-auth-logout-" });
 
-      // 1. Primary path: KAP POST /api/v1/oauth/logout against a mock server.
-      let logoutCalled = 0;
-      const server = yield* Effect.acquireRelease(
-        Effect.promise(
-          () =>
-            new Promise<{ readonly origin: string; readonly close: () => Promise<void> }>(
-              (resolve, reject) => {
-                const httpServer = NodeHttp.createServer((req, res) => {
-                  if (req.method === "POST" && req.url === "/api/v1/oauth/logout") {
-                    logoutCalled += 1;
-                    req.resume();
-                    res.writeHead(200, { "Content-Type": "application/json" });
-                    res.end(
-                      JSON.stringify({
-                        code: 0,
-                        msg: "success",
-                        request_id: "req-logout-1",
-                        data: { logged_out: true, provider: "managed:kimi-code" },
-                      }),
-                    );
-                    return;
-                  }
-                  res.writeHead(404);
-                  res.end();
-                });
-                httpServer.once("error", reject);
-                httpServer.listen(0, "127.0.0.1", () => {
-                  const addr = httpServer.address() as NodeNet.AddressInfo;
-                  resolve({
-                    origin: `http://127.0.0.1:${addr.port}`,
-                    close: () =>
-                      new Promise<void>((done) => {
-                        httpServer.close(() => done());
-                      }),
+        // 1. Primary path: KAP POST /api/v1/oauth/logout against a mock server.
+        let logoutCalled = 0;
+        const server = yield* Effect.acquireRelease(
+          Effect.promise(
+            () =>
+              new Promise<{ readonly origin: string; readonly close: () => Promise<void> }>(
+                (resolve, reject) => {
+                  const httpServer = NodeHttp.createServer((req, res) => {
+                    if (req.method === "POST" && req.url === "/api/v1/oauth/logout") {
+                      logoutCalled += 1;
+                      req.resume();
+                      res.writeHead(200, { "Content-Type": "application/json" });
+                      res.end(
+                        JSON.stringify({
+                          code: 0,
+                          msg: "success",
+                          request_id: "req-logout-1",
+                          data: { logged_out: true, provider: "managed:kimi-code" },
+                        }),
+                      );
+                      return;
+                    }
+                    res.writeHead(404);
+                    res.end();
                   });
-                });
-              },
-            ),
-        ),
-        (s) => Effect.promise(() => s.close()),
-      );
+                  httpServer.once("error", reject);
+                  httpServer.listen(0, "127.0.0.1", () => {
+                    const addr = httpServer.address() as NodeNet.AddressInfo;
+                    resolve({
+                      origin: `http://127.0.0.1:${addr.port}`,
+                      close: () =>
+                        new Promise<void>((done) => {
+                          httpServer.close(() => done());
+                        }),
+                    });
+                  });
+                },
+              ),
+          ),
+          (s) => Effect.promise(() => s.close()),
+        );
 
-      const changed1: boolean[] = [];
-      const authServer = yield* makeKimiAuth({
-        instanceId: INSTANCE_ID,
-        settings: { ...BASE_SETTINGS, serverUrl: server.origin },
-        environment: {},
-        homeDirectory: tmp,
-        cwd: tmp,
-        credentialBindingKey: `kimi:server:${server.origin}`,
-        onChanged: (signedIn) =>
-          Effect.sync(() => {
-            changed1.push(signedIn);
-          }),
-      });
+        const changed1: boolean[] = [];
+        const authServer = yield* makeKimiAuth({
+          instanceId: INSTANCE_ID,
+          settings: { ...BASE_SETTINGS, serverUrl: server.origin },
+          environment: {},
+          homeDirectory: tmp,
+          cwd: tmp,
+          credentialBindingKey: `kimi:server:${server.origin}`,
+          onChanged: (signedIn) =>
+            Effect.sync(() => {
+              changed1.push(signedIn);
+            }),
+        });
 
-      const loggedOut1 = yield* authServer.controller.logout(Effect.void);
-      assert.strictEqual(loggedOut1.phase, "idle");
-      assert.strictEqual(logoutCalled, 1);
-      assert.deepStrictEqual(changed1, [false]);
+        const loggedOut1 = yield* authServer.controller.logout(Effect.void);
+        assert.strictEqual(loggedOut1.phase, "idle");
+        assert.strictEqual(logoutCalled, 1);
+        assert.deepStrictEqual(changed1, [false]);
 
-      // 2. Fallback path: local mode removes credentials/kimi-code.json & oauth/kimi-code when KAP fails.
-      const credDir = path.join(tmp, "credentials");
-      const oauthDir = path.join(tmp, "oauth");
-      yield* fs.makeDirectory(credDir, { recursive: true });
-      yield* fs.makeDirectory(oauthDir, { recursive: true });
-      const credFile = path.join(credDir, "kimi-code.json");
-      const oauthFile = path.join(oauthDir, "kimi-code");
-      yield* fs.writeFileString(credFile, '{"access_token":"dummy"}');
-      yield* fs.writeFileString(oauthFile, "");
+        // 2. Fallback path: local mode removes credentials/kimi-code.json & oauth/kimi-code when KAP fails.
+        const credDir = path.join(tmp, "credentials");
+        const oauthDir = path.join(tmp, "oauth");
+        yield* fs.makeDirectory(credDir, { recursive: true });
+        yield* fs.makeDirectory(oauthDir, { recursive: true });
+        const credFile = path.join(credDir, "kimi-code.json");
+        const oauthFile = path.join(oauthDir, "kimi-code");
+        yield* fs.writeFileString(credFile, '{"access_token":"dummy"}');
+        yield* fs.writeFileString(oauthFile, "");
 
-      const changed2: boolean[] = [];
-      const authFallback = yield* makeKimiAuth({
-        instanceId: INSTANCE_ID,
-        settings: { ...BASE_SETTINGS, homeDir: tmp },
-        environment: {},
-        homeDirectory: tmp,
-        cwd: tmp,
-        credentialBindingKey: `kimi:home:${tmp}`,
-        logoutViaServer: Effect.fail(
-          new KimiServerError({ operation: "logoutOAuth", detail: "unavailable" }),
-        ),
-        onChanged: (signedIn) =>
-          Effect.sync(() => {
-            changed2.push(signedIn);
-          }),
-      });
+        const changed2: boolean[] = [];
+        const authFallback = yield* makeKimiAuth({
+          instanceId: INSTANCE_ID,
+          settings: { ...BASE_SETTINGS, homeDir: tmp },
+          environment: {},
+          homeDirectory: tmp,
+          cwd: tmp,
+          credentialBindingKey: `kimi:home:${tmp}`,
+          logoutViaServer: Effect.fail(
+            new KimiServerError({ operation: "logoutOAuth", detail: "unavailable" }),
+          ),
+          onChanged: (signedIn) =>
+            Effect.sync(() => {
+              changed2.push(signedIn);
+            }),
+        });
 
-      const loggedOut2 = yield* authFallback.controller.logout(Effect.void);
-      assert.strictEqual(loggedOut2.phase, "idle");
-      assert.deepStrictEqual(changed2, [false]);
-      assert.strictEqual(yield* fs.exists(credFile), false);
-      assert.strictEqual(yield* fs.exists(oauthFile), false);
+        const loggedOut2 = yield* authFallback.controller.logout(Effect.void);
+        assert.strictEqual(loggedOut2.phase, "idle");
+        assert.deepStrictEqual(changed2, [false]);
+        assert.strictEqual(yield* fs.exists(credFile), false);
+        assert.strictEqual(yield* fs.exists(oauthFile), false);
 
-      // Calling logout again when server fails and no local files remain surfaces ProviderSetupError.
-      const failExit = yield* Effect.exit(authFallback.controller.logout(Effect.void));
-      assert.strictEqual(Exit.isFailure(failExit), true);
-    }).pipe(Effect.provide(baseLayer)),
+        // Calling logout again when server fails and no local files remain surfaces ProviderSetupError.
+        const failExit = yield* Effect.exit(authFallback.controller.logout(Effect.void));
+        assert.strictEqual(Exit.isFailure(failExit), true);
+      }).pipe(Effect.provide(baseLayer)),
   );
 });
 
@@ -672,115 +683,117 @@ const driverTestLayer = TestProviderHost.layer({ runBackgroundWork: false }).pip
 );
 
 it.layer(driverTestLayer)("KimiDriver setup.canAuthenticate & auth wiring", (it) => {
-  it.effect("toggles setup.canAuthenticate and auth.canLogout based on KIMI_API_KEY and installed state", () =>
-    Effect.gen(function* () {
-      const versionSpawner = ChildProcessSpawner.make((cmd) => {
-        if (ChildProcess.isStandardCommand(cmd) && cmd.args[0] === "--version") {
-          return Effect.succeed(
-            ChildProcessSpawner.makeHandle({
-              pid: ChildProcessSpawner.ProcessId(900_002_001),
-              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-              exitStatus: Effect.succeed({
-                _tag: "Exited",
-                code: ChildProcessSpawner.ExitCode(0),
+  it.effect(
+    "toggles setup.canAuthenticate and auth.canLogout based on KIMI_API_KEY and installed state",
+    () =>
+      Effect.gen(function* () {
+        const versionSpawner = ChildProcessSpawner.make((cmd) => {
+          if (ChildProcess.isStandardCommand(cmd) && cmd.args[0] === "--version") {
+            return Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(900_002_001),
+                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                exitStatus: Effect.succeed({
+                  _tag: "Exited",
+                  code: ChildProcessSpawner.ExitCode(0),
+                }),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.drain,
+                stdout: Stream.succeed(encoder.encode("2.9.1\n")),
+                stderr: Stream.empty,
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
               }),
-              isRunning: Effect.succeed(false),
-              kill: () => Effect.void,
-              unref: Effect.succeed(Effect.void),
-              stdin: Sink.drain,
-              stdout: Stream.succeed(encoder.encode("2.9.1\n")),
-              stderr: Stream.empty,
-              all: Stream.empty,
-              getInputFd: () => Sink.drain,
-              getOutputFd: () => Stream.empty,
+            );
+          }
+          if (ChildProcess.isStandardCommand(cmd) && cmd.args[0] === "provider") {
+            return Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(900_002_002),
+                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                exitStatus: Effect.succeed({
+                  _tag: "Exited",
+                  code: ChildProcessSpawner.ExitCode(0),
+                }),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.drain,
+                stdout: Stream.succeed(encoder.encode('{"providers":{},"models":{}}')),
+                stderr: Stream.empty,
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              }),
+            );
+          }
+          return Effect.fail(
+            PlatformError.systemError({
+              _tag: "NotFound",
+              module: "ChildProcess",
+              method: "spawn",
+              pathOrDescriptor: "kimi",
             }),
           );
-        }
-        if (ChildProcess.isStandardCommand(cmd) && cmd.args[0] === "provider") {
-          return Effect.succeed(
-            ChildProcessSpawner.makeHandle({
-              pid: ChildProcessSpawner.ProcessId(900_002_002),
-              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-              exitStatus: Effect.succeed({
-                _tag: "Exited",
-                code: ChildProcessSpawner.ExitCode(0),
-              }),
-              isRunning: Effect.succeed(false),
-              kill: () => Effect.void,
-              unref: Effect.succeed(Effect.void),
-              stdin: Sink.drain,
-              stdout: Stream.succeed(encoder.encode('{"providers":{},"models":{}}')),
-              stderr: Stream.empty,
-              all: Stream.empty,
-              getInputFd: () => Sink.drain,
-              getOutputFd: () => Stream.empty,
+        });
+
+        const missingSpawner = ChildProcessSpawner.make(() =>
+          Effect.fail(
+            PlatformError.systemError({
+              _tag: "NotFound",
+              module: "ChildProcess",
+              method: "spawn",
+              pathOrDescriptor: "kimi",
             }),
-          );
-        }
-        return Effect.fail(
-          PlatformError.systemError({
-            _tag: "NotFound",
-            module: "ChildProcess",
-            method: "spawn",
-            pathOrDescriptor: "kimi",
-          }),
+          ),
         );
-      });
 
-      const missingSpawner = ChildProcessSpawner.make(() =>
-        Effect.fail(
-          PlatformError.systemError({
-            _tag: "NotFound",
-            module: "ChildProcess",
-            method: "spawn",
-            pathOrDescriptor: "kimi",
-          }),
-        ),
-      );
+        // 1. Installed, no KIMI_API_KEY -> canAuthenticate: true, canLogout: true.
+        const oauthInstance = yield* KimiDriver.create({
+          instanceId: ProviderInstanceId.make("kimi-oauth"),
+          displayName: "Kimi Code",
+          environment: [],
+          enabled: true,
+          config: { ...BASE_SETTINGS, enabled: true },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, versionSpawner));
 
-      // 1. Installed, no KIMI_API_KEY -> canAuthenticate: true, canLogout: true.
-      const oauthInstance = yield* KimiDriver.create({
-        instanceId: ProviderInstanceId.make("kimi-oauth"),
-        displayName: "Kimi Code",
-        environment: [],
-        enabled: true,
-        config: { ...BASE_SETTINGS, enabled: true },
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, versionSpawner));
+        assert.isDefined(oauthInstance.auth);
+        const oauthSnap = yield* oauthInstance.snapshot.refresh;
+        assert.strictEqual(oauthSnap.installed, true);
+        assert.deepStrictEqual(oauthSnap.setup, { canAuthenticate: true, canInstall: false });
+        assert.strictEqual(oauthSnap.auth.canLogout, true);
 
-      assert.isDefined(oauthInstance.auth);
-      const oauthSnap = yield* oauthInstance.snapshot.refresh;
-      assert.strictEqual(oauthSnap.installed, true);
-      assert.deepStrictEqual(oauthSnap.setup, { canAuthenticate: true, canInstall: false });
-      assert.strictEqual(oauthSnap.auth.canLogout, true);
+        // 2. Installed, with KIMI_API_KEY -> canAuthenticate: false, canLogout: false.
+        const apiKeyInstance = yield* KimiDriver.create({
+          instanceId: ProviderInstanceId.make("kimi-apikey"),
+          displayName: "Kimi Code",
+          environment: [{ name: "KIMI_API_KEY", value: "sk-test-key", sensitive: true }],
+          enabled: true,
+          config: { ...BASE_SETTINGS, enabled: true },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, versionSpawner));
 
-      // 2. Installed, with KIMI_API_KEY -> canAuthenticate: false, canLogout: false.
-      const apiKeyInstance = yield* KimiDriver.create({
-        instanceId: ProviderInstanceId.make("kimi-apikey"),
-        displayName: "Kimi Code",
-        environment: [{ name: "KIMI_API_KEY", value: "sk-test-key", sensitive: true }],
-        enabled: true,
-        config: { ...BASE_SETTINGS, enabled: true },
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, versionSpawner));
+        const apiKeySnap = yield* apiKeyInstance.snapshot.refresh;
+        assert.strictEqual(apiKeySnap.installed, true);
+        assert.deepStrictEqual(apiKeySnap.setup, { canAuthenticate: false, canInstall: false });
+        assert.strictEqual(apiKeySnap.auth.canLogout, false);
 
-      const apiKeySnap = yield* apiKeyInstance.snapshot.refresh;
-      assert.strictEqual(apiKeySnap.installed, true);
-      assert.deepStrictEqual(apiKeySnap.setup, { canAuthenticate: false, canInstall: false });
-      assert.strictEqual(apiKeySnap.auth.canLogout, false);
+        // 3. Not installed, no KIMI_API_KEY -> canAuthenticate: false, canLogout: false.
+        const missingInstance = yield* KimiDriver.create({
+          instanceId: ProviderInstanceId.make("kimi-missing"),
+          displayName: "Kimi Code",
+          environment: [],
+          enabled: true,
+          config: { ...BASE_SETTINGS, enabled: true },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, missingSpawner));
 
-      // 3. Not installed, no KIMI_API_KEY -> canAuthenticate: false, canLogout: false.
-      const missingInstance = yield* KimiDriver.create({
-        instanceId: ProviderInstanceId.make("kimi-missing"),
-        displayName: "Kimi Code",
-        environment: [],
-        enabled: true,
-        config: { ...BASE_SETTINGS, enabled: true },
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, missingSpawner));
-
-      const missingSnap = yield* missingInstance.snapshot.refresh;
-      assert.strictEqual(missingSnap.installed, false);
-      assert.deepStrictEqual(missingSnap.setup, { canAuthenticate: false, canInstall: false });
-      assert.strictEqual(missingSnap.auth.canLogout, false);
-    }),
+        const missingSnap = yield* missingInstance.snapshot.refresh;
+        assert.strictEqual(missingSnap.installed, false);
+        assert.deepStrictEqual(missingSnap.setup, { canAuthenticate: false, canInstall: false });
+        assert.strictEqual(missingSnap.auth.canLogout, false);
+      }),
   );
 });
 

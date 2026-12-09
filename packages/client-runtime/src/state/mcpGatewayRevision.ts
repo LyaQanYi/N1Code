@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@n1code/contracts";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 /**

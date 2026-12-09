@@ -1,10 +1,10 @@
 import type {
   EnvironmentPresentation,
   PreparedConnection,
-} from "@t3tools/client-runtime/connection";
-import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import type { ServerConfig } from "@t3tools/contracts";
-import { EnvironmentId } from "@t3tools/contracts";
+} from "@n1code/client-runtime/connection";
+import { PrimaryConnectionTarget } from "@n1code/client-runtime/connection";
+import type { ServerConfig } from "@n1code/contracts";
+import { EnvironmentId } from "@n1code/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";

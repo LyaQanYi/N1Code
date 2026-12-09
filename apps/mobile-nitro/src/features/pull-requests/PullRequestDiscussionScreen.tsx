@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { pullRequestConversationThreads, type PullRequestThreadComment } from "@t3tools/contracts";
+import { runAtomCommand } from "@n1code/client-runtime/state/runtime";
+import { pullRequestConversationThreads, type PullRequestThreadComment } from "@n1code/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";

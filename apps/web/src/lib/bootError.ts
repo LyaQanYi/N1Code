@@ -1,4 +1,4 @@
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@n1code/contracts";
 
 const FALLBACK_TRIAGE_COMMAND = "n1 triage";
 const DOWNLOAD_URL = "";
@@ -355,9 +355,7 @@ export function showBootError(error: unknown) {
 
   const more = element("details", { open: isRepeatFailure(Date.now()) }, [
     element("summary", { textContent: "More options if it keeps failing" }),
-    ...(bridge && DOWNLOAD_URL
-      ? [link(DOWNLOAD_URL, "Download and reinstall N1 Code")]
-      : []),
+    ...(bridge && DOWNLOAD_URL ? [link(DOWNLOAD_URL, "Download and reinstall N1 Code")] : []),
     element("div", {}, [
       element("p", {
         textContent:

@@ -9,11 +9,11 @@ import {
   type ServerProvider,
   type ServerSettings,
   type ThreadToolOverrides,
-} from "@t3tools/contracts";
-import { applyThreadToolOverrides, isSkillDisabled } from "@t3tools/shared/agentTools";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+} from "@n1code/contracts";
+import { applyThreadToolOverrides, isSkillDisabled } from "@n1code/shared/agentTools";
+import { resolveProjectSettings } from "@n1code/shared/projectSettings";
 
-import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
+import type { McpProviderSessionTools } from "@n1code/provider-core/server/mcpSession";
 
 /**
  * A thread's tools from secret-materialized settings: project overrides, then

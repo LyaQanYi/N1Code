@@ -8,7 +8,7 @@ import {
   ServerSettings,
   ServerSettingsPatch,
   type ServerProvider,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
@@ -62,9 +62,9 @@ describe("fallbackTextGenerationModelSelection", () => {
     ).toEqual({ instanceId: "qoder", model: "fast" });
   });
   it("uses Kimi default model when only Kimi is enabled", () => {
-    expect(
-      fallbackTextGenerationModelSelection({}, (instanceId) => instanceId === "kimi"),
-    ).toEqual({ instanceId: "kimi", model: "default" });
+    expect(fallbackTextGenerationModelSelection({}, (instanceId) => instanceId === "kimi")).toEqual(
+      { instanceId: "kimi", model: "default" },
+    );
   });
   it("uses CodeBuddy auto model when only CodeBuddy is enabled", () => {
     expect(
@@ -72,9 +72,9 @@ describe("fallbackTextGenerationModelSelection", () => {
     ).toEqual({ instanceId: "codebuddy", model: "auto" });
   });
   it("uses Step Code step-3.7-flash model when only Step Code is enabled", () => {
-    expect(
-      fallbackTextGenerationModelSelection({}, (instanceId) => instanceId === "step"),
-    ).toEqual({ instanceId: "step", model: "step/step-3.7-flash" });
+    expect(fallbackTextGenerationModelSelection({}, (instanceId) => instanceId === "step")).toEqual(
+      { instanceId: "step", model: "step/step-3.7-flash" },
+    );
   });
   it("uses ZCode GLM-5.3-Flash model when only ZCode is enabled", () => {
     expect(

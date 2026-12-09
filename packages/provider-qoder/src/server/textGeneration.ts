@@ -1,13 +1,10 @@
-import { TextGenerationError } from "@t3tools/contracts";
-import {
-  isCommandMissingCause,
-  spawnAndCollect,
-} from "@t3tools/provider-core/server/snapshotProbe";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
-import { toJsonSchemaObject } from "@t3tools/provider-core/server/textGenerationUtils";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { TextGenerationError } from "@n1code/contracts";
+import { isCommandMissingCause, spawnAndCollect } from "@n1code/provider-core/server/snapshotProbe";
+import type { ProviderTextGeneration } from "@n1code/provider-core/server/textGeneration";
+import * as TextGenerationOperations from "@n1code/provider-core/server/textGenerationOperations";
+import { toJsonSchemaObject } from "@n1code/provider-core/server/textGenerationUtils";
+import { getModelSelectionStringOptionValue } from "@n1code/shared/model";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

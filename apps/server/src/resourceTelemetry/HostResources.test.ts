@@ -1,8 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, assert, describe, expect, it } from "@effect/vitest";
 import type * as NodeOS from "node:os";
-import * as AgentScope from "@t3tools/shared/AgentScope";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as AgentScope from "@n1code/shared/AgentScope";
+import * as HostProcess from "@n1code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";

@@ -6,14 +6,14 @@ import {
   type KeybindingWhenNode,
   type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   duplicateSymbolLetterKey,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
   US_SHIFTED_TO_UNSHIFTED_KEYS,
-} from "@t3tools/shared/keybindings";
+} from "@n1code/shared/keybindings";
 import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";

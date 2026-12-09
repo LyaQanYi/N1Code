@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
+import { canShareWithGuest } from "@n1code/client-runtime/state/guest-share";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ScopedThreadRef, ThreadGuestShare } from "@t3tools/contracts";
+} from "@n1code/client-runtime/state/runtime";
+import type { EnvironmentId, ScopedThreadRef, ThreadGuestShare } from "@n1code/contracts";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";

@@ -1,26 +1,23 @@
-import {
-  AcpRegistryDriver,
-  type AcpRegistryDriverEnv,
-} from "@t3tools/provider-acp-registry/server";
+import { AcpRegistryDriver, type AcpRegistryDriverEnv } from "@n1code/provider-acp-registry/server";
 import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
-import { CodebuddyDriver, type CodebuddyDriverEnv } from "@t3tools/provider-codebuddy/server";
-import { CursorDriver, type CursorDriverEnv } from "@t3tools/provider-cursor/server";
-import { FxDriver, type FxDriverEnv } from "@t3tools/provider-fx/server";
-import { KimiDriver, type KimiDriverEnv } from "@t3tools/provider-kimi/server";
-import { MinimaxDriver, type MinimaxDriverEnv } from "@t3tools/provider-minimax/server";
-import { OpenCodeDriver, type OpenCodeDriverEnv } from "@t3tools/provider-opencode/server";
-import { MuseDriver, type MuseDriverEnv } from "@t3tools/provider-muse/server";
-import { PiDriver, type PiDriverEnv } from "@t3tools/provider-pi/server";
-import { QoderDriver, type QoderDriverEnv } from "@t3tools/provider-qoder/server";
-import { StepDriver, type StepDriverEnv } from "@t3tools/provider-step/server";
-import { ZcodeDriver, type ZcodeDriverEnv } from "@t3tools/provider-zcode/server";
+import { CodebuddyDriver, type CodebuddyDriverEnv } from "@n1code/provider-codebuddy/server";
+import { CursorDriver, type CursorDriverEnv } from "@n1code/provider-cursor/server";
+import { FxDriver, type FxDriverEnv } from "@n1code/provider-fx/server";
+import { KimiDriver, type KimiDriverEnv } from "@n1code/provider-kimi/server";
+import { MinimaxDriver, type MinimaxDriverEnv } from "@n1code/provider-minimax/server";
+import { OpenCodeDriver, type OpenCodeDriverEnv } from "@n1code/provider-opencode/server";
+import { MuseDriver, type MuseDriverEnv } from "@n1code/provider-muse/server";
+import { PiDriver, type PiDriverEnv } from "@n1code/provider-pi/server";
+import { QoderDriver, type QoderDriverEnv } from "@n1code/provider-qoder/server";
+import { StepDriver, type StepDriverEnv } from "@n1code/provider-step/server";
+import { ZcodeDriver, type ZcodeDriverEnv } from "@n1code/provider-zcode/server";
 import type {
   AnyProviderDriver,
   ProviderUsageReaderEnv,
-} from "@t3tools/provider-core/server/driver";
-import { KiroDriver, type KiroDriverEnv } from "@t3tools/provider-kiro/server";
+} from "@n1code/provider-core/server/driver";
+import { KiroDriver, type KiroDriverEnv } from "@n1code/provider-kiro/server";
 
 export type BuiltInDriversEnv =
   | AcpRegistryDriverEnv

@@ -1,5 +1,5 @@
-import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t3tools/contracts";
-import { clampPercent, makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@n1code/contracts";
+import { clampPercent, makeUsageLimits } from "@n1code/provider-core/server/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -8,10 +8,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 
-import {
-  CODEBUDDY_AUTH_TOKEN_ENV_VAR,
-  CODEBUDDY_INTERNET_ENV_VAR,
-} from "../settings.ts";
+import { CODEBUDDY_AUTH_TOKEN_ENV_VAR, CODEBUDDY_INTERNET_ENV_VAR } from "../settings.ts";
 
 const CODEBUDDY_CN_API_ORIGIN = "https://www.workbuddy.cn";
 const CODEBUDDY_GLOBAL_API_ORIGIN = "https://www.codebuddy.ai";
@@ -197,12 +194,10 @@ export const probeCodebuddyUsageLimits = Effect.fn("CodebuddyUsageLimits.probe")
     HttpClientRequest.bodyText("{}", "application/json"),
   );
 
-  const res = yield* httpClient
-    .execute(req)
-    .pipe(
-      Effect.timeoutOption(CODEBUDDY_QUOTA_TIMEOUT),
-      Effect.orElseSucceed(() => Option.none()),
-    );
+  const res = yield* httpClient.execute(req).pipe(
+    Effect.timeoutOption(CODEBUDDY_QUOTA_TIMEOUT),
+    Effect.orElseSucceed(() => Option.none()),
+  );
   if (Option.isNone(res) || res.value.status < 200 || res.value.status >= 300) {
     return undefined;
   }

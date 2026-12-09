@@ -6,14 +6,14 @@ import {
   workflowReferencePullRequest,
   workflowReferenceThreadId,
   type WorkflowQuestionView,
-} from "@t3tools/client-runtime/workflows";
+} from "@n1code/client-runtime/workflows";
 import {
   workflowQuestionKey,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunSubject,
   type WorkflowRunsSnapshot,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 
 /** A question open on a run: what a row is decided by. */
 export interface WorkflowInboxAsk {

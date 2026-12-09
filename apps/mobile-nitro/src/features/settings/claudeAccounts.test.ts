@@ -3,7 +3,7 @@ import {
   ProviderInstanceId,
   type ManagedPolicySummary,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { mFallback } from "gt-i18n";
 

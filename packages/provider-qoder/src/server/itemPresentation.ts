@@ -10,22 +10,19 @@ import type {
   ProviderUserInputAnswers,
   ToolActivityIcon,
   ToolActivitySource,
-} from "@t3tools/contracts";
-import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
-import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+} from "@n1code/contracts";
+import { mcpToolPresentation } from "@n1code/provider-core/server/mcpToolPresentation";
+import { viewedImagePreviewPath } from "@n1code/shared/mediaPreview";
 import {
   dynamicToolTitle,
   formatReadToolLabel,
   formatSearchToolLabel,
-} from "@t3tools/shared/toolActivity";
+} from "@n1code/shared/toolActivity";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import type {
-  QoderCanUseToolRequest,
-  QoderPermissionResponsePayload,
-} from "./protocol.ts";
+import type { QoderCanUseToolRequest, QoderPermissionResponsePayload } from "./protocol.ts";
 
 const MAX_PROMPT_SUMMARY_CHARS = 400;
 const MAX_APPROVAL_DIFF_PREVIEW_CHARS = 1_600;
@@ -96,7 +93,15 @@ const KNOWN_QODER_TOOLS: Readonly<
 };
 
 const READ_TOOL_NAMES = new Set(["read", "readfile", "viewfile"]);
-const SEARCH_TOOL_NAMES = new Set(["grep", "glob", "ls", "listdir", "find", "findfiles", "searchfiles"]);
+const SEARCH_TOOL_NAMES = new Set([
+  "grep",
+  "glob",
+  "ls",
+  "listdir",
+  "find",
+  "findfiles",
+  "searchfiles",
+]);
 
 export function normalizeQoderToolName(toolName: string): string {
   return toolName.toLowerCase().replaceAll(/[\s_-]/g, "");
@@ -243,7 +248,9 @@ export function extractTextFromContent(content: unknown): string {
     const stdout = typeof record.stdout === "string" ? record.stdout : undefined;
     const stderr = typeof record.stderr === "string" ? record.stderr : undefined;
     if (stdout !== undefined || stderr !== undefined) {
-      return [stdout, stderr].filter((part): part is string => Boolean(part && part.length > 0)).join("\n");
+      return [stdout, stderr]
+        .filter((part): part is string => Boolean(part && part.length > 0))
+        .join("\n");
     }
     if (typeof record.output === "string") return record.output;
     if (typeof record.content === "string") return record.content;
@@ -362,7 +369,10 @@ function countDiffChanges(diffStr: string): {
   return sawDiffMarker ? { additions, deletions } : null;
 }
 
-function parseWebSearchResults(output: unknown, urlFallback?: string): ReadonlyArray<OrchestrationV2WebSearchResult> {
+function parseWebSearchResults(
+  output: unknown,
+  urlFallback?: string,
+): ReadonlyArray<OrchestrationV2WebSearchResult> {
   let candidate: unknown = output;
   if (typeof candidate === "string") {
     const trimmed = candidate.trim();
@@ -407,7 +417,13 @@ function parseWebSearchResults(output: unknown, urlFallback?: string): ReadonlyA
       }
       const url = firstNonEmptyString(entryRecord, ["url", "link", "href"]);
       const title = firstNonEmptyString(entryRecord, ["title", "name"]);
-      const snippet = firstNonEmptyString(entryRecord, ["snippet", "description", "summary", "text", "content"]);
+      const snippet = firstNonEmptyString(entryRecord, [
+        "snippet",
+        "description",
+        "summary",
+        "text",
+        "content",
+      ]);
       if (url || title || snippet) {
         results.push({
           ...(url ? { url } : {}),
@@ -708,7 +724,13 @@ export function formatQoderUserInputAnswers(
 
 export function extractQoderProposedPlan(input: unknown): string | null {
   const record = parseInputRecord(input);
-  const plan = firstNonEmptyString(record, ["plan", "planContent", "plan_content", "markdown", "content"]);
+  const plan = firstNonEmptyString(record, [
+    "plan",
+    "planContent",
+    "plan_content",
+    "markdown",
+    "content",
+  ]);
   return plan ?? null;
 }
 
@@ -773,8 +795,14 @@ function mapQoderPermissionOptions(
       const record = asRecord(raw);
       if (!record) continue;
       const key = (
-        firstNonEmptyString(record, ["permissionScope", "scope", "behavior", "id", "value", "kind"]) ??
-        ""
+        firstNonEmptyString(record, [
+          "permissionScope",
+          "scope",
+          "behavior",
+          "id",
+          "value",
+          "kind",
+        ]) ?? ""
       ).toLowerCase();
       const label = firstNonEmptyString(record, ["label", "title", "name"]);
       let decision: ProviderApprovalDecision | undefined;
@@ -847,16 +875,16 @@ export function qoderApprovalPresentation(
     ]) ?? request.blockedPath?.trim();
 
   const prompt = exitPlanMode
-    ? (request.description?.trim() || "Approve proposed plan and begin implementation?")
+    ? request.description?.trim() || "Approve proposed plan and begin implementation?"
     : requestKind === "command" && command !== undefined
       ? truncateText(command, MAX_PROMPT_SUMMARY_CHARS)
       : requestKind === "file-change" && targetPath !== undefined
         ? `${request.displayName?.trim() || request.toolName}: ${targetPath}`
         : requestKind === "file-read" && targetPath !== undefined
           ? `${request.displayName?.trim() || request.toolName}: ${targetPath}`
-          : (request.displayName?.trim() ||
+          : request.displayName?.trim() ||
             request.description?.trim() ||
-            summarizeToolRequest(request.toolName, request.input));
+            summarizeToolRequest(request.toolName, request.input);
 
   const reasonParts: Array<string> = [];
   if (request.decisionReason?.trim() && request.decisionReason.trim() !== prompt) {

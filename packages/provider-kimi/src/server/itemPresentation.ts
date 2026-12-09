@@ -10,14 +10,14 @@ import type {
   ProviderUserInputAnswers,
   ToolActivityIcon,
   ToolActivitySource,
-} from "@t3tools/contracts";
-import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
-import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+} from "@n1code/contracts";
+import { mcpToolPresentation } from "@n1code/provider-core/server/mcpToolPresentation";
+import { viewedImagePreviewPath } from "@n1code/shared/mediaPreview";
 import {
   dynamicToolTitle,
   formatReadToolLabel,
   formatSearchToolLabel,
-} from "@t3tools/shared/toolActivity";
+} from "@n1code/shared/toolActivity";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -615,8 +615,7 @@ export function kimiToolPresentation(input: KimiToolPresentationInput): KimiTool
       firstNonEmptyString(inputRecord, ["query", "url", "pattern", "search_query"]) ??
       displayInfo.brief;
     const url = firstNonEmptyString(inputRecord, ["url"]);
-    const results =
-      combinedOutput.length > 0 ? parseWebSearchResults(combinedOutput, url) : [];
+    const results = combinedOutput.length > 0 ? parseWebSearchResults(combinedOutput, url) : [];
     return {
       status: input.status,
       title: displayInfo.brief ?? null,
@@ -848,7 +847,9 @@ export function kimiApprovalPresentation(
     request.tool_input_display.trim() !== prompt &&
     !reasonParts.includes(request.tool_input_display.trim())
   ) {
-    reasonParts.push(truncateText(request.tool_input_display.trim(), MAX_APPROVAL_DIFF_PREVIEW_CHARS));
+    reasonParts.push(
+      truncateText(request.tool_input_display.trim(), MAX_APPROVAL_DIFF_PREVIEW_CHARS),
+    );
   }
 
   const reason = reasonParts.length > 0 ? reasonParts.join("\n") : undefined;
@@ -962,10 +963,7 @@ function extractAnswerStrings(value: unknown): ReadonlyArray<string> {
   return [];
 }
 
-function matchKimiOptionId(
-  question: KimiQuestionSpec,
-  candidate: string,
-): string | undefined {
+function matchKimiOptionId(question: KimiQuestionSpec, candidate: string): string | undefined {
   const byId = question.options.find((opt) => opt.id === candidate);
   if (byId !== undefined) return byId.id;
   const byExactLabel = question.options.find((opt) => opt.label.trim() === candidate);

@@ -2,29 +2,29 @@ import {
   ProviderDriverKind,
   type ModelSelection,
   type OrchestrationV2ProviderCapabilities,
-} from "@t3tools/contracts";
-import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+} from "@n1code/contracts";
+import type * as AcpSessionRuntime from "@n1code/provider-acp/server/AcpSessionRuntime";
 import {
   AcpProviderCapabilitiesV2,
   makeAcpAdapterV2,
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
-} from "@t3tools/provider-acp/server/adapter";
-import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
+} from "@n1code/provider-acp/server/adapter";
+import { makeAcpNativeLoggerFactory } from "@n1code/provider-acp/server/nativeLogging";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
-} from "@t3tools/provider-core/server/adapterDriver";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
-import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
+} from "@n1code/provider-core/server/adapterDriver";
+import { makeProviderFailure } from "@n1code/provider-core/server/failure";
+import type * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
+import { mergeProviderInstanceEnvironment } from "@n1code/provider-core/server/instanceEnvironment";
+import type * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
+import type * as ProviderHost from "@n1code/provider-core/server/ProviderHost";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { getModelSelectionStringOptionValue } from "@n1code/shared/model";
+import { resolveSelfInvocation, type SelfInvocation } from "@n1code/shared/nodeRuntime";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as SecureRandom from "effect/crypto/SecureRandom";

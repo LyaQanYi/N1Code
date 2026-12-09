@@ -1,7 +1,7 @@
 import "~/index.css";
 
-import { EnvironmentId } from "@t3tools/contracts";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { EnvironmentId } from "@n1code/contracts";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@n1code/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

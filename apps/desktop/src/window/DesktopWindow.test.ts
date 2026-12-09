@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { DesktopSnapShotId } from "@t3tools/contracts";
+import { DesktopSnapShotId } from "@n1code/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -1075,17 +1075,15 @@ describe("DesktopWindow", () => {
     const primary = { x: 0, y: 0, width: 1920, height: 1080 };
     const secondary = { x: 1920, y: 0, width: 1440, height: 900 };
     assert.deepEqual(
-      DesktopWindow.resolveSecondaryWindowBounds(
-        { x: 100, y: 80, width: 1200, height: 800 },
-        [primary],
-      ),
+      DesktopWindow.resolveSecondaryWindowBounds({ x: 100, y: 80, width: 1200, height: 800 }, [
+        primary,
+      ]),
       { x: 132, y: 112, width: 1200, height: 800 },
     );
     assert.deepEqual(
-      DesktopWindow.resolveSecondaryWindowBounds(
-        { x: 710, y: 270, width: 1200, height: 800 },
-        [primary],
-      ),
+      DesktopWindow.resolveSecondaryWindowBounds({ x: 710, y: 270, width: 1200, height: 800 }, [
+        primary,
+      ]),
       { x: 32, y: 32, width: 1200, height: 800 },
     );
     // Explicit position on a connected secondary monitor with >= 64px overlap is preserved.
@@ -1124,122 +1122,124 @@ describe("DesktopWindow", () => {
     assert.equal(DesktopWindow.computeZoomCenteredTrafficLightCoord(2, 0.25), 0);
   });
 
-  it.effect("opens a secondary window with collapsed sidebar and route without persisting main bounds", () =>
-    Effect.gen(function* () {
-      const primary = makeFakeBrowserWindow(1);
-      const secondary = makeFakeBrowserWindow(2);
-      const createCount = yield* Ref.make(0);
-      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-      const mainWindowBoundsUpdates: DesktopAppSettings.DesktopWindowBounds[] = [];
-      let createdIndex = 0;
-      const windows = [primary.window, secondary.window];
-      const baseLayer = layerTest({
-        window: primary.window,
-        createCount,
-        mainWindow,
-        mainWindowBoundsUpdates,
-      });
-      const customElectronWindow = Layer.succeed(ElectronWindow.ElectronWindow, {
-        create: () =>
-          Ref.update(createCount, (count) => count + 1).pipe(
-            Effect.as(windows[Math.min(createdIndex++, windows.length - 1)]!),
-          ),
-        main: Ref.get(mainWindow),
-        currentMainOrFirst: Ref.get(mainWindow),
-        focusedMainOrFirst: Ref.get(mainWindow),
-        focusedAppWindow: Ref.get(mainWindow),
-        registerAppWindow: () => Effect.void,
-        unregisterAppWindow: () => Effect.void,
-        setMain: (w) => Ref.set(mainWindow, Option.some(w)),
-        clearMain: () => Ref.set(mainWindow, Option.none()),
-        prepareReveal: () => Effect.succeed(false),
-        reveal: () => Effect.void,
-        sendAll: () => Effect.void,
-        destroyAll: Effect.void,
-        syncAllAppearance: () => Effect.void,
-      } satisfies ElectronWindow.ElectronWindow["Service"]);
-      const layer = DesktopWindow.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            layerDesktopAssets,
-            Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
-              register: () => Effect.void,
-              recordMetrics: () => Effect.void,
-              shutdown: Effect.void,
-            }),
-            layerDesktopEnvironment,
-            Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
-              get: Effect.succeed(DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS),
-              load: Effect.succeed(DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS),
-              setMainWindowBounds: (bounds) =>
-                Effect.sync(() => {
-                  mainWindowBoundsUpdates.push(bounds);
-                  return { settings: DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS, changed: true };
-                }),
-              setServerExposureMode: () => Effect.die("unexpected"),
-              setTailscaleServe: () => Effect.die("unexpected"),
-              setUpdateChannel: () => Effect.die("unexpected"),
-              setWslBackendEnabled: () => Effect.die("unexpected"),
-              setWslDistro: () => Effect.die("unexpected"),
-              setWslOnly: () => Effect.die("unexpected"),
-              setLocalEnvironmentEnabled: () => Effect.die("unexpected"),
-              applyWslWindowsFallback: Effect.die("unexpected"),
-              applyWslWindowsFallbackInMemory: Effect.die("unexpected"),
-            }),
-            layerDesktopClientSettings,
-            layerDesktopServerExposure,
-            DesktopState.layer,
-            layerElectronApp,
-            Layer.succeed(ElectronMenu.ElectronMenu, {
-              pasteAndMatchStyle: Effect.void,
-              setApplicationMenu: () => Effect.void,
-              showContextMenu: () => Effect.succeedNone,
-              popupTemplate: () => Effect.void,
-            }),
-            Layer.succeed(ElectronShell.ElectronShell, {
-              openExternal: () => Effect.succeed(true),
-              openSystemSettings: () => Effect.succeed(true),
-              copyText: () => Effect.void,
-            }),
-            layerElectronTheme,
-            customElectronWindow,
-            Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, { enabled: true }),
-            Layer.mock(PreviewPasskeys.PreviewPasskeys)({
-              bridgeEnabled: false,
-              installSessionHandlers: () => {},
-              attachGuest: () => () => {},
-            }),
-            Layer.mock(PreviewManager.PreviewManager)({
-              getBrowserSession: () => Effect.succeed({} as Electron.Session),
-              setMainWindow: () => Effect.void,
-              prepareWebview: () => Effect.void,
-              isBrowserPartition: () => false,
-              getBrowserPartition: () => Effect.succeed("persist:test"),
-              reapplyZoom: () => Effect.void,
-            }),
-          ),
-        ),
-      );
-      void baseLayer;
-
-      yield* Effect.gen(function* () {
-        const desktopWindow = yield* DesktopWindow.DesktopWindow;
-        yield* desktopWindow.ensureMain;
-        yield* desktopWindow.openNewWindow({
-          path: "/local/thread-42",
-          collapseSidebar: true,
+  it.effect(
+    "opens a secondary window with collapsed sidebar and route without persisting main bounds",
+    () =>
+      Effect.gen(function* () {
+        const primary = makeFakeBrowserWindow(1);
+        const secondary = makeFakeBrowserWindow(2);
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const mainWindowBoundsUpdates: DesktopAppSettings.DesktopWindowBounds[] = [];
+        let createdIndex = 0;
+        const windows = [primary.window, secondary.window];
+        const baseLayer = layerTest({
+          window: primary.window,
+          createCount,
+          mainWindow,
+          mainWindowBoundsUpdates,
         });
-
-        assert.equal(yield* Ref.get(createCount), 2);
-        assert.equal(
-          secondary.loadURL.mock.calls[0]?.[0],
-          "n1code-dev://app/?sidebar=collapsed#/local/thread-42",
+        const customElectronWindow = Layer.succeed(ElectronWindow.ElectronWindow, {
+          create: () =>
+            Ref.update(createCount, (count) => count + 1).pipe(
+              Effect.as(windows[Math.min(createdIndex++, windows.length - 1)]!),
+            ),
+          main: Ref.get(mainWindow),
+          currentMainOrFirst: Ref.get(mainWindow),
+          focusedMainOrFirst: Ref.get(mainWindow),
+          focusedAppWindow: Ref.get(mainWindow),
+          registerAppWindow: () => Effect.void,
+          unregisterAppWindow: () => Effect.void,
+          setMain: (w) => Ref.set(mainWindow, Option.some(w)),
+          clearMain: () => Ref.set(mainWindow, Option.none()),
+          prepareReveal: () => Effect.succeed(false),
+          reveal: () => Effect.void,
+          sendAll: () => Effect.void,
+          destroyAll: Effect.void,
+          syncAllAppearance: () => Effect.void,
+        } satisfies ElectronWindow.ElectronWindow["Service"]);
+        const layer = DesktopWindow.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerDesktopAssets,
+              Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
+                register: () => Effect.void,
+                recordMetrics: () => Effect.void,
+                shutdown: Effect.void,
+              }),
+              layerDesktopEnvironment,
+              Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
+                get: Effect.succeed(DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS),
+                load: Effect.succeed(DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS),
+                setMainWindowBounds: (bounds) =>
+                  Effect.sync(() => {
+                    mainWindowBoundsUpdates.push(bounds);
+                    return { settings: DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS, changed: true };
+                  }),
+                setServerExposureMode: () => Effect.die("unexpected"),
+                setTailscaleServe: () => Effect.die("unexpected"),
+                setUpdateChannel: () => Effect.die("unexpected"),
+                setWslBackendEnabled: () => Effect.die("unexpected"),
+                setWslDistro: () => Effect.die("unexpected"),
+                setWslOnly: () => Effect.die("unexpected"),
+                setLocalEnvironmentEnabled: () => Effect.die("unexpected"),
+                applyWslWindowsFallback: Effect.die("unexpected"),
+                applyWslWindowsFallbackInMemory: Effect.die("unexpected"),
+              }),
+              layerDesktopClientSettings,
+              layerDesktopServerExposure,
+              DesktopState.layer,
+              layerElectronApp,
+              Layer.succeed(ElectronMenu.ElectronMenu, {
+                pasteAndMatchStyle: Effect.void,
+                setApplicationMenu: () => Effect.void,
+                showContextMenu: () => Effect.succeedNone,
+                popupTemplate: () => Effect.void,
+              }),
+              Layer.succeed(ElectronShell.ElectronShell, {
+                openExternal: () => Effect.succeed(true),
+                openSystemSettings: () => Effect.succeed(true),
+                copyText: () => Effect.void,
+              }),
+              layerElectronTheme,
+              customElectronWindow,
+              Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, { enabled: true }),
+              Layer.mock(PreviewPasskeys.PreviewPasskeys)({
+                bridgeEnabled: false,
+                installSessionHandlers: () => {},
+                attachGuest: () => () => {},
+              }),
+              Layer.mock(PreviewManager.PreviewManager)({
+                getBrowserSession: () => Effect.succeed({} as Electron.Session),
+                setMainWindow: () => Effect.void,
+                prepareWebview: () => Effect.void,
+                isBrowserPartition: () => false,
+                getBrowserPartition: () => Effect.succeed("persist:test"),
+                reapplyZoom: () => Effect.void,
+              }),
+            ),
+          ),
         );
-        assert.isUndefined(secondary.windowListeners.get("resize"));
-        assert.equal(secondary.openDevTools.mock.calls.length, 0);
-        assert.equal(mainWindowBoundsUpdates.length, 0);
-      }).pipe(Effect.provide(layer));
-    }),
+        void baseLayer;
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.ensureMain;
+          yield* desktopWindow.openNewWindow({
+            path: "/local/thread-42",
+            collapseSidebar: true,
+          });
+
+          assert.equal(yield* Ref.get(createCount), 2);
+          assert.equal(
+            secondary.loadURL.mock.calls[0]?.[0],
+            "n1code-dev://app/?sidebar=collapsed#/local/thread-42",
+          );
+          assert.isUndefined(secondary.windowListeners.get("resize"));
+          assert.equal(secondary.openDevTools.mock.calls.length, 0);
+          assert.equal(mainWindowBoundsUpdates.length, 0);
+        }).pipe(Effect.provide(layer));
+      }),
   );
 
   it.effect(
@@ -1563,10 +1563,7 @@ describe("DesktopWindow", () => {
           });
 
           assert.equal(createdWindowOptions.length, 1);
-          assert.equal(
-            freshMain.loadURL.mock.calls[0]?.[0],
-            "n1code-dev://app/#/env/thread-99",
-          );
+          assert.equal(freshMain.loadURL.mock.calls[0]?.[0], "n1code-dev://app/#/env/thread-99");
           assert.equal(popout.close.mock.calls.length, 1);
           const currentMain = yield* Ref.get(mainWindow);
           assert.isTrue(Option.isSome(currentMain) && currentMain.value === freshMain.window);

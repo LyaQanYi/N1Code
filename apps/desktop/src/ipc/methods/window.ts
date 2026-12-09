@@ -27,11 +27,11 @@ import {
   type DesktopEnvironmentBootstrap,
   type OpenNewWindowResult,
   type PickedThemeFile,
-} from "@t3tools/contracts";
-import { PROJECT_FAVICON_EXTENSIONS } from "@t3tools/shared/projectFavicon";
-import { resolveEditorCommand } from "@t3tools/shared/editor";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
+} from "@n1code/contracts";
+import { PROJECT_FAVICON_EXTENSIONS } from "@n1code/shared/projectFavicon";
+import { resolveEditorCommand } from "@n1code/shared/editor";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { isRelayTracingEnabled } from "@n1code/shared/otelEnvironment";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
@@ -182,20 +182,20 @@ function resolveSenderAppWindow(
   );
 }
 
-const resolveSenderOrFallbackWindow = Effect.fn(
-  "desktop.ipc.window.resolveSenderOrFallbackWindow",
-)(function* (
-  electronWindow: ElectronWindow.ElectronWindow["Service"],
-  event: DesktopIpc.DesktopIpcInvokeEvent | undefined,
-): Effect.fn.Return<Option.Option<Electron.BrowserWindow>> {
-  if (event !== undefined) {
-    const senderWindow = yield* resolveSenderAppWindow(electronWindow, event);
-    if (Option.isSome(senderWindow)) {
-      return senderWindow;
+const resolveSenderOrFallbackWindow = Effect.fn("desktop.ipc.window.resolveSenderOrFallbackWindow")(
+  function* (
+    electronWindow: ElectronWindow.ElectronWindow["Service"],
+    event: DesktopIpc.DesktopIpcInvokeEvent | undefined,
+  ): Effect.fn.Return<Option.Option<Electron.BrowserWindow>> {
+    if (event !== undefined) {
+      const senderWindow = yield* resolveSenderAppWindow(electronWindow, event);
+      if (Option.isSome(senderWindow)) {
+        return senderWindow;
+      }
     }
-  }
-  return yield* ElectronWindow.resolveFallbackAppWindow(electronWindow);
-});
+    return yield* ElectronWindow.resolveFallbackAppWindow(electronWindow);
+  },
+);
 
 export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL,
@@ -588,13 +588,13 @@ export const openNewWindow = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.openNewWindow")(function* (options, event) {
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
     const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const callerWindow = Option.getOrUndefined(yield* resolveSenderAppWindow(electronWindow, event));
+    const callerWindow = Option.getOrUndefined(
+      yield* resolveSenderAppWindow(electronWindow, event),
+    );
     return yield* desktopWindow.openNewWindow(options, callerWindow).pipe(
-      Effect.map(
-        (outcome): OpenNewWindowResult => ({
-          focusedExisting: outcome.focusedExisting,
-        }),
-      ),
+      Effect.map((outcome): OpenNewWindowResult => ({
+        focusedExisting: outcome.focusedExisting,
+      })),
       Effect.orElseSucceed((): OpenNewWindowResult => ({})),
     );
   }),

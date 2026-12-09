@@ -1,5 +1,5 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, type ScopedThreadRef } from "@t3tools/contracts";
+import { scopeProjectRef } from "@n1code/client-runtime/environment";
+import { EnvironmentId, ProjectId, type ScopedThreadRef } from "@n1code/contracts";
 
 import {
   pullRequestReferenceHostTarget,

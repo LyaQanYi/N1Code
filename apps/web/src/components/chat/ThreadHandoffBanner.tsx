@@ -1,14 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@n1code/client-runtime/environment";
 import {
   threadAwaitsAdoption,
   threadHandoffClosesComposer,
-} from "@t3tools/client-runtime/state/peerLinks";
+} from "@n1code/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+} from "@n1code/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@n1code/client-runtime/state/shell";
 import { Navigate, useNavigate } from "@tanstack/react-router";
 import { msg, useGT } from "gt-react";
 import { ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "lucide-react";

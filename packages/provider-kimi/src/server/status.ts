@@ -5,17 +5,17 @@ import {
   type ServerProviderModel,
   type ServerProviderSkill,
   type ServerProviderUsageLimits,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import {
   brokenVersionDetail,
   noCompatibilityPolicy,
   type ProviderCompatibilityLookup,
-} from "@t3tools/provider-core/server/compatibility";
+} from "@n1code/provider-core/server/compatibility";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   type ProviderMaintenanceCapabilities,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+} from "@n1code/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@n1code/provider-core/server/ProviderLatestVersions";
 import {
   buildServerProvider,
   COMPACT_SLASH_COMMAND,
@@ -27,10 +27,10 @@ import {
   spawnAndCollect,
   type ServerProviderDraft,
   type ServerProviderPresentation,
-} from "@t3tools/provider-core/server/snapshotProbe";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { causeErrorTag } from "@t3tools/shared/observability";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+} from "@n1code/provider-core/server/snapshotProbe";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { causeErrorTag } from "@n1code/shared/observability";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -69,11 +69,7 @@ import {
   type KimiOauthUsage,
   type KimiOauthUserInfo,
 } from "./protocol.ts";
-import {
-  KimiServerError,
-  KimiServerTimeoutError,
-  makeKimiServerClient,
-} from "./serverClient.ts";
+import { KimiServerError, KimiServerTimeoutError, makeKimiServerClient } from "./serverClient.ts";
 
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
 const KIMI_SERVER_DISCOVERY_TIMEOUT_MS = 15_000;
@@ -136,82 +132,81 @@ export interface KimiServerDiscoveryResult {
   readonly skills: ReadonlyArray<ServerProviderSkill>;
 }
 
-export const discoverKimiViaServer = Effect.fn("KimiProviderStatus.discoverViaServer")(
-  function* (
-    settings: KimiSettings,
-    environment: NodeJS.ProcessEnv,
-    launchArgs: ReadonlyArray<string>,
-    cwd?: string,
-  ): Effect.fn.Return<
-    KimiServerDiscoveryResult,
-    KimiServerError | KimiServerTimeoutError,
-    ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
-  > {
-    const platform = yield* HostProcess.Platform;
-    const serverUrl = resolveKimiServerUrl(settings);
-    const serverToken = resolveKimiServerToken(settings);
-    const timeoutMs = resolveProviderProbeTimeoutMs(
-      "kimi",
-      KIMI_SERVER_DISCOVERY_TIMEOUT_MS,
-      environment,
-    );
+export const discoverKimiViaServer = Effect.fn("KimiProviderStatus.discoverViaServer")(function* (
+  settings: KimiSettings,
+  environment: NodeJS.ProcessEnv,
+  launchArgs: ReadonlyArray<string>,
+  cwd?: string,
+): Effect.fn.Return<
+  KimiServerDiscoveryResult,
+  KimiServerError | KimiServerTimeoutError,
+  ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
+> {
+  const platform = yield* HostProcess.Platform;
+  const serverUrl = resolveKimiServerUrl(settings);
+  const serverToken = resolveKimiServerToken(settings);
+  const timeoutMs = resolveProviderProbeTimeoutMs(
+    "kimi",
+    KIMI_SERVER_DISCOVERY_TIMEOUT_MS,
+    environment,
+  );
 
-    const client = yield* makeKimiServerClient({
-      ...(serverUrl !== undefined ? { serverUrl, serverToken } : {}),
-      binaryPath: resolveKimiBinaryPath(settings),
-      env: environment,
-      cwd,
-      launchArgs,
-      startupTimeoutMs: timeoutMs,
-      requestTimeoutMs: timeoutMs,
-    });
+  const client = yield* makeKimiServerClient({
+    ...(serverUrl !== undefined ? { serverUrl, serverToken } : {}),
+    binaryPath: resolveKimiBinaryPath(settings),
+    env: environment,
+    cwd,
+    launchArgs,
+    startupTimeoutMs: timeoutMs,
+    requestTimeoutMs: timeoutMs,
+  });
 
-    const auth = yield* client.getAuth(timeoutMs);
-    const [meta, config, apiModels, userInfo, usage, workspaces] = yield* Effect.all(
-      [
-        client.getMeta(timeoutMs).pipe(Effect.option),
-        client.getConfig(timeoutMs).pipe(Effect.option),
-        client.listModels(timeoutMs).pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<KimiModelItem>)),
-        client.getUserInfo(undefined, timeoutMs).pipe(Effect.option),
-        client.getUsage(undefined, timeoutMs).pipe(Effect.option),
-        cwd !== undefined
-          ? client.listWorkspaces(timeoutMs).pipe(Effect.orElseSucceed(() => []))
-          : Effect.succeed([]),
-      ],
-      { concurrency: "unbounded" },
-    );
+  const auth = yield* client.getAuth(timeoutMs);
+  const [meta, config, apiModels, userInfo, usage, workspaces] = yield* Effect.all(
+    [
+      client.getMeta(timeoutMs).pipe(Effect.option),
+      client.getConfig(timeoutMs).pipe(Effect.option),
+      client
+        .listModels(timeoutMs)
+        .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<KimiModelItem>)),
+      client.getUserInfo(undefined, timeoutMs).pipe(Effect.option),
+      client.getUsage(undefined, timeoutMs).pipe(Effect.option),
+      cwd !== undefined
+        ? client.listWorkspaces(timeoutMs).pipe(Effect.orElseSucceed(() => []))
+        : Effect.succeed([]),
+    ],
+    { concurrency: "unbounded" },
+  );
 
-    let skills: ReadonlyArray<ServerProviderSkill> = [];
-    if (cwd !== undefined && workspaces.length > 0) {
-      const matchedWorkspace = findMatchingKimiWorkspace(workspaces, cwd, platform === "win32");
-      if (matchedWorkspace !== undefined) {
-        const rawSkills = yield* client
-          .listWorkspaceSkills(matchedWorkspace.id, timeoutMs)
-          .pipe(Effect.orElseSucceed(() => []));
-        skills = kimiSkillsToServerProviderSkills(rawSkills);
-      }
+  let skills: ReadonlyArray<ServerProviderSkill> = [];
+  if (cwd !== undefined && workspaces.length > 0) {
+    const matchedWorkspace = findMatchingKimiWorkspace(workspaces, cwd, platform === "win32");
+    if (matchedWorkspace !== undefined) {
+      const rawSkills = yield* client
+        .listWorkspaceSkills(matchedWorkspace.id, timeoutMs)
+        .pipe(Effect.orElseSucceed(() => []));
+      skills = kimiSkillsToServerProviderSkills(rawSkills);
     }
+  }
 
-    if (client.managed) {
-      yield* client.shutdown(1_000);
-    }
+  if (client.managed) {
+    yield* client.shutdown(1_000);
+  }
 
-    const parsedConfig = Option.getOrUndefined(config);
-    const models = parseKimiApiModels(apiModels, parsedConfig?.default_model);
+  const parsedConfig = Option.getOrUndefined(config);
+  const models = parseKimiApiModels(apiModels, parsedConfig?.default_model);
 
-    return {
-      ...(Option.isSome(meta) ? { meta: meta.value } : {}),
-      auth,
-      ...(parsedConfig !== undefined ? { config: parsedConfig } : {}),
-      apiModels,
-      models,
-      ...(Option.isSome(userInfo) ? { userInfo: userInfo.value } : {}),
-      ...(Option.isSome(usage) ? { usage: usage.value } : {}),
-      skills,
-    };
-  },
-  Effect.scoped,
-);
+  return {
+    ...(Option.isSome(meta) ? { meta: meta.value } : {}),
+    auth,
+    ...(parsedConfig !== undefined ? { config: parsedConfig } : {}),
+    apiModels,
+    models,
+    ...(Option.isSome(userInfo) ? { userInfo: userInfo.value } : {}),
+    ...(Option.isSome(usage) ? { usage: usage.value } : {}),
+    skills,
+  };
+}, Effect.scoped);
 
 export const discoverKimiSkillsForCwd = Effect.fn("KimiProviderStatus.discoverSkillsForCwd")(
   function* (
@@ -244,7 +239,8 @@ export const discoverKimiSkillsForCwd = Effect.fn("KimiProviderStatus.discoverSk
     ).pipe(
       Effect.timeoutOrElse({
         duration: timeoutMs,
-        orElse: () => Effect.fail(new KimiServerTimeoutError({ operation: "discovery", timeoutMs })),
+        orElse: () =>
+          Effect.fail(new KimiServerTimeoutError({ operation: "discovery", timeoutMs })),
       }),
     );
     return discovery.skills;

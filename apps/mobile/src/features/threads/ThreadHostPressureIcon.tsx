@@ -4,7 +4,7 @@ import {
   type ThreadId,
   hostPressureCulprit,
   hostPressureRanking,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import { useGT } from "gt-react-native";
 import { Pressable } from "react-native";
 

@@ -1,6 +1,6 @@
-import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
+import type { ThreadStructure, ThreadStructureRuntime } from "@n1code/client-runtime/state/shell";
 import { msg, plural, part } from "gt-react";
-import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
+import { resolveThreadWorkingStartedAt } from "@n1code/client-runtime/state/models";
 import {
   type AssetResource,
   type OrchestrationV2Checkpoint,
@@ -16,35 +16,35 @@ import {
   type ToolActivitySource,
   type ThreadId,
   type TurnItemId,
-} from "@t3tools/contracts";
-import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
-import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
-import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
-import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
-import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
-import type { McpAppReference } from "@t3tools/shared/mcpApp";
+} from "@n1code/contracts";
+import { extractToolActivityPresentation } from "@n1code/client-runtime/work-log/tool-presentation";
+import { classifyToolActivity, collectToolFilePaths } from "@n1code/shared/toolActivity";
+import { formatReadToolLabel, formatSearchToolLabel } from "@n1code/shared/toolActivityCopy";
+import type { HtmlRenderReference } from "@n1code/shared/htmlRender";
+import { turnItemDetailRevision } from "@n1code/client-runtime/work-log/item-detail";
+import type { McpAppReference } from "@n1code/shared/mcpApp";
 import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   sentMessageFromToolItem,
-} from "@t3tools/shared/toolOutput";
+} from "@n1code/shared/toolOutput";
 import {
   contextCompactionLabel,
   workEntryIndicatesToolFailure,
-} from "@t3tools/client-runtime/work-log/presentation";
-import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
-import type { ThreadHistoryGapSeam } from "@t3tools/client-runtime/state/threads";
-import { repositoryCheckpointScopeIds } from "@t3tools/client-runtime/state/thread-repositories";
+} from "@n1code/client-runtime/work-log/presentation";
+import type { ThreadCheckpointSummary } from "@n1code/client-runtime/state/thread-checkpoints";
+import type { ThreadHistoryGapSeam } from "@n1code/client-runtime/state/threads";
+import { repositoryCheckpointScopeIds } from "@n1code/client-runtime/state/thread-repositories";
 import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
-} from "@t3tools/client-runtime/state/thread-requests";
-import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
-import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/thread-execution";
+} from "@n1code/client-runtime/state/thread-requests";
+import type { ThreadRunSummary, ThreadRuntimeSummary } from "@n1code/client-runtime/state/shell";
+import { threadRuntimeHasInterruptibleRun } from "@n1code/client-runtime/state/thread-execution";
 import {
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
-} from "@t3tools/client-runtime/state/turn-item-presentation";
+} from "@n1code/client-runtime/state/turn-item-presentation";
 
 import {
   isImageAttachment,
@@ -59,7 +59,7 @@ import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
 
-export { workEntryDisplayIndicatesToolFailure } from "@t3tools/client-runtime/work-log/presentation";
+export { workEntryDisplayIndicatesToolFailure } from "@n1code/client-runtime/work-log/presentation";
 
 export type WorkLogToolLifecycleStatus =
   | "idle"
@@ -70,7 +70,7 @@ export type WorkLogToolLifecycleStatus =
   | "stopped";
 
 export interface WorkLogEntry {
-  readonly questionAnswer?: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
+  readonly questionAnswer?: import("@n1code/contracts").UserInputAttachmentAnswerPayload;
   readonly id: string;
   readonly createdAt: string;
   readonly runId?: RunId | null;

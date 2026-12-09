@@ -1,5 +1,5 @@
-import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
-import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
+import { hasFeatureFlag } from "@n1code/client-runtime/state/server";
+import { AuthEnvironmentMaintainScope } from "@n1code/contracts";
 
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";

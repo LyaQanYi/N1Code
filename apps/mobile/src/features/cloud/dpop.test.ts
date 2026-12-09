@@ -4,8 +4,8 @@ import * as NodeCrypto from "node:crypto";
 
 import { vi } from "vite-plus/test";
 import { describe, expect, it } from "@effect/vitest";
-import { DpopProof } from "@t3tools/client-runtime/relay";
-import { verifyDpopProof } from "@t3tools/shared/dpop";
+import { DpopProof } from "@n1code/client-runtime/relay";
+import { verifyDpopProof } from "@n1code/shared/dpop";
 import * as Effect from "effect/Effect";
 
 import { loadOrCreateDpopProofKeyPair, loadOrCreateProofKey } from "./dpop";

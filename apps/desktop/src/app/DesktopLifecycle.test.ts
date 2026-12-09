@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@n1code/shared/HostProcess";
 
 import type * as Electron from "electron";
 
@@ -113,8 +113,10 @@ function layerDesktopWindow(
     getEffectiveSplitViewMenuState: Effect.succeed(DesktopWindow.DEFAULT_SPLIT_VIEW_MENU_STATE),
     onSplitViewMenuStateChange: () => Effect.succeed(() => undefined),
     dockToMainWindow: () => Effect.void,
-    getWindowIdentity: () => Effect.succeed({ windowId: "win-1", isPrimary: true, isPopout: false }),
-    transferPane: (_win, req) => Effect.succeed({ transferId: req.transferId, ok: false, reason: "aborted" }),
+    getWindowIdentity: () =>
+      Effect.succeed({ windowId: "win-1", isPrimary: true, isPopout: false }),
+    transferPane: (_win, req) =>
+      Effect.succeed({ transferId: req.transferId, ok: false, reason: "aborted" }),
     acknowledgePaneTransfer: () => Effect.succeed(false),
     claimPendingPaneTransfers: () => Effect.succeed([]),
     resetWindowPosition: () => Effect.void,

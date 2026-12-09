@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
-import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@n1code/contracts";
+import { renderCodexInlineDirectivesAsMarkdown } from "@n1code/shared/codexMarkdownDirectives";
+import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@n1code/shared/fileLinks";
 import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
-} from "@t3tools/shared/markdownLinks";
-import { workspaceRelativeFilePath } from "@t3tools/shared/path";
+} from "@n1code/shared/markdownLinks";
+import { workspaceRelativeFilePath } from "@n1code/shared/path";
 import { msg } from "gt-i18n";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";

@@ -6,17 +6,17 @@ import {
   type ServerProviderModel,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import {
   brokenVersionDetail,
   noCompatibilityPolicy,
   type ProviderCompatibilityLookup,
-} from "@t3tools/provider-core/server/compatibility";
+} from "@n1code/provider-core/server/compatibility";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   type ProviderMaintenanceCapabilities,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+} from "@n1code/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@n1code/provider-core/server/ProviderLatestVersions";
 import {
   buildSelectOptionDescriptor,
   buildServerProvider,
@@ -29,11 +29,11 @@ import {
   spawnAndCollect,
   type ServerProviderDraft,
   type ServerProviderPresentation,
-} from "@t3tools/provider-core/server/snapshotProbe";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { createModelCapabilities } from "@t3tools/shared/model";
-import { causeErrorTag } from "@t3tools/shared/observability";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+} from "@n1code/provider-core/server/snapshotProbe";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { createModelCapabilities } from "@n1code/shared/model";
+import { causeErrorTag } from "@n1code/shared/observability";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 import * as Cause from "effect/Cause";
@@ -356,7 +356,11 @@ function isCodebuddyAuthRequiredCause(cause: Cause.Cause<unknown>): boolean {
   const squashed = Cause.squash(cause);
   if (isAcpRequestError(squashed)) {
     if (squashed.code === -32000) return true;
-    if (/auth(?:entication)?\s*required|not\s+logged\s+in|unauthenticated/i.test(squashed.errorMessage)) {
+    if (
+      /auth(?:entication)?\s*required|not\s+logged\s+in|unauthenticated/i.test(
+        squashed.errorMessage,
+      )
+    ) {
       return true;
     }
     const data = asRecord(squashed.data);
@@ -412,58 +416,53 @@ const runCodebuddyCli = Effect.fn("CodebuddyProviderStatus.runCli")(function* (
   );
 });
 
-const probeCodebuddyViaAcp = Effect.fn("CodebuddyProviderStatus.probeViaAcp")(
-  function* (input: {
-    readonly settings: CodebuddySettings;
-    readonly environment: NodeJS.ProcessEnv;
-    readonly cwd: string;
-    readonly homeDirectory: string;
-  }) {
-    let latestCommands: ReadonlyArray<EffectAcpSchema.AvailableCommand> = [];
-    const commandsReady = yield* Deferred.make<void>();
-    const runtime = yield* makeCodebuddyAcpRuntime({
-      settings: input.settings,
-      environment: input.environment,
-      homeDirectory: input.homeDirectory,
-      cwd: input.cwd,
-      authenticateOnAuthRequired: false,
-      clientInfo: { name: "n1-code-provider-probe", version: "0.0.0" },
-    });
-    yield* runtime.handleSessionUpdate((notification) => {
-      if (notification.update.sessionUpdate === "available_commands_update") {
-        latestCommands = notification.update.availableCommands;
-        return Deferred.succeed(commandsReady, undefined).pipe(Effect.asVoid);
-      }
-      return Effect.void;
-    });
-    const started = yield* runtime.start();
-    const userInfo = yield* runtime
-      .request(CODEBUDDY_GET_USER_INFO_EXT_METHOD, {})
-      .pipe(
-        Effect.map(parseCodebuddyUserInfo),
-        Effect.timeoutOption(Duration.seconds(3)),
-        Effect.map(Option.getOrUndefined),
-        Effect.orElseSucceed(() => undefined),
-      );
-    yield* Deferred.await(commandsReady).pipe(
-      Effect.timeoutOption(Duration.millis(COMMANDS_SETTLE_DELAY_MS)),
-    );
-    const configOptions = yield* runtime.getConfigOptions;
-    const models = parseCodebuddyAcpModels({
-      configOptions,
-      models: started.sessionSetupResult.models,
-    });
-    const { slashCommands, skills } = parseCodebuddyAcpCommandsAndSkills(latestCommands);
-    return {
-      models,
-      slashCommands,
-      skills,
-      version: started.initializeResult.agentInfo?.version ?? null,
-      ...(userInfo !== undefined ? { userInfo } : {}),
-    };
-  },
-  Effect.scoped,
-);
+const probeCodebuddyViaAcp = Effect.fn("CodebuddyProviderStatus.probeViaAcp")(function* (input: {
+  readonly settings: CodebuddySettings;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly cwd: string;
+  readonly homeDirectory: string;
+}) {
+  let latestCommands: ReadonlyArray<EffectAcpSchema.AvailableCommand> = [];
+  const commandsReady = yield* Deferred.make<void>();
+  const runtime = yield* makeCodebuddyAcpRuntime({
+    settings: input.settings,
+    environment: input.environment,
+    homeDirectory: input.homeDirectory,
+    cwd: input.cwd,
+    authenticateOnAuthRequired: false,
+    clientInfo: { name: "n1-code-provider-probe", version: "0.0.0" },
+  });
+  yield* runtime.handleSessionUpdate((notification) => {
+    if (notification.update.sessionUpdate === "available_commands_update") {
+      latestCommands = notification.update.availableCommands;
+      return Deferred.succeed(commandsReady, undefined).pipe(Effect.asVoid);
+    }
+    return Effect.void;
+  });
+  const started = yield* runtime.start();
+  const userInfo = yield* runtime.request(CODEBUDDY_GET_USER_INFO_EXT_METHOD, {}).pipe(
+    Effect.map(parseCodebuddyUserInfo),
+    Effect.timeoutOption(Duration.seconds(3)),
+    Effect.map(Option.getOrUndefined),
+    Effect.orElseSucceed(() => undefined),
+  );
+  yield* Deferred.await(commandsReady).pipe(
+    Effect.timeoutOption(Duration.millis(COMMANDS_SETTLE_DELAY_MS)),
+  );
+  const configOptions = yield* runtime.getConfigOptions;
+  const models = parseCodebuddyAcpModels({
+    configOptions,
+    models: started.sessionSetupResult.models,
+  });
+  const { slashCommands, skills } = parseCodebuddyAcpCommandsAndSkills(latestCommands);
+  return {
+    models,
+    slashCommands,
+    skills,
+    version: started.initializeResult.agentInfo?.version ?? null,
+    ...(userInfo !== undefined ? { userInfo } : {}),
+  };
+}, Effect.scoped);
 
 export const makePendingCodebuddyProvider = Effect.fn("CodebuddyProviderStatus.makePending")(
   function* (settings: CodebuddySettings): Effect.fn.Return<ServerProviderDraft> {

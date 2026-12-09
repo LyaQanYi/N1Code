@@ -10,16 +10,16 @@ import {
   type ServerProviderModel,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import {
   COMPACT_SLASH_COMMAND,
   providerModelsFromSettings,
-} from "@t3tools/provider-core/server/snapshotProbe";
-import { createModelCapabilities } from "@t3tools/shared/model";
+} from "@n1code/provider-core/server/snapshotProbe";
+import { createModelCapabilities } from "@n1code/shared/model";
 import {
   MAX_TOOL_OUTPUT_IMAGES,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
-} from "@t3tools/shared/toolOutput";
+} from "@n1code/shared/toolOutput";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
@@ -899,14 +899,12 @@ export function buildZcodeReasoningDescriptor(input: {
     type: "select",
     role: "reasoning",
     ...(defaultValue !== undefined ? { currentValue: defaultValue } : {}),
-    options: sorted.map(
-      (level): ProviderOptionChoice => ({
-        id: level.value,
-        label: level.label,
-        ...(level.description ? { description: level.description } : {}),
-        ...(level.value === defaultValue ? { isDefault: true } : {}),
-      }),
-    ),
+    options: sorted.map((level): ProviderOptionChoice => ({
+      id: level.value,
+      label: level.label,
+      ...(level.description ? { description: level.description } : {}),
+      ...(level.value === defaultValue ? { isDefault: true } : {}),
+    })),
   };
 }
 
@@ -1045,9 +1043,7 @@ export function parseZcodeAvailableModels(
     if (slug.length === 0 || seen.has(slug)) continue;
     seen.add(slug);
     const isDefault =
-      currentModelId !== undefined
-        ? slug === currentModelId
-        : slug === ZCODE_DEFAULT_MODEL;
+      currentModelId !== undefined ? slug === currentModelId : slug === ZCODE_DEFAULT_MODEL;
     models.push(zcodeAvailableModelToServerModel(model, isDefault));
   }
   if (models.length > 0 && !models.some((model) => model.isDefault === true)) {
@@ -1062,11 +1058,7 @@ export function zcodeModelsFromSettings(
   discovered: ReadonlyArray<ServerProviderModel> = [],
 ): ReadonlyArray<ServerProviderModel> {
   const baseModels = discovered.length > 0 ? discovered : FALLBACK_DEFAULT_ZCODE_MODELS;
-  return providerModelsFromSettings(
-    baseModels,
-    customModels ?? [],
-    EMPTY_ZCODE_MODEL_CAPABILITIES,
-  );
+  return providerModelsFromSettings(baseModels, customModels ?? [], EMPTY_ZCODE_MODEL_CAPABILITIES);
 }
 
 /**
@@ -1113,8 +1105,7 @@ export function parseZcodeWorkspaceSlashCommands(
     seen.add(name);
     const description = zcodeRecordNonEmptyString(obj, "description");
     const hint =
-      zcodeRecordNonEmptyString(obj, "inputHint") ??
-      zcodeRecordNonEmptyString(obj, "argumentHint");
+      zcodeRecordNonEmptyString(obj, "inputHint") ?? zcodeRecordNonEmptyString(obj, "argumentHint");
     commands.push({
       name,
       ...(description !== undefined ? { description } : {}),
@@ -1170,13 +1161,8 @@ export function parseZcodeSkillsListJson(stdout: string): ReadonlyArray<ServerPr
     const description = zcodeRecordNonEmptyString(obj, "description");
     const rawScope = zcodeRecordNonEmptyString(obj, "scope")?.toLowerCase();
     const scope: ServerProviderSkill["scope"] =
-      rawScope === "project"
-        ? "project"
-        : rawScope === "user"
-          ? "user"
-          : "builtin";
-    const skillPath =
-      zcodeRecordNonEmptyString(obj, "path") ?? `zcode:skill:${scope}:${name}`;
+      rawScope === "project" ? "project" : rawScope === "user" ? "user" : "builtin";
+    const skillPath = zcodeRecordNonEmptyString(obj, "path") ?? `zcode:skill:${scope}:${name}`;
     skills.push({
       name,
       path: skillPath,
@@ -1235,9 +1221,7 @@ export function parseZcodeSessionSnapshot(raw: unknown): ZcodeSessionSnapshot | 
   const settingsObj = zcodeRecordObject(obj, "settings");
   const modelSettingsObj = zcodeRecordObject(settingsObj, "model");
   const rawAvailable = zcodeRecordArray(modelSettingsObj, "available") ?? [];
-  const available = rawAvailable
-    .map(parseZcodeAvailableModel)
-    .filter(Predicate.isNotUndefined);
+  const available = rawAvailable.map(parseZcodeAvailableModel).filter(Predicate.isNotUndefined);
   const currentModel = parseZcodeModelSelection(modelSettingsObj?.["current"]);
   const lastUsedModel = parseZcodeModelSelection(modelSettingsObj?.["lastUsed"]);
 

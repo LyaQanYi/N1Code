@@ -1,11 +1,11 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { m, type MessageResolver } from "../i18n/messages";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@n1code/client-runtime/environment";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+} from "@n1code/client-runtime/state/shell";
 import {
   useProjects,
   useQuietThreadShell,
@@ -15,7 +15,7 @@ import {
 import {
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
-} from "@t3tools/client-runtime/thread-pull-requests";
+} from "@n1code/client-runtime/thread-pull-requests";
 import type {
   ContextMenuItem,
   EnvironmentId,
@@ -25,9 +25,9 @@ import type {
   PullRequestState,
   ResolvedKeybindingsConfig,
   ThreadId,
-} from "@t3tools/contracts";
-import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
-import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+} from "@n1code/contracts";
+import { getTerminalLabel } from "@n1code/shared/terminalLabelsCopy";
+import { formatSubagentDisplayTitle } from "@n1code/client-runtime/state/subagent-display";
 import {
   closestCenter,
   DndContext,
@@ -102,7 +102,7 @@ import {
 import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
-import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
+import { faviconUrlForOrigin } from "@n1code/shared/favicon";
 import { useTheme } from "~/hooks/useTheme";
 import { useDeviceState } from "~/state/device";
 import type { PreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
@@ -1218,10 +1218,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const isTopRightPane = props.isTopRightPane ?? true;
   const ownsDesktopTitleBar = isElectron && props.mode === "inline" && isTopRowPane;
   const reservesWcoRightInset =
-    isElectron &&
-    isTopRightPane &&
-    isTopRowPane &&
-    (props.mode === "inline" || overlayInPane);
+    isElectron && isTopRightPane && isTopRowPane && (props.mode === "inline" || overlayInPane);
   const reservesCollapsedSidebarInset =
     props.mode === "inline" && props.maximized === true && isPrimaryPane;
   const browserProfiles = useBrowserDefaults().profiles;

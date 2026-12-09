@@ -2,14 +2,14 @@ import type {
   ProviderApprovalOption,
   ProviderInteractionMode,
   RuntimeMode,
-} from "@t3tools/contracts";
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+} from "@n1code/contracts";
+import * as AcpSessionRuntime from "@n1code/provider-acp/server/AcpSessionRuntime";
 import {
   acpPermissionDisposition,
   type AcpPermissionDisposition,
   type AcpRuntimePolicy,
-} from "@t3tools/provider-acp/server/clientPolicy";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@n1code/provider-acp/server/clientPolicy";
+import * as HostProcess from "@n1code/shared/HostProcess";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -87,7 +87,9 @@ const checkIsWorkbuddyLiteBundle = Effect.fn("CodebuddyAcpSupport.checkIsWorkbud
     if (!hasLiteWb) return false;
     const hasFullOrHeadless = yield* Effect.all([
       fs.exists(path.join(distDir, "codebuddy.js")).pipe(Effect.orElseSucceed(() => false)),
-      fs.exists(path.join(distDir, "codebuddy-headless.js")).pipe(Effect.orElseSucceed(() => false)),
+      fs
+        .exists(path.join(distDir, "codebuddy-headless.js"))
+        .pipe(Effect.orElseSucceed(() => false)),
     ]).pipe(Effect.map(([full, headless]) => full || headless));
     return !hasFullOrHeadless;
   },
@@ -98,118 +100,122 @@ const checkIsWorkbuddyLiteBundle = Effect.fn("CodebuddyAcpSupport.checkIsWorkbud
  * first, then `PATH`, then common standalone install paths, then the installed macOS WorkBuddy
  * Desktop bundle (`/Applications/WorkBuddy.app/.../cli/bin/codebuddy`).
  */
-export const resolveCodebuddyLaunchTarget = Effect.fn(
-  "CodebuddyAcpSupport.resolveLaunchTarget",
-)(function* (
-  settings: Pick<CodebuddySettings, "binaryPath"> | null | undefined,
-  environment: NodeJS.ProcessEnv = process.env,
-  homeDirectory?: string,
-): Effect.fn.Return<CodebuddyLaunchTarget, never, FileSystem.FileSystem | Path.Path> {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const platform = yield* HostProcess.Platform;
-  const isWindows = platform === "win32";
-  const isMac = platform === "darwin";
+export const resolveCodebuddyLaunchTarget = Effect.fn("CodebuddyAcpSupport.resolveLaunchTarget")(
+  function* (
+    settings: Pick<CodebuddySettings, "binaryPath"> | null | undefined,
+    environment: NodeJS.ProcessEnv = process.env,
+    homeDirectory?: string,
+  ): Effect.fn.Return<CodebuddyLaunchTarget, never, FileSystem.FileSystem | Path.Path> {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const platform = yield* HostProcess.Platform;
+    const isWindows = platform === "win32";
+    const isMac = platform === "darwin";
 
-  const resolvedHome =
-    homeDirectory?.trim() ||
-    environment.HOME?.trim() ||
-    environment.USERPROFILE?.trim() ||
-    (yield* HostProcess.HomeDirectory);
+    const resolvedHome =
+      homeDirectory?.trim() ||
+      environment.HOME?.trim() ||
+      environment.USERPROFILE?.trim() ||
+      (yield* HostProcess.HomeDirectory);
 
-  const finalize = Effect.fnUntraced(function* (binaryPath: string) {
-    const isWorkbuddyLiteBundle = yield* checkIsWorkbuddyLiteBundle(binaryPath);
-    const explicitConfigDir = resolveCodebuddyConfigDir(environment);
-    const envOverrides: Record<string, string> = {
-      DISABLE_AUTOUPDATER: "1",
-    };
-    if (isWorkbuddyLiteBundle) {
-      envOverrides["CODEBUDDY_FORCE_LITE_WB_BUNDLE"] = "1";
-      envOverrides["CODEBUDDY_FORCE_HEADLESS_BUNDLE"] = "1";
-      if (explicitConfigDir === undefined && resolvedHome) {
-        const wbDir = path.join(resolvedHome, ".workbuddy");
-        envOverrides[CODEBUDDY_CONFIG_DIR_ENV_VAR] = wbDir;
-        envOverrides[WORKBUDDY_CONFIG_DIR_ENV_VAR] = wbDir;
+    const finalize = Effect.fnUntraced(function* (binaryPath: string) {
+      const isWorkbuddyLiteBundle = yield* checkIsWorkbuddyLiteBundle(binaryPath);
+      const explicitConfigDir = resolveCodebuddyConfigDir(environment);
+      const envOverrides: Record<string, string> = {
+        DISABLE_AUTOUPDATER: "1",
+      };
+      if (isWorkbuddyLiteBundle) {
+        envOverrides["CODEBUDDY_FORCE_LITE_WB_BUNDLE"] = "1";
+        envOverrides["CODEBUDDY_FORCE_HEADLESS_BUNDLE"] = "1";
+        if (explicitConfigDir === undefined && resolvedHome) {
+          const wbDir = path.join(resolvedHome, ".workbuddy");
+          envOverrides[CODEBUDDY_CONFIG_DIR_ENV_VAR] = wbDir;
+          envOverrides[WORKBUDDY_CONFIG_DIR_ENV_VAR] = wbDir;
+        }
+      }
+      return {
+        binaryPath,
+        isWorkbuddyLiteBundle,
+        envOverrides,
+      } satisfies CodebuddyLaunchTarget;
+    });
+
+    const configured = settings?.binaryPath?.trim();
+    if (
+      configured &&
+      configured.length > 0 &&
+      configured !== CODEBUDDY_DEFAULT_BINARY &&
+      configured !== "codebuddy.exe"
+    ) {
+      return yield* finalize(configured);
+    }
+
+    const candidateNames = isWindows
+      ? [
+          `${CODEBUDDY_DEFAULT_BINARY}.cmd`,
+          `${CODEBUDDY_DEFAULT_BINARY}.exe`,
+          CODEBUDDY_DEFAULT_BINARY,
+        ]
+      : [CODEBUDDY_DEFAULT_BINARY];
+
+    // 1. Check PATH
+    const pathEnv = environment.PATH ?? environment.Path ?? environment.path ?? "";
+    const pathDelimiter = isWindows ? ";" : ":";
+    for (const dir of pathEnv.split(pathDelimiter)) {
+      const trimmed = dir.trim();
+      if (trimmed.length === 0) continue;
+      for (const name of candidateNames) {
+        const candidate = path.join(trimmed, name);
+        if (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
+          return yield* finalize(candidate);
+        }
       }
     }
-    return {
-      binaryPath,
-      isWorkbuddyLiteBundle,
-      envOverrides,
-    } satisfies CodebuddyLaunchTarget;
-  });
 
-  const configured = settings?.binaryPath?.trim();
-  if (
-    configured &&
-    configured.length > 0 &&
-    configured !== CODEBUDDY_DEFAULT_BINARY &&
-    configured !== "codebuddy.exe"
-  ) {
-    return yield* finalize(configured);
-  }
-
-  const candidateNames = isWindows
-    ? [`${CODEBUDDY_DEFAULT_BINARY}.cmd`, `${CODEBUDDY_DEFAULT_BINARY}.exe`, CODEBUDDY_DEFAULT_BINARY]
-    : [CODEBUDDY_DEFAULT_BINARY];
-
-  // 1. Check PATH
-  const pathEnv = environment.PATH ?? environment.Path ?? environment.path ?? "";
-  const pathDelimiter = isWindows ? ";" : ":";
-  for (const dir of pathEnv.split(pathDelimiter)) {
-    const trimmed = dir.trim();
-    if (trimmed.length === 0) continue;
-    for (const name of candidateNames) {
-      const candidate = path.join(trimmed, name);
+    // 2. Common standalone install locations
+    const standaloneCandidates = isWindows
+      ? [
+          path.join(resolvedHome, ".codebuddy", "bin", "codebuddy.exe"),
+          path.join(resolvedHome, ".local", "bin", "codebuddy.exe"),
+        ]
+      : [
+          path.join(resolvedHome, ".codebuddy", "bin", "codebuddy"),
+          path.join(resolvedHome, ".local", "bin", "codebuddy"),
+          "/opt/homebrew/bin/codebuddy",
+          "/usr/local/bin/codebuddy",
+        ];
+    for (const candidate of standaloneCandidates) {
       if (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
         return yield* finalize(candidate);
       }
     }
-  }
 
-  // 2. Common standalone install locations
-  const standaloneCandidates = isWindows
-    ? [
-        path.join(resolvedHome, ".codebuddy", "bin", "codebuddy.exe"),
-        path.join(resolvedHome, ".local", "bin", "codebuddy.exe"),
-      ]
-    : [
-        path.join(resolvedHome, ".codebuddy", "bin", "codebuddy"),
-        path.join(resolvedHome, ".local", "bin", "codebuddy"),
-        "/opt/homebrew/bin/codebuddy",
-        "/usr/local/bin/codebuddy",
+    // 3. Bundled WorkBuddy Desktop CLI on macOS
+    if (isMac) {
+      const appCandidates = [
+        WORKBUDDY_MACOS_BUNDLED_CLI,
+        path.join(
+          resolvedHome,
+          "Applications",
+          "WorkBuddy.app",
+          "Contents",
+          "Resources",
+          "app.asar.unpacked",
+          "cli",
+          "bin",
+          "codebuddy",
+        ),
       ];
-  for (const candidate of standaloneCandidates) {
-    if (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
-      return yield* finalize(candidate);
-    }
-  }
-
-  // 3. Bundled WorkBuddy Desktop CLI on macOS
-  if (isMac) {
-    const appCandidates = [
-      WORKBUDDY_MACOS_BUNDLED_CLI,
-      path.join(
-        resolvedHome,
-        "Applications",
-        "WorkBuddy.app",
-        "Contents",
-        "Resources",
-        "app.asar.unpacked",
-        "cli",
-        "bin",
-        "codebuddy",
-      ),
-    ];
-    for (const candidate of appCandidates) {
-      if (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
-        return yield* finalize(candidate);
+      for (const candidate of appCandidates) {
+        if (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
+          return yield* finalize(candidate);
+        }
       }
     }
-  }
 
-  return yield* finalize(CODEBUDDY_DEFAULT_BINARY);
-});
+    return yield* finalize(CODEBUDDY_DEFAULT_BINARY);
+  },
+);
 
 export function buildCodebuddyAcpArgs(
   target: Pick<CodebuddyLaunchTarget, "isWorkbuddyLiteBundle">,

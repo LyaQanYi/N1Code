@@ -1,9 +1,9 @@
-import { HostPressureDismissal } from "@t3tools/client-runtime/host-pressure-dismissals";
+import { HostPressureDismissal } from "@n1code/client-runtime/host-pressure-dismissals";
 import {
   PullRequestListControls,
   PullRequestSavedView,
-} from "@t3tools/client-runtime/pull-request-list";
-import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
+} from "@n1code/client-runtime/pull-request-list";
+import { SavedViewIdentity } from "@n1code/client-runtime/saved-views";
 import {
   EnvironmentId,
   IssueInvolvement,
@@ -11,11 +11,11 @@ import {
   IssueListState,
   PullRequestMergeMethod,
   SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+} from "@n1code/contracts";
+import { ToolCallVisibility } from "@n1code/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
+import { MOBILE_THEME_IDS, type MobileThemeId } from "@n1code/shared/mobileTheme";
 
 import { NAVIGATION_TAB_ORDER, type NavigationTab } from "../navigation/navigationTabs.ts";
 

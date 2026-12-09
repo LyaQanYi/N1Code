@@ -7,17 +7,17 @@ import {
   holdIssuePages,
   issueFilterScopes,
   issueOrder,
-} from "@t3tools/client-runtime/issue-list";
-import type { MergedIssueList } from "@t3tools/client-runtime/state/issues";
-import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+} from "@n1code/client-runtime/issue-list";
+import type { MergedIssueList } from "@n1code/client-runtime/state/issues";
+import { issueTrackerDetailText } from "@n1code/client-runtime/state/issue-trackers";
+import { runAtomCommand } from "@n1code/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   IssueInvolvement,
   IssueListInput,
   IssueListSort,
   IssueListState,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import { msg, type Msg } from "gt-i18n";
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 import { Platform } from "nitro-ui-core";

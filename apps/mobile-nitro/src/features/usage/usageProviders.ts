@@ -1,4 +1,4 @@
-import type { UsageProviderKind } from "@t3tools/contracts";
+import type { UsageProviderKind } from "@n1code/contracts";
 
 export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
   "codex",

@@ -1,12 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ProviderInstanceId,
-  ProviderSetupError,
-  type ProviderAuthState,
-} from "@t3tools/contracts";
-import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
+import { ProviderInstanceId, ProviderSetupError, type ProviderAuthState } from "@n1code/contracts";
+import * as PtyAdapter from "@n1code/shared/PtyAdapter";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -262,7 +258,9 @@ describe("makeStepAuth", () => {
       assert.equal(firstSpawn.shell, "/usr/local/bin/step");
       assert.deepEqual(firstSpawn.args, ["login", "--no-browser"]);
 
-      pty.emitData("Select a login method:\r\n1. Step Plan (https://platform.stepfun.com/step-plan)\r\n");
+      pty.emitData(
+        "Select a login method:\r\n1. Step Plan (https://platform.stepfun.com/step-plan)\r\n",
+      );
       assert.equal(yield* pty.awaitWrite, "1");
 
       pty.emitData(
@@ -335,103 +333,107 @@ describe("makeStepAuth", () => {
     }).pipe(Effect.scoped, Effect.provide(testServicesLayer)),
   );
 
-  it.effect("cancels active PTY login and terminates child process without refreshing snapshot", () =>
-    Effect.gen(function* () {
-      const pty = yield* makeFakePtyHarness;
-      let onChangedCalled = false;
-      const auth = yield* makeStepAuth({
-        instanceId: INSTANCE_ID,
-        settings: BASE_SETTINGS,
-        environment: {},
-        cwd: "/tmp",
-        credentialBindingKey: "step",
-        onChanged: () =>
-          Effect.sync(() => {
-            onChangedCalled = true;
-          }),
-      }).pipe(
-        Effect.provideService(PtyAdapter.PtyAdapter, pty.adapter),
-        Effect.provideService(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() => Effect.die("unexpected direct spawn")),
-        ),
-      );
+  it.effect(
+    "cancels active PTY login and terminates child process without refreshing snapshot",
+    () =>
+      Effect.gen(function* () {
+        const pty = yield* makeFakePtyHarness;
+        let onChangedCalled = false;
+        const auth = yield* makeStepAuth({
+          instanceId: INSTANCE_ID,
+          settings: BASE_SETTINGS,
+          environment: {},
+          cwd: "/tmp",
+          credentialBindingKey: "step",
+          onChanged: () =>
+            Effect.sync(() => {
+              onChangedCalled = true;
+            }),
+        }).pipe(
+          Effect.provideService(PtyAdapter.PtyAdapter, pty.adapter),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() => Effect.die("unexpected direct spawn")),
+          ),
+        );
 
-      const waitingFiber = yield* awaitPhase(auth.controller.subscribe, "waiting").pipe(
-        Effect.forkChild,
-      );
-      const started = yield* auth.controller.start("owner");
-      yield* pty.awaitSpawn;
-      pty.emitData(
-        "Continue sign-in in your browser:\r\nhttps://platform.stepfun.com/cli-login-remote?flow_id=cancel001\r\n",
-      );
-      yield* Fiber.join(waitingFiber);
+        const waitingFiber = yield* awaitPhase(auth.controller.subscribe, "waiting").pipe(
+          Effect.forkChild,
+        );
+        const started = yield* auth.controller.start("owner");
+        yield* pty.awaitSpawn;
+        pty.emitData(
+          "Continue sign-in in your browser:\r\nhttps://platform.stepfun.com/cli-login-remote?flow_id=cancel001\r\n",
+        );
+        yield* Fiber.join(waitingFiber);
 
-      const cancelled = yield* auth.controller.cancel("owner", started.flowId!);
-      assert.equal(cancelled.phase, "cancelled");
-      assert.isTrue(pty.wasKilled());
-      assert.isFalse(onChangedCalled);
-    }).pipe(Effect.scoped, Effect.provide(testServicesLayer)),
+        const cancelled = yield* auth.controller.cancel("owner", started.flowId!);
+        assert.equal(cancelled.phase, "cancelled");
+        assert.isTrue(pty.wasKilled());
+        assert.isFalse(onChangedCalled);
+      }).pipe(Effect.scoped, Effect.provide(testServicesLayer)),
   );
 
-  it.effect("falls back to ChildProcessSpawner when PtyAdapter is absent and cleans up on cancel", () =>
-    Effect.gen(function* () {
-      const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
-      const exitDeferred = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-      let killed = false;
+  it.effect(
+    "falls back to ChildProcessSpawner when PtyAdapter is absent and cleans up on cancel",
+    () =>
+      Effect.gen(function* () {
+        const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+        const exitDeferred = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+        let killed = false;
 
-      const spawner = ChildProcessSpawner.make(() =>
-        Effect.succeed(
-          ChildProcessSpawner.makeHandle({
-            pid: ChildProcessSpawner.ProcessId(902_777),
-            exitCode: Deferred.await(exitDeferred),
-            exitStatus: Deferred.await(exitDeferred).pipe(
-              Effect.map((code) => ({ _tag: "Exited" as const, code })),
-            ),
-            isRunning: Effect.succeed(true),
-            kill: () =>
-              Effect.sync(() => {
-                killed = true;
-              }),
-            unref: Effect.succeed(Effect.void),
-            stdin: Sink.drain,
-            stdout: Stream.fromQueue(stdout),
-            stderr: Stream.empty,
-            all: Stream.empty,
-            getInputFd: () => Sink.drain,
-            getOutputFd: () => Stream.empty,
-          }),
-        ),
-      );
+        const spawner = ChildProcessSpawner.make(() =>
+          Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(902_777),
+              exitCode: Deferred.await(exitDeferred),
+              exitStatus: Deferred.await(exitDeferred).pipe(
+                Effect.map((code) => ({ _tag: "Exited" as const, code })),
+              ),
+              isRunning: Effect.succeed(true),
+              kill: () =>
+                Effect.sync(() => {
+                  killed = true;
+                }),
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.fromQueue(stdout),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          ),
+        );
 
-      const auth = yield* makeStepAuth({
-        instanceId: INSTANCE_ID,
-        settings: BASE_SETTINGS,
-        environment: {},
-        cwd: "/tmp",
-        credentialBindingKey: "step",
-        onChanged: () => Effect.void,
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        const auth = yield* makeStepAuth({
+          instanceId: INSTANCE_ID,
+          settings: BASE_SETTINGS,
+          environment: {},
+          cwd: "/tmp",
+          credentialBindingKey: "step",
+          onChanged: () => Effect.void,
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
-      const waitingFiber = yield* awaitPhase(auth.controller.subscribe, "waiting").pipe(
-        Effect.forkChild,
-      );
-      const started = yield* auth.controller.start("owner");
-      yield* Queue.offer(
-        stdout,
-        encoder.encode(
-          "Visit https://platform.stepfun.com/cli-login-remote?flow_id=subproc123\n",
-        ),
-      );
-      const waiting = yield* Fiber.join(waitingFiber);
-      assert.equal(
-        waiting.authorizationUrl,
-        "https://platform.stepfun.com/cli-login-remote?flow_id=subproc123",
-      );
+        const waitingFiber = yield* awaitPhase(auth.controller.subscribe, "waiting").pipe(
+          Effect.forkChild,
+        );
+        const started = yield* auth.controller.start("owner");
+        yield* Queue.offer(
+          stdout,
+          encoder.encode(
+            "Visit https://platform.stepfun.com/cli-login-remote?flow_id=subproc123\n",
+          ),
+        );
+        const waiting = yield* Fiber.join(waitingFiber);
+        assert.equal(
+          waiting.authorizationUrl,
+          "https://platform.stepfun.com/cli-login-remote?flow_id=subproc123",
+        );
 
-      yield* auth.controller.cancel("owner", started.flowId!);
-      assert.isTrue(killed);
-    }).pipe(Effect.scoped, Effect.provide(testServicesLayer)),
+        yield* auth.controller.cancel("owner", started.flowId!);
+        assert.isTrue(killed);
+      }).pipe(Effect.scoped, Effect.provide(testServicesLayer)),
   );
 
   it.effect("fails safely when Step Plan subscription is missing or STEP_API_KEY is set", () =>
@@ -500,7 +502,8 @@ describe("makeStepAuth", () => {
       let nextLogout = { stdout: "Signed out of Step.\n", stderr: "", exitCode: 0 };
 
       const spawner = ChildProcessSpawner.make((command) => {
-        if (!ChildProcess.isStandardCommand(command)) return Effect.die("Expected standard command");
+        if (!ChildProcess.isStandardCommand(command))
+          return Effect.die("Expected standard command");
         seenArgs.push(command.args.map((arg) => (typeof arg === "string" ? arg : String(arg))));
         return Effect.succeed(makeSimpleProcessHandle(nextLogout));
       });
@@ -534,66 +537,68 @@ describe("makeStepAuth", () => {
 });
 
 describe("Step provider setup.canAuthenticate toggling", () => {
-  it.effect("toggles setup.canAuthenticate and auth.canLogout based on install status and STEP_API_KEY", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const pathService = yield* Path.Path;
-      const tempHome = yield* fs.makeTempDirectoryScoped({ prefix: "step-status-setup-" });
-      const fakeHttpClient = HttpClient.make(() => Effect.die("unexpected http"));
+  it.effect(
+    "toggles setup.canAuthenticate and auth.canLogout based on install status and STEP_API_KEY",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const pathService = yield* Path.Path;
+        const tempHome = yield* fs.makeTempDirectoryScoped({ prefix: "step-status-setup-" });
+        const fakeHttpClient = HttpClient.make(() => Effect.die("unexpected http"));
 
-      const installedSpawner = ChildProcessSpawner.make((command) => {
-        const args = ChildProcess.isStandardCommand(command) ? command.args : [];
-        if (args.includes("--version")) {
-          return Effect.succeed(makeSimpleProcessHandle({ stdout: "1.2.3\n" }));
-        }
-        if (args.includes("auth") && args.includes("check")) {
-          return Effect.succeed(makeSimpleProcessHandle({ stdout: '{"status":"missing"}\n' }));
-        }
-        return Effect.succeed(makeSimpleProcessHandle({ exitCode: 1 }));
-      });
+        const installedSpawner = ChildProcessSpawner.make((command) => {
+          const args = ChildProcess.isStandardCommand(command) ? command.args : [];
+          if (args.includes("--version")) {
+            return Effect.succeed(makeSimpleProcessHandle({ stdout: "1.2.3\n" }));
+          }
+          if (args.includes("auth") && args.includes("check")) {
+            return Effect.succeed(makeSimpleProcessHandle({ stdout: '{"status":"missing"}\n' }));
+          }
+          return Effect.succeed(makeSimpleProcessHandle({ exitCode: 1 }));
+        });
 
-      const noApiKey = yield* checkStepProviderStatus(
-        BASE_SETTINGS,
-        { HOME: tempHome },
-        tempHome,
-      ).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, installedSpawner),
-        Effect.provideService(HttpClient.HttpClient, fakeHttpClient),
-      );
-      assert.deepEqual(noApiKey.setup, { canAuthenticate: true, canInstall: false });
-      assert.equal(noApiKey.auth.canLogout, true);
+        const noApiKey = yield* checkStepProviderStatus(
+          BASE_SETTINGS,
+          { HOME: tempHome },
+          tempHome,
+        ).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, installedSpawner),
+          Effect.provideService(HttpClient.HttpClient, fakeHttpClient),
+        );
+        assert.deepEqual(noApiKey.setup, { canAuthenticate: true, canInstall: false });
+        assert.equal(noApiKey.auth.canLogout, true);
 
-      const withApiKey = yield* checkStepProviderStatus(
-        BASE_SETTINGS,
-        { HOME: tempHome, STEP_API_KEY: "sk-test" },
-        tempHome,
-      ).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, installedSpawner),
-        Effect.provideService(HttpClient.HttpClient, fakeHttpClient),
-      );
-      assert.deepEqual(withApiKey.setup, { canAuthenticate: false, canInstall: false });
-      assert.equal(withApiKey.auth.canLogout, false);
+        const withApiKey = yield* checkStepProviderStatus(
+          BASE_SETTINGS,
+          { HOME: tempHome, STEP_API_KEY: "sk-test" },
+          tempHome,
+        ).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, installedSpawner),
+          Effect.provideService(HttpClient.HttpClient, fakeHttpClient),
+        );
+        assert.deepEqual(withApiKey.setup, { canAuthenticate: false, canInstall: false });
+        assert.equal(withApiKey.auth.canLogout, false);
 
-      const missingSpawner = ChildProcessSpawner.make(() =>
-        Effect.fail(
-          PlatformError.systemError({
-            _tag: "NotFound",
-            module: "ChildProcess",
-            method: "spawn",
-          }),
-        ),
-      );
-      const missingBinary = yield* checkStepProviderStatus(
-        { ...BASE_SETTINGS, binaryPath: pathService.join(tempHome, "missing-step") },
-        { HOME: tempHome },
-        tempHome,
-      ).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, missingSpawner),
-        Effect.provideService(HttpClient.HttpClient, fakeHttpClient),
-      );
-      assert.equal(missingBinary.installed, false);
-      assert.deepEqual(missingBinary.setup, { canAuthenticate: false, canInstall: false });
-      assert.equal(missingBinary.auth.canLogout, false);
-    }).pipe(Effect.scoped, Effect.provide(testServicesLayer)),
+        const missingSpawner = ChildProcessSpawner.make(() =>
+          Effect.fail(
+            PlatformError.systemError({
+              _tag: "NotFound",
+              module: "ChildProcess",
+              method: "spawn",
+            }),
+          ),
+        );
+        const missingBinary = yield* checkStepProviderStatus(
+          { ...BASE_SETTINGS, binaryPath: pathService.join(tempHome, "missing-step") },
+          { HOME: tempHome },
+          tempHome,
+        ).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, missingSpawner),
+          Effect.provideService(HttpClient.HttpClient, fakeHttpClient),
+        );
+        assert.equal(missingBinary.installed, false);
+        assert.deepEqual(missingBinary.setup, { canAuthenticate: false, canInstall: false });
+        assert.equal(missingBinary.auth.canLogout, false);
+      }).pipe(Effect.scoped, Effect.provide(testServicesLayer)),
   );
 });

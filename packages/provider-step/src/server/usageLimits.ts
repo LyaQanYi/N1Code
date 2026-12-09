@@ -1,6 +1,6 @@
-import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t3tools/contracts";
-import { clampPercent, makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@n1code/contracts";
+import { clampPercent, makeUsageLimits } from "@n1code/provider-core/server/usageLimits";
+import * as HostProcess from "@n1code/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -250,8 +250,7 @@ export function parseStepPlanUsageLimits(input: {
     );
     const subReset =
       readEpochSecondsToIso(
-        creditLimit["subscription_credit_reset_time"] ??
-          creditLimit["subscriptionCreditResetTime"],
+        creditLimit["subscription_credit_reset_time"] ?? creditLimit["subscriptionCreditResetTime"],
       ) ?? readEpochSecondsToIso(subscription?.["expired_at"]);
     if (subLeft !== undefined && (subReset !== undefined || subLeft > 0)) {
       windows.push({
@@ -340,31 +339,30 @@ const refreshStepLoginTokens = Effect.fn("StepUsageLimits.refreshStepLoginTokens
     ...state,
     accessToken: nextAccess,
     refreshToken: nextRefresh,
-    accessExpiresAt: nowSec + (durationSec > 0 ? Math.floor(durationSec) : STEP_DEFAULT_ACCESS_TTL_SEC),
+    accessExpiresAt:
+      nowSec + (durationSec > 0 ? Math.floor(durationSec) : STEP_DEFAULT_ACCESS_TTL_SEC),
   };
 
   // Persist refreshed tokens back cleanly only if the file still matches our previous refreshToken.
-  yield* fs
-    .readFileString(loginPath)
-    .pipe(
-      Effect.flatMap((currentText) => {
-        const current = Option.getOrUndefined(decodeJsonUnknown(currentText));
-        const parsedCurrent = parseStepLoginState(current);
-        if (parsedCurrent === undefined || parsedCurrent.refreshToken !== state.refreshToken) {
-          return Effect.void;
-        }
-        const merged = {
-          ...asRecord(current),
-          accessToken: updated.accessToken,
-          refreshToken: updated.refreshToken,
-          accessExpiresAt: updated.accessExpiresAt,
-        };
-        return fs.writeFileString(loginPath, `${JSON.stringify(merged, null, 2)}\n`, {
-          mode: 0o600,
-        });
-      }),
-      Effect.ignore,
-    );
+  yield* fs.readFileString(loginPath).pipe(
+    Effect.flatMap((currentText) => {
+      const current = Option.getOrUndefined(decodeJsonUnknown(currentText));
+      const parsedCurrent = parseStepLoginState(current);
+      if (parsedCurrent === undefined || parsedCurrent.refreshToken !== state.refreshToken) {
+        return Effect.void;
+      }
+      const merged = {
+        ...asRecord(current),
+        accessToken: updated.accessToken,
+        refreshToken: updated.refreshToken,
+        accessExpiresAt: updated.accessExpiresAt,
+      };
+      return fs.writeFileString(loginPath, `${JSON.stringify(merged, null, 2)}\n`, {
+        mode: 0o600,
+      });
+    }),
+    Effect.ignore,
+  );
 
   return updated;
 });
@@ -403,9 +401,7 @@ export const probeStepUsageLimits = Effect.fn("StepUsageLimits.probe")(function*
 
   const fs = yield* FileSystem.FileSystem;
   const loginPath = yield* resolveStepLoginPath(environment);
-  const rawText = yield* fs
-    .readFileString(loginPath)
-    .pipe(Effect.orElseSucceed(() => undefined));
+  const rawText = yield* fs.readFileString(loginPath).pipe(Effect.orElseSucceed(() => undefined));
   if (rawText === undefined) return undefined;
 
   const parsedJson = Option.getOrUndefined(decodeJsonUnknown(rawText));

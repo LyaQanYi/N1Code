@@ -41,6 +41,7 @@
         // e2e loads its config and the scenarios by path, and starts the app script.
         "e2e.config.ts",
         "prove-scenario.ts",
+        "rebrand-n1.ts",
         "scenarios/*.ts",
         "setup-worktree.ts",
         "sign-macos.ts",
@@ -74,7 +75,7 @@
       // CLI archive and desktop sidecar stage them from this manifest.
       "ignoreDependencies": [
         "@effect/platform-node-shared",
-        "@t3tools/web",
+        "@n1code/web",
         "ffi-rs",
         "transcribe-cpp",
       ],
@@ -117,8 +118,8 @@
     },
     "apps/marketing": {
       // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
-      // The build task in vite.config.ts depends on @t3tools/docs#build and copies its output.
-      "ignoreDependencies": ["@astrojs/check", "@t3tools/docs"],
+      // The build task in vite.config.ts depends on @n1code/docs#build and copies its output.
+      "ignoreDependencies": ["@astrojs/check", "@n1code/docs"],
     },
     "apps/mobile-nitro": {
       // A ui primitive the trial's thread and PR screens adopt next; nothing renders it yet.
@@ -137,8 +138,8 @@
       // Fonts are configured as asset paths; Expo autolinks the native packages.
       "ignoreDependencies": [
         "@expo-google-fonts/dm-sans",
-        "@t3tools/mobile-review-diff-native",
-        "@t3tools/mobile-terminal-native",
+        "@n1code/mobile-review-diff-native",
+        "@n1code/mobile-terminal-native",
       ],
     },
     "apps/mobile/modules/t3-highlights": {

@@ -1,4 +1,4 @@
-import { cutLineNoteStart } from "@t3tools/shared/diffCutLines";
+import { cutLineNoteStart } from "@n1code/shared/diffCutLines";
 import type {
   NativeReviewDiffFile,
   NativeReviewDiffRow,

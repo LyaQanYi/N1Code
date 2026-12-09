@@ -1,11 +1,11 @@
-import type { ProviderApprovalOption, RuntimeMode } from "@t3tools/contracts";
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import type { ProviderApprovalOption, RuntimeMode } from "@n1code/contracts";
+import * as AcpSessionRuntime from "@n1code/provider-acp/server/AcpSessionRuntime";
 import {
   acpPermissionDisposition,
   type AcpPermissionDisposition,
   type AcpRuntimePolicy,
-} from "@t3tools/provider-acp/server/clientPolicy";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@n1code/provider-acp/server/clientPolicy";
+import * as HostProcess from "@n1code/shared/HostProcess";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

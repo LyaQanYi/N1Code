@@ -1,19 +1,19 @@
-import { connectionStatusText } from "@t3tools/client-runtime/connection";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { connectionStatusText } from "@n1code/client-runtime/connection";
+import { errorDisplayMessage } from "@n1code/client-runtime/errors";
 import {
   canCreateProjectInEnvironment,
   findExistingAddProject,
   type OfferedSourceControlProviders,
-} from "@t3tools/client-runtime/operations/projects";
-import { appSignInTargetForRemote } from "@t3tools/client-runtime/source-control-clients";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+} from "@n1code/client-runtime/operations/projects";
+import { appSignInTargetForRemote } from "@n1code/client-runtime/source-control-clients";
+import { sourceControlClients } from "@n1code/client-runtime/source-control-clients";
 import {
   type AtomCommandResult,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+} from "@n1code/client-runtime/state/runtime";
+import type { EnvironmentConnectionPhase } from "@n1code/client-runtime/connection";
+import type { EnvironmentId, ProjectId } from "@n1code/contracts";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";

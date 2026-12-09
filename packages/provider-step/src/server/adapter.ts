@@ -27,38 +27,38 @@ import {
   type ToolActivityIcon,
   type ToolActivitySource,
   type TurnItemId,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
-} from "@t3tools/provider-core/server/adapterDriver";
+} from "@n1code/provider-core/server/adapterDriver";
 import {
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
-} from "@t3tools/provider-core/server/attachmentPrompt";
+} from "@n1code/provider-core/server/attachmentPrompt";
 import {
   makeProviderFailure,
   makeProviderFailureTurnItem,
-} from "@t3tools/provider-core/server/failure";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+} from "@n1code/provider-core/server/failure";
+import * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
+import { mergeProviderInstanceEnvironment } from "@n1code/provider-core/server/instanceEnvironment";
+import { mcpToolPresentation } from "@n1code/provider-core/server/mcpToolPresentation";
+import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
+import * as ProviderAdapter from "@n1code/provider-core/server/ProviderAdapter";
+import type * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
+import * as ProviderHost from "@n1code/provider-core/server/ProviderHost";
+import { buildRuntimeInstructions } from "@n1code/provider-core/server/runtimeInstructions";
+import { turnScopedSelectionTransition } from "@n1code/provider-core/server/selectionTransition";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { imageMimeTypeFromBytes } from "@n1code/shared/image";
+import { viewedImagePreviewPath } from "@n1code/shared/mediaPreview";
+import { getModelSelectionStringOptionValue } from "@n1code/shared/model";
 import {
   dynamicToolTitle,
   formatReadToolLabel,
   formatSearchToolLabel,
-} from "@t3tools/shared/toolActivity";
+} from "@n1code/shared/toolActivity";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -240,11 +240,7 @@ export interface StepAdapterV2Options {
   readonly requestTimeoutMs?: number;
   readonly createRpcConnection?: (
     options: StepRpcSpawnOptions,
-  ) => Effect.Effect<
-    StepRpcConnection,
-    StepRpcError | StepRpcTimeoutError,
-    Scope.Scope
-  >;
+  ) => Effect.Effect<StepRpcConnection, StepRpcError | StepRpcTimeoutError, Scope.Scope>;
 }
 
 export type StepAdapterV2DriverEnv =
@@ -970,7 +966,8 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
       phase: "start" | "update" | "end",
     ) {
       const toolCallId =
-        stepRecordNonEmptyString(event, "toolCallId") ?? `tool:${turn.providerTurn.id}:${turn.nextOrdinal + 1}`;
+        stepRecordNonEmptyString(event, "toolCallId") ??
+        `tool:${turn.providerTurn.id}:${turn.nextOrdinal + 1}`;
       const toolName = stepRecordNonEmptyString(event, "toolName") ?? "tool";
       const args = asRecord(event["args"]);
 
@@ -1102,25 +1099,27 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
 
     // ── Interactive Extension UI Requests ─────────────────────────────────────
 
-    const cancelAllPendingPrompts = Effect.fn("StepAdapterV2.cancelAllPendingPrompts")(function* () {
-      const resolvedAt = yield* DateTime.now;
-      for (const [reqId, pending] of pendingPrompts) {
-        pendingPrompts.delete(reqId);
-        yield* connection
-          .send({ type: "extension_ui_response", id: pending.nativeRequestId, cancelled: true })
-          .pipe(Effect.ignore);
-        const updatedRequest: OrchestrationV2RuntimeRequest = {
-          ...pending.runtimeRequest,
-          status: "cancelled",
-          resolvedAt,
-        };
-        yield* emitEvent({
-          type: "runtime_request.updated",
-          driver: STEP_PROVIDER,
-          runtimeRequest: updatedRequest,
-        });
-      }
-    });
+    const cancelAllPendingPrompts = Effect.fn("StepAdapterV2.cancelAllPendingPrompts")(
+      function* () {
+        const resolvedAt = yield* DateTime.now;
+        for (const [reqId, pending] of pendingPrompts) {
+          pendingPrompts.delete(reqId);
+          yield* connection
+            .send({ type: "extension_ui_response", id: pending.nativeRequestId, cancelled: true })
+            .pipe(Effect.ignore);
+          const updatedRequest: OrchestrationV2RuntimeRequest = {
+            ...pending.runtimeRequest,
+            status: "cancelled",
+            resolvedAt,
+          };
+          yield* emitEvent({
+            type: "runtime_request.updated",
+            driver: STEP_PROVIDER,
+            runtimeRequest: updatedRequest,
+          });
+        }
+      },
+    );
 
     const handleExtensionUiRequest = Effect.fn("StepAdapterV2.handleExtensionUiRequest")(function* (
       event: StepRpcRecord,
@@ -1175,7 +1174,12 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
         return;
       }
 
-      if (method !== "confirm" && method !== "select" && method !== "input" && method !== "editor") {
+      if (
+        method !== "confirm" &&
+        method !== "select" &&
+        method !== "input" &&
+        method !== "editor"
+      ) {
         return;
       }
 
@@ -1571,7 +1575,11 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
           const cacheReadTokens = nonNegativeInt(usage["cacheRead"]);
           const cacheWriteTokens = nonNegativeInt(usage["cacheWrite"]);
           const totalTokens = nonNegativeInt(usage["totalTokens"]);
-          if (inputTokens !== undefined || outputTokens !== undefined || totalTokens !== undefined) {
+          if (
+            inputTokens !== undefined ||
+            outputTokens !== undefined ||
+            totalTokens !== undefined
+          ) {
             const usedTokens =
               totalTokens ??
               (inputTokens ?? 0) +
@@ -2428,7 +2436,8 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
           );
           const forkedSessionFile = stepRecordNonEmptyString(liveState, "sessionFile");
           const nativeId =
-            forkedSessionFile ?? `step-fork:${input.sourceProviderThread.id}:${input.targetThreadId}`;
+            forkedSessionFile ??
+            `step-fork:${input.sourceProviderThread.id}:${input.targetThreadId}`;
           const newProviderThreadId = idAllocator.derive.providerThread({
             driver: STEP_PROVIDER,
             nativeThreadId: nativeId,
@@ -2442,8 +2451,7 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
             appThreadId: input.targetThreadId,
             ownerNodeId: input.ownerNodeId ?? null,
             nativeThreadRef:
-              forkedSessionFile !== undefined &&
-              stepRecordField(cloneResult, "cancelled") !== true
+              forkedSessionFile !== undefined && stepRecordField(cloneResult, "cancelled") !== true
                 ? makeProviderRef(forkedSessionFile)
                 : null,
             nativeConversationHeadRef: null,
@@ -2453,7 +2461,9 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
             handoffIds: [],
             forkedFrom: {
               providerThreadId: input.sourceProviderThread.id,
-              ...(input.providerTurnId !== undefined ? { providerTurnId: input.providerTurnId } : {}),
+              ...(input.providerTurnId !== undefined
+                ? { providerTurnId: input.providerTurnId }
+                : {}),
             },
             pendingBackgroundTasks: [],
             contextUsage: null,

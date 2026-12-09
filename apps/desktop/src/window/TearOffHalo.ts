@@ -1,4 +1,4 @@
-import type { TearOffHaloBeginOptions, TearOffHaloUpdateOptions } from "@t3tools/contracts";
+import type { TearOffHaloBeginOptions, TearOffHaloUpdateOptions } from "@n1code/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";

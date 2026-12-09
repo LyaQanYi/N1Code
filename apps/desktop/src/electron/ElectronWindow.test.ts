@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@n1code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Electron from "electron";
@@ -107,40 +107,45 @@ describe("ElectronWindow", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("lists only live registered app windows and preserves Object.hasOwn mock fallbacks", () =>
-    Effect.gen(function* () {
-      const electronWindow = yield* ElectronWindow.ElectronWindow;
-      let secondaryDestroyed = false;
-      const primary = {
-        isDestroyed: () => false,
-        webContents: { id: 10 },
-      } as unknown as Electron.BrowserWindow;
-      const secondary = {
-        isDestroyed: () => secondaryDestroyed,
-        webContents: { id: 20 },
-      } as unknown as Electron.BrowserWindow;
+  it.effect(
+    "lists only live registered app windows and preserves Object.hasOwn mock fallbacks",
+    () =>
+      Effect.gen(function* () {
+        const electronWindow = yield* ElectronWindow.ElectronWindow;
+        let secondaryDestroyed = false;
+        const primary = {
+          isDestroyed: () => false,
+          webContents: { id: 10 },
+        } as unknown as Electron.BrowserWindow;
+        const secondary = {
+          isDestroyed: () => secondaryDestroyed,
+          webContents: { id: 20 },
+        } as unknown as Electron.BrowserWindow;
 
-      yield* electronWindow.setMain(primary);
-      yield* ElectronWindow.registerAppWindowIfSupported(electronWindow, secondary);
+        yield* electronWindow.setMain(primary);
+        yield* ElectronWindow.registerAppWindowIfSupported(electronWindow, secondary);
 
-      assert.deepEqual(yield* ElectronWindow.listAppWindows(electronWindow), [primary, secondary]);
-      const matched = yield* ElectronWindow.lookupAppWindowForWebContents(electronWindow, 20);
-      assert.isTrue(matched._tag === "Some" && matched.value === secondary);
+        assert.deepEqual(yield* ElectronWindow.listAppWindows(electronWindow), [
+          primary,
+          secondary,
+        ]);
+        const matched = yield* ElectronWindow.lookupAppWindowForWebContents(electronWindow, 20);
+        assert.isTrue(matched._tag === "Some" && matched.value === secondary);
 
-      secondaryDestroyed = true;
-      assert.deepEqual(yield* ElectronWindow.listAppWindows(electronWindow), [primary]);
+        secondaryDestroyed = true;
+        assert.deepEqual(yield* ElectronWindow.listAppWindows(electronWindow), [primary]);
 
-      // Layer.mock compatibility: only own properties are read.
-      const mockService = yield* ElectronWindow.ElectronWindow.pipe(
-        Effect.provide(
-          Layer.mock(ElectronWindow.ElectronWindow)({
-            focusedMainOrFirst: Effect.succeedSome(primary),
-          }),
-        ),
-      );
-      const fallback = yield* ElectronWindow.resolveFallbackAppWindow(mockService);
-      assert.isTrue(fallback._tag === "Some" && fallback.value === primary);
-      assert.deepEqual(yield* ElectronWindow.listAppWindows(mockService), []);
-    }).pipe(Effect.provide(layerTest)),
+        // Layer.mock compatibility: only own properties are read.
+        const mockService = yield* ElectronWindow.ElectronWindow.pipe(
+          Effect.provide(
+            Layer.mock(ElectronWindow.ElectronWindow)({
+              focusedMainOrFirst: Effect.succeedSome(primary),
+            }),
+          ),
+        );
+        const fallback = yield* ElectronWindow.resolveFallbackAppWindow(mockService);
+        assert.isTrue(fallback._tag === "Some" && fallback.value === primary);
+        assert.deepEqual(yield* ElectronWindow.listAppWindows(mockService), []);
+      }).pipe(Effect.provide(layerTest)),
   );
 });

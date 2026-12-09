@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import { managedCapabilityDenial } from "@n1code/client-runtime/contract-labels";
 import {
   DEFAULT_WEBHOOK_PROMPT,
   emptyWebhookFilterDraft,
@@ -8,16 +8,16 @@ import {
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
-} from "@t3tools/client-runtime/scheduled-task-webhook";
-import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+} from "@n1code/client-runtime/scheduled-task-webhook";
+import { scheduledTaskWorktreeBaseRef } from "@n1code/client-runtime/scheduled-task-worktree";
+import type { EnvironmentProject } from "@n1code/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
+} from "@n1code/client-runtime/state/runtime";
+import { webhookAddress } from "@n1code/client-runtime/webhook-address";
 import {
   AuthOrchestrationOperateScope,
   clampManagedRuntimeMode,
@@ -32,8 +32,8 @@ import {
   type ScheduledTask,
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
-} from "@t3tools/contracts";
-import { resolvePastedPath } from "@t3tools/shared/path";
+} from "@n1code/contracts";
+import { resolvePastedPath } from "@n1code/shared/path";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";

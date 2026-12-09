@@ -9,10 +9,10 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
-import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
+import { windowsSystem32Path } from "@n1code/shared/windowsSystem";
+import { signalProcessGroup } from "@n1code/provider-core/server/processGroup";
 
 import type { QoderAuthPayload } from "../settings.ts";
 import {
@@ -58,13 +58,10 @@ export class QoderDaemonError extends Schema.TaggedError<
 export class QoderDaemonTimeoutError extends Schema.TaggedError<
   QoderDaemonTimeoutError,
   { readonly brand: unique symbol }
->()(
-  "QoderDaemonTimeoutError",
-  {
-    operation: Schema.String,
-    timeoutMs: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
-  },
-) {
+>()("QoderDaemonTimeoutError", {
+  operation: Schema.String,
+  timeoutMs: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
+}) {
   override get message(): string {
     return `Qoder daemon ${this.operation} failed: timed out after ${this.timeoutMs}ms.`;
   }
@@ -569,10 +566,7 @@ export const makeQoderDaemonClient = Effect.fn("QoderDaemon.makeClient")(functio
       const queue = sessionQueues.get(sessionId);
       sessionQueues.delete(sessionId);
       try {
-        yield* sendControlRequestRaw(
-          { type: "daemon.close_session" },
-          { sessionId, timeoutMs },
-        );
+        yield* sendControlRequestRaw({ type: "daemon.close_session" }, { sessionId, timeoutMs });
       } finally {
         if (queue !== undefined) {
           yield* Queue.shutdown(queue).pipe(Effect.ignore);

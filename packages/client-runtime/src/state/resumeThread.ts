@@ -13,7 +13,7 @@ import type {
   RunId,
   RuntimeMode,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 
 type Command<Input, E> = (request: {
   readonly environmentId: EnvironmentId;

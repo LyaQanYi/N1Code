@@ -2,7 +2,7 @@ import {
   AssetSourceControlMediaUrlValidationError,
   AssetWorkspaceAssetNotFoundError,
   SOURCE_CONTROL_MEDIA_ASSET,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import * as Schema from "effect/Schema";
 import { msg, useGT } from "gt-react-native";
 import * as Dialog from "./Dialog";

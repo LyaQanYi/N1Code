@@ -2,13 +2,13 @@ import { msg, plural, part } from "gt-react-native";
 import {
   mergeUnseenConnectDevices,
   unseenConnectDevices,
-} from "@t3tools/client-runtime/connect-device-notices";
+} from "@n1code/client-runtime/connect-device-notices";
 import {
   AuthAccessWriteScope,
   type AuthConnectDevice,
   type AuthPairingLink,
   type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import { Fragment, useEffect, useEffectEvent } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";

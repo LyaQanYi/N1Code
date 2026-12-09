@@ -1,9 +1,9 @@
 import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@n1code/contracts";
 import type {
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
-} from "@t3tools/contracts/relay";
+} from "@n1code/contracts/relay";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.

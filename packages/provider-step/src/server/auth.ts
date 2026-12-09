@@ -4,13 +4,13 @@ import {
   SignInUrl,
   type ProviderAuthMethod,
   type ProviderInstanceId,
-} from "@t3tools/contracts";
-import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
-import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
+} from "@n1code/contracts";
+import { signalProcessGroup } from "@n1code/provider-core/server/processGroup";
+import * as ProviderAuthFlow from "@n1code/provider-core/server/providerAuthFlow";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import * as PtyAdapter from "@n1code/shared/PtyAdapter";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
+import { windowsSystem32Path } from "@n1code/shared/windowsSystem";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -82,9 +82,7 @@ function trimUrlTrailingPunctuation(candidate: string): string {
 function isStepMenuInformationalUrl(url: URL): boolean {
   const pathname = url.pathname.replace(/\/+$/u, "").toLowerCase();
   return (
-    pathname === "/step-plan" ||
-    pathname === "/interface-key" ||
-    pathname.startsWith("/interface-")
+    pathname === "/step-plan" || pathname === "/interface-key" || pathname.startsWith("/interface-")
   );
 }
 
@@ -294,9 +292,7 @@ export const makeStepAuth = Effect.fn("makeStepAuth")(function* (options: StepAu
         env,
       })
       .pipe(
-        Effect.mapError((cause) =>
-          failure("start", "Could not start Step Code sign-in.", cause),
-        ),
+        Effect.mapError((cause) => failure("start", "Could not start Step Code sign-in.", cause)),
       );
 
     let accumulated = "";
@@ -386,9 +382,7 @@ export const makeStepAuth = Effect.fn("makeStepAuth")(function* (options: StepAu
         }),
       )
       .pipe(
-        Effect.mapError((cause) =>
-          failure("start", "Could not start Step Code sign-in.", cause),
-        ),
+        Effect.mapError((cause) => failure("start", "Could not start Step Code sign-in.", cause)),
       );
 
     let childExited = false;
@@ -455,8 +449,7 @@ export const makeStepAuth = Effect.fn("makeStepAuth")(function* (options: StepAu
       accumulated = (accumulated + chunk).slice(-MAX_BUFFER_CHARS);
       const parsed = parseStepLoginInteraction(accumulated);
       if (parsed !== undefined) {
-        const key =
-          parsed.kind === "deviceCode" ? `${parsed.url}#${parsed.userCode}` : parsed.url;
+        const key = parsed.kind === "deviceCode" ? `${parsed.url}#${parsed.userCode}` : parsed.url;
         if (key !== lastInteractionKey) {
           lastInteractionKey = key;
           yield* publishInteraction(context, parsed);
@@ -564,12 +557,16 @@ export const makeStepAuth = Effect.fn("makeStepAuth")(function* (options: StepAu
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, pathService),
     );
-    const result = yield* runStepCliCommand(target, ["logout"], options.environment, options.cwd).pipe(
+    const result = yield* runStepCliCommand(
+      target,
+      ["logout"],
+      options.environment,
+      options.cwd,
+    ).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.timeoutOrElse({
         duration: STEP_LOGOUT_TIMEOUT,
-        orElse: () =>
-          Effect.fail(failure("logout", "Step Code sign-out timed out. Try again.")),
+        orElse: () => Effect.fail(failure("logout", "Step Code sign-out timed out. Try again.")),
       }),
       Effect.mapError((cause) =>
         isSetupError(cause)

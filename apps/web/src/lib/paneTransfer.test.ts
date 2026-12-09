@@ -1,5 +1,9 @@
-import { scopedProjectKey, scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  scopedProjectKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@n1code/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@n1code/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
@@ -65,8 +69,16 @@ describe("pane transfer state & non-replacing grid placement", () => {
     // Fill a 2-column × 2-row grid completely (4 panes at maxColumns = 2)
     let state = createEmptyGridState();
     state = openInSplitGrid(state, t1, t2, { maxColumns: 2 }).state;
-    state = openInSplitGrid(state, t1, t3, { maxColumns: 2, placement: "below", focusedPaneIndex: 0 }).state;
-    state = openInSplitGrid(state, t1, t4, { maxColumns: 2, placement: "below", focusedPaneIndex: 2 }).state;
+    state = openInSplitGrid(state, t1, t3, {
+      maxColumns: 2,
+      placement: "below",
+      focusedPaneIndex: 0,
+    }).state;
+    state = openInSplitGrid(state, t1, t4, {
+      maxColumns: 2,
+      placement: "below",
+      focusedPaneIndex: 2,
+    }).state;
 
     const fullResult = openInSplitGridForTransfer(state, t1, t5, {
       maxColumns: 2,
@@ -98,7 +110,11 @@ describe("pane transfer state & non-replacing grid placement", () => {
     });
     expect(placedRow1.status).toBe("inserted");
     if (placedRow1.status !== "inserted") return;
-    expect(placedRow1.state.extraPanes.find((p) => p.target.kind === "server" && p.target.threadRef.threadId === ThreadId.make("t-3"))?.pos).toEqual({
+    expect(
+      placedRow1.state.extraPanes.find(
+        (p) => p.target.kind === "server" && p.target.threadRef.threadId === ThreadId.make("t-3"),
+      )?.pos,
+    ).toEqual({
       col: 1,
       row: 1,
     });
@@ -182,9 +198,9 @@ describe("pane transfer state & non-replacing grid placement", () => {
     expect(useComposerDraftStore.getState().draftsByThreadKey[draftId]?.prompt).toContain(
       "unsent prompt in source",
     );
-    expect(useComposerDraftStore.getState().draftsByThreadKey[draftId]?.files[0]?.uploadedAttachmentId).toBe(
-      "att-123",
-    );
+    expect(
+      useComposerDraftStore.getState().draftsByThreadKey[draftId]?.files[0]?.uploadedAttachmentId,
+    ).toBe("att-123");
     if (imported.ok) {
       imported.rollback();
     }

@@ -1,4 +1,4 @@
-import type { ScopedThreadRef, SnapShotSource } from "@t3tools/contracts";
+import type { ScopedThreadRef, SnapShotSource } from "@n1code/contracts";
 
 import type { DraftId } from "../composerDraftStore";
 

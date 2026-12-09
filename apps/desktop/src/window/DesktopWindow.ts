@@ -29,7 +29,7 @@ import {
   type TearOffHaloBeginOptions,
   type TearOffHaloUpdateOptions,
   DEFAULT_CLIENT_SETTINGS,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopClerk from "../app/DesktopClerk.ts";
@@ -250,7 +250,7 @@ export class DesktopWindow extends Context.Service<
     readonly setTearOffHalo: (options: TearOffHaloUpdateOptions) => Effect.Effect<void>;
     readonly endTearOffHalo: Effect.Effect<void>;
   }
->()("@t3tools/desktop/window/DesktopWindow") {}
+>()("@n1code/desktop/window/DesktopWindow") {}
 
 const { logInfo: logWindowInfo, logWarning: logWindowWarning } =
   makeComponentLogger("desktop-window");
@@ -536,9 +536,8 @@ export function resolveSecondaryWindowBounds(
       return { x: requested.x, y, width, height };
     }
     const salvageDisplay =
-      (referenceBounds !== null
-        ? displayMatching(referenceBounds, displayWorkAreas)
-        : undefined) ?? displayWorkAreas[0]!;
+      (referenceBounds !== null ? displayMatching(referenceBounds, displayWorkAreas) : undefined) ??
+      displayWorkAreas[0]!;
     const width = Math.max(
       minSize.width,
       Math.min(requested.width, Math.round(salvageDisplay.width)),
@@ -576,13 +575,15 @@ export function resolveSecondaryWindowBounds(
     minSize.height,
     Math.round(targetDisplay !== undefined ? Math.min(rawHeight, targetDisplay.height) : rawHeight),
   );
-  return cascadeWithinDisplay(width, height, referenceOnScreen ? referenceBounds : null, targetDisplay);
+  return cascadeWithinDisplay(
+    width,
+    height,
+    referenceOnScreen ? referenceBounds : null,
+    targetDisplay,
+  );
 }
 
-export function buildWindowApplicationUrl(
-  baseUrl: string,
-  options?: OpenNewWindowOptions,
-): string {
+export function buildWindowApplicationUrl(baseUrl: string, options?: OpenNewWindowOptions): string {
   const url = new URL(baseUrl);
   const popout = options?.popout === true;
   const collapseSidebar = options?.sidebarCollapsed ?? options?.collapseSidebar ?? popout;
@@ -796,7 +797,8 @@ export const make = Effect.gen(function* () {
       focusedWorkbenchWindow !== undefined && !focusedWorkbenchWindow.isDestroyed()
         ? Option.some(focusedWorkbenchWindow)
         : yield* targetAppWindow;
-    const activeWindow = Option.isSome(focused) && !focused.value.isDestroyed() ? focused.value : undefined;
+    const activeWindow =
+      Option.isSome(focused) && !focused.value.isDestroyed() ? focused.value : undefined;
     const reported = activeWindow ? splitViewMenuStateByWindow.get(activeWindow) : undefined;
     const isSecondaryWindow =
       reported?.isSecondaryWindow ??
@@ -821,37 +823,36 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  const exitMacosFullscreenSafely = Effect.fn("desktop.window.exitMacosFullscreenSafely")(function* (
-    window: Electron.BrowserWindow,
-    options?: { readonly conceal?: boolean },
-  ) {
-    if (window.isDestroyed() || !window.isFullScreen()) return;
-    if (environment.platform !== "darwin") {
+  const exitMacosFullscreenSafely = Effect.fn("desktop.window.exitMacosFullscreenSafely")(
+    function* (window: Electron.BrowserWindow, options?: { readonly conceal?: boolean }) {
+      if (window.isDestroyed() || !window.isFullScreen()) return;
+      if (environment.platform !== "darwin") {
+        window.setFullScreen(false);
+        return;
+      }
+      const leftFullscreen = yield* Deferred.make<void>();
+      const onLeave = () => {
+        Deferred.doneUnsafe(leftFullscreen, Exit.void);
+      };
+      window.once("leave-full-screen", onLeave);
+      window.once("closed", onLeave);
+      if (options?.conceal === true && typeof window.setOpacity === "function") {
+        window.setOpacity(0);
+      }
       window.setFullScreen(false);
-      return;
-    }
-    const leftFullscreen = yield* Deferred.make<void>();
-    const onLeave = () => {
-      Deferred.doneUnsafe(leftFullscreen, Exit.void);
-    };
-    window.once("leave-full-screen", onLeave);
-    window.once("closed", onLeave);
-    if (options?.conceal === true && typeof window.setOpacity === "function") {
-      window.setOpacity(0);
-    }
-    window.setFullScreen(false);
-    yield* Deferred.await(leftFullscreen).pipe(
-      Effect.timeoutOption("2 seconds"),
-      Effect.ensuring(
-        Effect.sync(() => {
-          if (typeof window.removeListener === "function") {
-            window.removeListener("leave-full-screen", onLeave);
-            window.removeListener("closed", onLeave);
-          }
-        }),
-      ),
-    );
-  });
+      yield* Deferred.await(leftFullscreen).pipe(
+        Effect.timeoutOption("2 seconds"),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (typeof window.removeListener === "function") {
+              window.removeListener("leave-full-screen", onLeave);
+              window.removeListener("closed", onLeave);
+            }
+          }),
+        ),
+      );
+    },
+  );
 
   const closeWindowSafely = Effect.fn("desktop.window.closeWindowSafely")(function* (
     window: Electron.BrowserWindow,
@@ -954,7 +955,10 @@ export const make = Effect.gen(function* () {
     if (isPrimary) {
       initialBounds = resolveInitialMainWindowBounds(persistedBounds, displayInfo.bounds);
       restoredPersistedBounds = persistedBounds !== null && initialBounds === persistedBounds;
-      if (persistedBounds !== null && initialBounds === DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE) {
+      if (
+        persistedBounds !== null &&
+        initialBounds === DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE
+      ) {
         yield* logWindowWarning("saved main window bounds could not be restored; using defaults");
       }
     } else {
@@ -1723,8 +1727,7 @@ export const make = Effect.gen(function* () {
       }
       return candidate;
     },
-    listLiveWindows: () =>
-      [...windowById.values()].filter((candidate) => !candidate.isDestroyed()),
+    listLiveWindows: () => [...windowById.values()].filter((candidate) => !candidate.isDestroyed()),
     getMainWindow: () => {
       const main = runSync(electronWindow.main.pipe(Effect.orElseSucceed(() => Option.none())));
       return Option.isSome(main) && !main.value.isDestroyed() ? main.value : undefined;
@@ -1782,11 +1785,7 @@ export const make = Effect.gen(function* () {
     },
     now: () => runSync(Clock.currentTimeMillis),
     scheduleTimeout: (ms, onTimeout) => {
-      const fiber = runFork(
-        Effect.sleep(ms).pipe(
-          Effect.andThen(Effect.sync(onTimeout)),
-        ),
-      );
+      const fiber = runFork(Effect.sleep(ms).pipe(Effect.andThen(Effect.sync(onTimeout))));
       return () => {
         void runFork(Fiber.interrupt(fiber));
       };
@@ -1985,12 +1984,12 @@ export const make = Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({ action });
       yield* dispatchRendererEvent(MENU_ACTION_CHANNEL, action, options);
     }),
-    dispatchSplitViewCommand: Effect.fn("desktop.window.dispatchSplitViewCommand")(function* (
-      command,
-    ) {
-      yield* Effect.annotateCurrentSpan({ command });
-      yield* dispatchRendererEvent(SPLIT_VIEW_COMMAND_CHANNEL, command, { reveal: true });
-    }),
+    dispatchSplitViewCommand: Effect.fn("desktop.window.dispatchSplitViewCommand")(
+      function* (command) {
+        yield* Effect.annotateCurrentSpan({ command });
+        yield* dispatchRendererEvent(SPLIT_VIEW_COMMAND_CHANNEL, command, { reveal: true });
+      },
+    ),
     dispatchSnapShotEvent: Effect.fn("desktop.window.dispatchSnapShotEvent")(function* (event) {
       yield* Effect.annotateCurrentSpan({
         event: event.type,
@@ -2024,10 +2023,7 @@ export const make = Effect.gen(function* () {
         syncWindowAppearance(window, titleBarOverlay, shouldUseDarkColors, environment.platform),
       );
     }).pipe(Effect.withSpan("desktop.window.syncAppearance")),
-    reportOpenThreads: Effect.fn("desktop.window.reportOpenThreads")(function (
-      window,
-      threadKeys,
-    ) {
+    reportOpenThreads: Effect.fn("desktop.window.reportOpenThreads")(function (window, threadKeys) {
       return Effect.sync(() => {
         if (window.isDestroyed()) {
           openThreadsByWindow.delete(window);
@@ -2043,89 +2039,83 @@ export const make = Effect.gen(function* () {
         openThreadsByWindow.set(window, normalized);
       });
     }),
-    reportSplitViewMenuState: Effect.fn("desktop.window.reportSplitViewMenuState")(function* (
-      window,
-      state,
-    ) {
-      if (window.isDestroyed()) {
-        splitViewMenuStateByWindow.delete(window);
-      } else {
-        splitViewMenuStateByWindow.set(window, state);
-      }
-      yield* notifySplitViewMenuStateListeners;
-    }),
+    reportSplitViewMenuState: Effect.fn("desktop.window.reportSplitViewMenuState")(
+      function* (window, state) {
+        if (window.isDestroyed()) {
+          splitViewMenuStateByWindow.delete(window);
+        } else {
+          splitViewMenuStateByWindow.set(window, state);
+        }
+        yield* notifySplitViewMenuStateListeners;
+      },
+    ),
     getEffectiveSplitViewMenuState: computeEffectiveSplitViewMenuState,
-    onSplitViewMenuStateChange: Effect.fn("desktop.window.onSplitViewMenuStateChange")(function (
-      listener,
-    ) {
-      return Effect.sync(() => {
-        splitViewMenuStateListeners.add(listener);
-        return () => {
-          splitViewMenuStateListeners.delete(listener);
-        };
-      });
-    }),
-    dockToMainWindow: Effect.fn("desktop.window.dockToMainWindow")(function* (
-      callerWindow,
-      options,
-    ) {
-      if (yield* Ref.get(desktopState.quitting)) return;
-      const main = yield* electronWindow.main;
-      let targetMain: Electron.BrowserWindow | undefined;
-      if (
-        Option.isSome(main) &&
-        !main.value.isDestroyed() &&
-        main.value !== callerWindow
-      ) {
-        targetMain = main.value;
-      } else {
-        const allAppWindows = yield* ElectronWindow.listAppWindows(electronWindow);
-        targetMain = allAppWindows.find(
-          (candidate) => candidate !== callerWindow && !candidate.isDestroyed(),
-        );
-      }
-      if (targetMain === undefined) {
-        const createdMain = yield* createWindow({
-          isPrimary: true,
-          openOptions: {
-            routePath: options.routePath,
-            ...(options.threadKey !== undefined ? { threadKey: options.threadKey } : {}),
-          },
-        }).pipe(
-          Effect.catch((error) =>
-            logWindowWarning("failed to create primary window when docking popout", {
-              message: error.message,
-            }).pipe(Effect.as(Option.none<Electron.BrowserWindow>())),
-          ),
-        );
-        if (Option.isNone(createdMain) || createdMain.value.isDestroyed()) {
+    onSplitViewMenuStateChange: Effect.fn("desktop.window.onSplitViewMenuStateChange")(
+      function (listener) {
+        return Effect.sync(() => {
+          splitViewMenuStateListeners.add(listener);
+          return () => {
+            splitViewMenuStateListeners.delete(listener);
+          };
+        });
+      },
+    ),
+    dockToMainWindow: Effect.fn("desktop.window.dockToMainWindow")(
+      function* (callerWindow, options) {
+        if (yield* Ref.get(desktopState.quitting)) return;
+        const main = yield* electronWindow.main;
+        let targetMain: Electron.BrowserWindow | undefined;
+        if (Option.isSome(main) && !main.value.isDestroyed() && main.value !== callerWindow) {
+          targetMain = main.value;
+        } else {
+          const allAppWindows = yield* ElectronWindow.listAppWindows(electronWindow);
+          targetMain = allAppWindows.find(
+            (candidate) => candidate !== callerWindow && !candidate.isDestroyed(),
+          );
+        }
+        if (targetMain === undefined) {
+          const createdMain = yield* createWindow({
+            isPrimary: true,
+            openOptions: {
+              routePath: options.routePath,
+              ...(options.threadKey !== undefined ? { threadKey: options.threadKey } : {}),
+            },
+          }).pipe(
+            Effect.catch((error) =>
+              logWindowWarning("failed to create primary window when docking popout", {
+                message: error.message,
+              }).pipe(Effect.as(Option.none<Electron.BrowserWindow>())),
+            ),
+          );
+          if (Option.isNone(createdMain) || createdMain.value.isDestroyed()) {
+            return;
+          }
+          const trimmedThreadKey = options.threadKey?.trim();
+          if (trimmedThreadKey && trimmedThreadKey.length > 0) {
+            openThreadsByWindow.set(createdMain.value, new Set([trimmedThreadKey]));
+          }
+          yield* revealMain(createdMain.value);
+          yield* closeWindowSafely(callerWindow);
           return;
         }
-        const trimmedThreadKey = options.threadKey?.trim();
-        if (trimmedThreadKey && trimmedThreadKey.length > 0) {
-          openThreadsByWindow.set(createdMain.value, new Set([trimmedThreadKey]));
+        const payload: DockToMainWindowOptions = {
+          routePath: options.routePath,
+          ...(options.threadKey !== undefined ? { threadKey: options.threadKey } : {}),
+        };
+        const sendDockPayload = () => {
+          if (!targetMain.isDestroyed()) {
+            targetMain.webContents.send(DOCK_THREAD_FROM_POPOUT_CHANNEL, payload);
+          }
+        };
+        if (targetMain.webContents.isLoadingMainFrame()) {
+          targetMain.webContents.once("did-finish-load", sendDockPayload);
+        } else {
+          sendDockPayload();
         }
-        yield* revealMain(createdMain.value);
+        yield* revealMain(targetMain);
         yield* closeWindowSafely(callerWindow);
-        return;
-      }
-      const payload: DockToMainWindowOptions = {
-        routePath: options.routePath,
-        ...(options.threadKey !== undefined ? { threadKey: options.threadKey } : {}),
-      };
-      const sendDockPayload = () => {
-        if (!targetMain.isDestroyed()) {
-          targetMain.webContents.send(DOCK_THREAD_FROM_POPOUT_CHANNEL, payload);
-        }
-      };
-      if (targetMain.webContents.isLoadingMainFrame()) {
-        targetMain.webContents.once("did-finish-load", sendDockPayload);
-      } else {
-        sendDockPayload();
-      }
-      yield* revealMain(targetMain);
-      yield* closeWindowSafely(callerWindow);
-    }),
+      },
+    ),
     getWindowIdentity: Effect.fn("desktop.window.getWindowIdentity")(function* (window) {
       const main = yield* electronWindow.main;
       const windowId = ensureRuntimeWindowId(window);
@@ -2149,50 +2139,49 @@ export const make = Effect.gen(function* () {
         paneTransferCoordinator.startTransfer(callerWindow, request),
       );
     }),
-    acknowledgePaneTransfer: Effect.fn("desktop.window.acknowledgePaneTransfer")(function* (
-      senderWindow,
-      ack,
-    ) {
-      return yield* Effect.promise(() =>
-        paneTransferCoordinator.acknowledgeTransfer(senderWindow, ack),
-      );
-    }),
-    claimPendingPaneTransfers: Effect.fn("desktop.window.claimPendingPaneTransfers")(function (
-      window,
-    ) {
-      return Effect.sync(() => paneTransferCoordinator.claimPendingDeliveries(window));
-    }),
-    resetWindowPosition: Effect.fn("desktop.window.resetWindowPosition")(function* (
-      explicitWindow,
-    ) {
-      const candidate =
-        explicitWindow !== undefined && !explicitWindow.isDestroyed()
-          ? Option.some(explicitWindow)
-          : yield* targetAppWindow;
-      if (Option.isNone(candidate) || candidate.value.isDestroyed()) return;
-      const window = candidate.value;
-      if (window.isFullScreen()) {
-        yield* exitMacosFullscreenSafely(window, { conceal: false });
-      }
-      if (window.isDestroyed()) return;
-      if (window.isMinimized()) {
-        window.restore();
-      }
-      if (window.isMaximized() && typeof window.unmaximize === "function") {
-        window.unmaximize();
-      }
-      const defaultSize = popoutWindows.has(window)
-        ? DEFAULT_POPOUT_WINDOW_SIZE
-        : DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE;
-      const workArea = readCursorDisplayWorkArea();
-      if (workArea !== undefined && typeof window.setBounds === "function") {
-        window.setBounds(resolveCenteredWindowBounds(defaultSize, workArea));
-      }
-      if (environment.platform === "darwin") {
-        syncMacosWindowButtons(window);
-      }
-      yield* revealMain(window);
-    }),
+    acknowledgePaneTransfer: Effect.fn("desktop.window.acknowledgePaneTransfer")(
+      function* (senderWindow, ack) {
+        return yield* Effect.promise(() =>
+          paneTransferCoordinator.acknowledgeTransfer(senderWindow, ack),
+        );
+      },
+    ),
+    claimPendingPaneTransfers: Effect.fn("desktop.window.claimPendingPaneTransfers")(
+      function (window) {
+        return Effect.sync(() => paneTransferCoordinator.claimPendingDeliveries(window));
+      },
+    ),
+    resetWindowPosition: Effect.fn("desktop.window.resetWindowPosition")(
+      function* (explicitWindow) {
+        const candidate =
+          explicitWindow !== undefined && !explicitWindow.isDestroyed()
+            ? Option.some(explicitWindow)
+            : yield* targetAppWindow;
+        if (Option.isNone(candidate) || candidate.value.isDestroyed()) return;
+        const window = candidate.value;
+        if (window.isFullScreen()) {
+          yield* exitMacosFullscreenSafely(window, { conceal: false });
+        }
+        if (window.isDestroyed()) return;
+        if (window.isMinimized()) {
+          window.restore();
+        }
+        if (window.isMaximized() && typeof window.unmaximize === "function") {
+          window.unmaximize();
+        }
+        const defaultSize = popoutWindows.has(window)
+          ? DEFAULT_POPOUT_WINDOW_SIZE
+          : DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE;
+        const workArea = readCursorDisplayWorkArea();
+        if (workArea !== undefined && typeof window.setBounds === "function") {
+          window.setBounds(resolveCenteredWindowBounds(defaultSize, workArea));
+        }
+        if (environment.platform === "darwin") {
+          syncMacosWindowButtons(window);
+        }
+        yield* revealMain(window);
+      },
+    ),
     closeWindowSafely,
     beginTearOffHalo: tearOffHalo.begin,
     setTearOffHalo: tearOffHalo.update,

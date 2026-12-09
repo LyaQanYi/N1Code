@@ -1,12 +1,12 @@
-import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
+import { PrimaryConnectionTarget } from "@n1code/client-runtime/connection";
+import { createEnvironmentThreadShellAtoms } from "@n1code/client-runtime/state/threads";
 import {
   applyShellStreamEvent,
   createEnvironmentSnapshotAtom,
   EMPTY_SHELL_STATE,
   type EnvironmentShellState,
   type EnvironmentShellStatus,
-} from "@t3tools/client-runtime/state/shell";
+} from "@n1code/client-runtime/state/shell";
 import { makeThreadProjectionFixture } from "./test-fixtures";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -15,8 +15,8 @@ import {
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
-import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
+} from "@n1code/client-runtime/environment";
+import { DEFAULT_UNIFIED_SETTINGS } from "@n1code/contracts/settings";
 import {
   defaultInstanceIdForDriver,
   DEFAULT_MODEL_BY_PROVIDER,
@@ -34,8 +34,8 @@ import {
   type ProviderOptionSelection,
   type ScopedThreadRef,
   type ServerProvider,
-} from "@t3tools/contracts";
-import { createModelSelection } from "@t3tools/shared/model";
+} from "@n1code/contracts";
+import { createModelSelection } from "@n1code/shared/model";
 
 const CODEX_INSTANCE = ProviderInstanceId.make("codex");
 const CLAUDE_AGENT_INSTANCE = ProviderInstanceId.make("claudeAgent");
@@ -85,7 +85,7 @@ import {
   environmentContextRecord,
   terminalContextReference,
 } from "./lib/composerContextRecords";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { threadContextRecord } from "@n1code/shared/composerContextReferences";
 import { formatTerminalContextReference, type TerminalContextDraft } from "./lib/terminalContext";
 import { createDeferredStorage } from "./lib/storage";
 
@@ -1829,12 +1829,12 @@ describe("composerDraftStore session-scoped ultracode sticky options", () => {
     );
 
     const next = useComposerDraftStore.getState();
-    expect(next.draftsByThreadKey[draftId]?.modelSelectionByProvider[claudeInstance]?.options).toEqual(
-      [
-        { id: "effort", value: "high" },
-        { id: "ultracode", value: true },
-      ],
-    );
+    expect(
+      next.draftsByThreadKey[draftId]?.modelSelectionByProvider[claudeInstance]?.options,
+    ).toEqual([
+      { id: "effort", value: "high" },
+      { id: "ultracode", value: true },
+    ]);
     expect(next.stickyModelSelectionByProvider[claudeInstance]?.options).toEqual([
       { id: "effort", value: "high" },
     ]);

@@ -134,7 +134,7 @@ export class HandoffGit extends Context.Service<
       HandoffGitError
     >;
   }
->()("t3/peer/handoff/HandoffGit") {}
+>()("n1code/peer/handoff/HandoffGit") {}
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: "N1 Code",

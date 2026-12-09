@@ -1,4 +1,4 @@
-import { createAuthEnvironmentAtoms } from "@t3tools/client-runtime/state/auth";
+import { createAuthEnvironmentAtoms } from "@n1code/client-runtime/state/auth";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 

@@ -1,5 +1,5 @@
-import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t3tools/contracts";
-import { clampPercent, makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@n1code/contracts";
+import { clampPercent, makeUsageLimits } from "@n1code/provider-core/server/usageLimits";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -153,7 +153,11 @@ export const readMinimaxStoredOAuthCredential = Effect.fn(
   "MinimaxUsageLimits.readStoredOAuthCredential",
 )(function* (
   dataDir: string,
-): Effect.fn.Return<MinimaxStoredOAuthCredential | undefined, never, FileSystem.FileSystem | Path.Path> {
+): Effect.fn.Return<
+  MinimaxStoredOAuthCredential | undefined,
+  never,
+  FileSystem.FileSystem | Path.Path
+> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const nowMs = yield* Clock.currentTimeMillis;
@@ -167,7 +171,10 @@ export const readMinimaxStoredOAuthCredential = Effect.fn(
     const stateText = yield* fs
       .readFileString(stateJsonPath)
       .pipe(Effect.orElseSucceed(() => undefined));
-    const state = stateText !== undefined ? asRecord(Option.getOrUndefined(decodeUnknownJson(stateText))) : undefined;
+    const state =
+      stateText !== undefined
+        ? asRecord(Option.getOrUndefined(decodeUnknownJson(stateText)))
+        : undefined;
     if (state !== undefined && asNonEmptyString(state["status"]) === "anonymous") {
       continue;
     }
@@ -221,9 +228,7 @@ const fetchRemainsForRegion = Effect.fn("MinimaxUsageLimits.fetchRemainsForRegio
     HttpClientRequest.setHeader("Authorization", `Bearer ${accessToken}`),
   );
   const response = yield* httpClient.execute(request).pipe(
-    Effect.flatMap((res) =>
-      res.status >= 200 && res.status < 300 ? res.json : Effect.undefined,
-    ),
+    Effect.flatMap((res) => (res.status >= 200 && res.status < 300 ? res.json : Effect.undefined)),
     Effect.timeoutOption(MINIMAX_QUOTA_TIMEOUT),
     Effect.orElseSucceed(() => Option.none<unknown>()),
   );

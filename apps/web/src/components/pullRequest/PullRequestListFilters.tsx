@@ -10,7 +10,7 @@ import type {
   PullRequestListFilters,
   PullRequestListState,
   SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import {
   CircleCheckIcon,
   CircleDashedIcon,

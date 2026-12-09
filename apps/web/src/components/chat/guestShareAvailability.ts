@@ -1,5 +1,5 @@
-import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { managedCapabilityDenial } from "@n1code/client-runtime/contract-labels";
+import type { EnvironmentId } from "@n1code/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentPresentations } from "~/state/presentation";

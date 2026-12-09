@@ -1,4 +1,4 @@
-import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
+import type { EnvironmentIssueEntry } from "@n1code/client-runtime/issue-list";
 import { useGT, plural, part } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";

@@ -1,11 +1,11 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { AuthFilesystemWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import { thrownErrorMessage } from "@n1code/client-runtime/errors";
+import { AuthFilesystemWriteScope, type EnvironmentId } from "@n1code/contracts";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@n1code/client-runtime/state/runtime";
 import { msg } from "gt-react";
 import { useEffect } from "react";
 

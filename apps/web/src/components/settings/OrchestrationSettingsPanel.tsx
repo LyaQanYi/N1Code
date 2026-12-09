@@ -6,7 +6,7 @@ import {
   type GitCollectAndMergeStrategy,
   type OrchestrationMode,
   type ServerProvider,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { CheckCircle2Icon, ShieldCheckIcon } from "lucide-react";

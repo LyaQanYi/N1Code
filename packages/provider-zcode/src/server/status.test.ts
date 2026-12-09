@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@n1code/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -111,7 +111,10 @@ function makeFakeAppServerHandle(options?: {
           if (method === "runtime/capabilities") {
             yield* push({ id, result: { independentPlanState: true } });
           } else if (method === "provider/updateAccountConfig") {
-            yield* push({ id, result: { receivedRevision: "r1", providerCount: 1, status: "received" } });
+            yield* push({
+              id,
+              result: { receivedRevision: "r1", providerCount: 1, status: "received" },
+            });
           } else if (method === "workspace/readPresentation") {
             yield* push({
               id,
@@ -171,7 +174,12 @@ function makeFakeAppServerHandle(options?: {
                       },
                     ],
                   },
-                  thoughtLevel: { enabled: true, current: "max", defaultLevel: "max", available: [] },
+                  thoughtLevel: {
+                    enabled: true,
+                    current: "max",
+                    defaultLevel: "max",
+                    available: [],
+                  },
                   mode: { current: "build" },
                 },
                 projection: {
@@ -195,7 +203,8 @@ function makeFakeAppServerHandle(options?: {
             yield* push({
               id,
               result: {
-                text: options?.generatedText ?? JSON.stringify({ title: "Generated via app-server" }),
+                text:
+                  options?.generatedText ?? JSON.stringify({ title: "Generated via app-server" }),
                 finishReason: "stop",
               },
             });
@@ -310,7 +319,9 @@ describe("ZCode provider status probe", () => {
           return Effect.succeed(
             processHandle({
               stdout: JSON.stringify({
-                commands: [{ name: "site-deploy", description: "Deploy site", argumentHint: "[id]" }],
+                commands: [
+                  { name: "site-deploy", description: "Deploy site", argumentHint: "[id]" },
+                ],
               }),
             }),
           );
@@ -319,7 +330,14 @@ describe("ZCode provider status probe", () => {
           return Effect.succeed(
             processHandle({
               stdout: JSON.stringify({
-                skills: [{ name: "site-deploy", description: "Deploy skill", scope: "user", path: "/tmp/s.md" }],
+                skills: [
+                  {
+                    name: "site-deploy",
+                    description: "Deploy skill",
+                    scope: "user",
+                    path: "/tmp/s.md",
+                  },
+                ],
               }),
             }),
           );
@@ -337,8 +355,20 @@ describe("ZCode provider status probe", () => {
                 success: true,
                 data: {
                   limits: [
-                    { type: "TOKENS_LIMIT", unit: 3, number: 5, percentage: 15, nextResetTime: 1796731200000 },
-                    { type: "TOKENS_LIMIT", unit: 6, number: 1, percentage: 35, nextResetTime: 1797152648121 },
+                    {
+                      type: "TOKENS_LIMIT",
+                      unit: 3,
+                      number: 5,
+                      percentage: 15,
+                      nextResetTime: 1796731200000,
+                    },
+                    {
+                      type: "TOKENS_LIMIT",
+                      unit: 6,
+                      number: 1,
+                      percentage: 35,
+                      nextResetTime: 1797152648121,
+                    },
                   ],
                 },
               }),
@@ -429,146 +459,149 @@ describe("ZCode provider status probe", () => {
 });
 
 describe("makeZcodeTextGeneration", () => {
-  it.effect("uses workspace/generateText with API key auth and falls back to --prompt --json for OAuth", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "n1-zcode-textgen-" });
+  it.effect(
+    "uses workspace/generateText with API key auth and falls back to --prompt --json for OAuth",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "n1-zcode-textgen-" });
 
-      let seenGenerateParams: unknown;
-      let nextAppServerText = JSON.stringify({ title: "Fix ZCode protocol framing" });
-      const apiKeySpawner = ChildProcessSpawner.make((command) => {
-        const args = ChildProcess.isStandardCommand(command) ? command.args : [];
-        if (args.includes("app-server")) {
-          return makeFakeAppServerHandle({
-            generatedText: nextAppServerText,
-            onGenerateText: (params) => {
-              seenGenerateParams = params;
-            },
-          });
-        }
-        return Effect.die(`Unexpected command: ${args.join(" ")}`);
-      });
+        let seenGenerateParams: unknown;
+        let nextAppServerText = JSON.stringify({ title: "Fix ZCode protocol framing" });
+        const apiKeySpawner = ChildProcessSpawner.make((command) => {
+          const args = ChildProcess.isStandardCommand(command) ? command.args : [];
+          if (args.includes("app-server")) {
+            return makeFakeAppServerHandle({
+              generatedText: nextAppServerText,
+              onGenerateText: (params) => {
+                seenGenerateParams = params;
+              },
+            });
+          }
+          return Effect.die(`Unexpected command: ${args.join(" ")}`);
+        });
 
-      const modelSelection = {
-        instanceId: ProviderInstanceId.make("zcode"),
-        model: "GLM-5.3-Flash",
-        options: [{ id: "reasoningEffort", value: "low" }],
-      };
-
-      const apiTextGen = yield* makeZcodeTextGeneration(
-        BASE_SETTINGS,
-        { HOME: home, BIGMODEL_API_KEY: "test-bm-key" },
-        home,
-      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, apiKeySpawner));
-
-      const title = yield* apiTextGen.generateThreadTitle({
-        cwd: home,
-        message: "Fix ZCode protocol framing",
-        modelSelection,
-      });
-      assert.equal(title.title, "Fix ZCode protocol framing");
-      const genParams = seenGenerateParams as {
-        readonly selection?: {
-          readonly modelId?: string;
-          readonly options?: { readonly reasoningLevel?: string };
+        const modelSelection = {
+          instanceId: ProviderInstanceId.make("zcode"),
+          model: "GLM-5.3-Flash",
+          options: [{ id: "reasoningEffort", value: "low" }],
         };
-      };
-      assert.equal(genParams.selection?.modelId, "GLM-5.3-Flash");
-      assert.equal(genParams.selection?.options?.reasoningLevel, "low");
 
-      nextAppServerText = JSON.stringify({ subject: "Add ZCode provider.", body: "Details." });
-      const commit = yield* apiTextGen.generateCommitMessage({
-        cwd: home,
-        branch: "feat/zcode",
-        stagedSummary: "1 file",
-        stagedPatch: "+code",
-        modelSelection,
-      });
-      assert.equal(commit.subject, "Add ZCode provider");
+        const apiTextGen = yield* makeZcodeTextGeneration(
+          BASE_SETTINGS,
+          { HOME: home, BIGMODEL_API_KEY: "test-bm-key" },
+          home,
+        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, apiKeySpawner));
 
-      nextAppServerText = JSON.stringify({ title: "Add ZCode support", body: "PR body" });
-      const pr = yield* apiTextGen.generatePrContent({
-        cwd: home,
-        baseBranch: "main",
-        headBranch: "feat/zcode",
-        commitSummary: "Add ZCode",
-        diffSummary: "1 file",
-        diffPatch: "+code",
-        modelSelection,
-      });
-      assert.equal(pr.title, "Add ZCode support");
-
-      nextAppServerText = JSON.stringify({ branch: "feat/zcode-provider" });
-      const branch = yield* apiTextGen.generateBranchName({
-        cwd: home,
-        message: "Add ZCode provider",
-        modelSelection,
-      });
-      assert.equal(branch.branch, "feat/zcode-provider");
-
-      nextAppServerText = JSON.stringify({ transcription: "Cleaned transcript." });
-      const transcript = yield* apiTextGen.generateTranscriptionPostProcessing({
-        cwd: home,
-        prompt: "raw transcript",
-        modelSelection,
-      });
-      assert.equal(transcript.transcription, "Cleaned transcript.");
-
-      const reviewExit = yield* apiTextGen
-        .generateReviewGuide({
+        const title = yield* apiTextGen.generateThreadTitle({
           cwd: home,
-          projectCwd: home,
-          number: 1,
-          title: "PR",
-          description: "Desc",
-          baseBranch: "main",
-          baseCommit: "abc",
-          settledReview: "",
+          message: "Fix ZCode protocol framing",
           modelSelection,
-        })
-        .pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(reviewExit));
+        });
+        assert.equal(title.title, "Fix ZCode protocol framing");
+        const genParams = seenGenerateParams as {
+          readonly selection?: {
+            readonly modelId?: string;
+            readonly options?: { readonly reasoningLevel?: string };
+          };
+        };
+        assert.equal(genParams.selection?.modelId, "GLM-5.3-Flash");
+        assert.equal(genParams.selection?.options?.reasoningLevel, "low");
 
-      // OAuth-only mode falls back to `zcode --prompt ... --json --mode plan`.
-      const v2Dir = path.join(home, ".zcode", "v2");
-      yield* fs.makeDirectory(v2Dir, { recursive: true });
-      yield* fs.writeFileString(
-        path.join(v2Dir, "credentials.json"),
-        JSON.stringify({ "oauth:active_provider": "enc:v2:os:mock" }),
-      );
+        nextAppServerText = JSON.stringify({ subject: "Add ZCode provider.", body: "Details." });
+        const commit = yield* apiTextGen.generateCommitMessage({
+          cwd: home,
+          branch: "feat/zcode",
+          stagedSummary: "1 file",
+          stagedPatch: "+code",
+          modelSelection,
+        });
+        assert.equal(commit.subject, "Add ZCode provider");
 
-      let seenCliArgs: ReadonlyArray<string> = [];
-      const cliSpawner = ChildProcessSpawner.make((command) => {
-        if (!ChildProcess.isStandardCommand(command)) return Effect.die("Expected standard command");
-        seenCliArgs = command.args.map((arg) => (typeof arg === "string" ? arg : String(arg)));
-        return Effect.succeed(
-          processHandle({
-            stdout: JSON.stringify({
-              sessionId: "sess-cli-1",
-              turnId: "turn-1",
-              response: JSON.stringify({ title: "CLI fallback title" }),
-            }),
-          }),
+        nextAppServerText = JSON.stringify({ title: "Add ZCode support", body: "PR body" });
+        const pr = yield* apiTextGen.generatePrContent({
+          cwd: home,
+          baseBranch: "main",
+          headBranch: "feat/zcode",
+          commitSummary: "Add ZCode",
+          diffSummary: "1 file",
+          diffPatch: "+code",
+          modelSelection,
+        });
+        assert.equal(pr.title, "Add ZCode support");
+
+        nextAppServerText = JSON.stringify({ branch: "feat/zcode-provider" });
+        const branch = yield* apiTextGen.generateBranchName({
+          cwd: home,
+          message: "Add ZCode provider",
+          modelSelection,
+        });
+        assert.equal(branch.branch, "feat/zcode-provider");
+
+        nextAppServerText = JSON.stringify({ transcription: "Cleaned transcript." });
+        const transcript = yield* apiTextGen.generateTranscriptionPostProcessing({
+          cwd: home,
+          prompt: "raw transcript",
+          modelSelection,
+        });
+        assert.equal(transcript.transcription, "Cleaned transcript.");
+
+        const reviewExit = yield* apiTextGen
+          .generateReviewGuide({
+            cwd: home,
+            projectCwd: home,
+            number: 1,
+            title: "PR",
+            description: "Desc",
+            baseBranch: "main",
+            baseCommit: "abc",
+            settledReview: "",
+            modelSelection,
+          })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(reviewExit));
+
+        // OAuth-only mode falls back to `zcode --prompt ... --json --mode plan`.
+        const v2Dir = path.join(home, ".zcode", "v2");
+        yield* fs.makeDirectory(v2Dir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(v2Dir, "credentials.json"),
+          JSON.stringify({ "oauth:active_provider": "enc:v2:os:mock" }),
         );
-      });
 
-      const oauthTextGen = yield* makeZcodeTextGeneration(
-        BASE_SETTINGS,
-        { HOME: home },
-        home,
-      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, cliSpawner));
+        let seenCliArgs: ReadonlyArray<string> = [];
+        const cliSpawner = ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command))
+            return Effect.die("Expected standard command");
+          seenCliArgs = command.args.map((arg) => (typeof arg === "string" ? arg : String(arg)));
+          return Effect.succeed(
+            processHandle({
+              stdout: JSON.stringify({
+                sessionId: "sess-cli-1",
+                turnId: "turn-1",
+                response: JSON.stringify({ title: "CLI fallback title" }),
+              }),
+            }),
+          );
+        });
 
-      const fallbackTitle = yield* oauthTextGen.generateThreadTitle({
-        cwd: home,
-        message: "CLI fallback",
-        modelSelection,
-      });
-      assert.equal(fallbackTitle.title, "CLI fallback title");
-      assert.include(seenCliArgs, "--prompt");
-      assert.include(seenCliArgs, "--json");
-      assert.include(seenCliArgs, "--mode");
-      assert.include(seenCliArgs, "plan");
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+        const oauthTextGen = yield* makeZcodeTextGeneration(
+          BASE_SETTINGS,
+          { HOME: home },
+          home,
+        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, cliSpawner));
+
+        const fallbackTitle = yield* oauthTextGen.generateThreadTitle({
+          cwd: home,
+          message: "CLI fallback",
+          modelSelection,
+        });
+        assert.equal(fallbackTitle.title, "CLI fallback title");
+        assert.include(seenCliArgs, "--prompt");
+        assert.include(seenCliArgs, "--json");
+        assert.include(seenCliArgs, "--mode");
+        assert.include(seenCliArgs, "plan");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

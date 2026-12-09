@@ -2,15 +2,15 @@ import {
   ProviderSetupError,
   type ProviderDriverKind,
   type ServerProvider,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import type {
   ProviderContinuationIdentity,
   ProviderDriver,
   ProviderInstance,
-} from "@t3tools/provider-core/server/driver";
-import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
+} from "@n1code/provider-core/server/driver";
+import { ProviderDriverError } from "@n1code/provider-core/server/errors";
+import { mergeProviderInstanceEnvironment } from "@n1code/provider-core/server/instanceEnvironment";
+import { withInstanceIdentity } from "@n1code/provider-core/server/instanceIdentity";
 import {
   homebrewOwnershipFromCommandPath,
   isNixStoreCommandPath,
@@ -21,19 +21,19 @@ import {
   resolveMiseProviderMaintenance,
   resolveProviderMaintenanceCapabilitiesEffect,
   type ProviderMaintenanceCapabilitiesResolver,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+} from "@n1code/provider-core/server/maintenanceResolver";
+import { makeManagedServerProvider } from "@n1code/provider-core/server/managedProvider";
+import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
+import * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
+import * as ProviderHost from "@n1code/provider-core/server/ProviderHost";
+import * as ProviderLatestVersions from "@n1code/provider-core/server/ProviderLatestVersions";
 import {
   haveProviderSnapshotSettingsChanged,
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
-} from "@t3tools/provider-core/server/snapshotSettings";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { causeErrorTag } from "@t3tools/shared/observability";
+} from "@n1code/provider-core/server/snapshotSettings";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { causeErrorTag } from "@n1code/shared/observability";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -49,11 +49,7 @@ import {
   resolveKimiHomeDir,
   resolveKimiServerUrl,
 } from "../settings.ts";
-import {
-  KIMI_PROVIDER,
-  makeKimiAdapterV2,
-  type KimiAdapterV2DriverEnv,
-} from "./adapter.ts";
+import { KIMI_PROVIDER, makeKimiAdapterV2, type KimiAdapterV2DriverEnv } from "./adapter.ts";
 import { makeKimiAuth } from "./auth.ts";
 import {
   checkKimiProviderStatus,
@@ -197,9 +193,7 @@ export const KimiDriver: ProviderDriver<KimiSettings, KimiDriverEnv> = {
 
     const resolvedHomeDir = resolveKimiHomeDir(effectiveConfig, processEnvironment);
     const normalizedHomeDir =
-      resolvedHomeDir !== undefined
-        ? expandHomePath(resolvedHomeDir, homeDirectory)
-        : undefined;
+      resolvedHomeDir !== undefined ? expandHomePath(resolvedHomeDir, homeDirectory) : undefined;
     const resolvedServerUrl = resolveKimiServerUrl(effectiveConfig);
     const continuationIdentity = kimiContinuationIdentity({
       homeDir: normalizedHomeDir,
@@ -228,8 +222,7 @@ export const KimiDriver: ProviderDriver<KimiSettings, KimiDriverEnv> = {
     const probeCwd = pathService.join(host.paths.providerStatusCacheDir, "kimi-status-probe");
     const resolveMaintenance = yield* makeCachedProviderMaintenanceResolution(
       resolveProviderMaintenanceCapabilitiesEffect(KIMI_MAINTENANCE_RESOLVER, {
-        binaryPath:
-          resolvedServerUrl !== undefined ? null : resolveKimiBinaryPath(effectiveConfig),
+        binaryPath: resolvedServerUrl !== undefined ? null : resolveKimiBinaryPath(effectiveConfig),
         env: processEnvironment,
         npmCacheDir: pathService.join(host.paths.providerStatusCacheDir, "npm"),
       }).pipe(
@@ -336,7 +329,11 @@ export const KimiDriver: ProviderDriver<KimiSettings, KimiDriverEnv> = {
       snapshot: { ...snapshot, refreshUsage: Effect.void },
       snapshotForCwd: Effect.fn("KimiDriver.snapshotForCwd")(function* (workspaceCwd) {
         const machineSnapshot = yield* snapshot.getSnapshot;
-        if (!effectiveConfig.enabled || !machineSnapshot.installed || machineSnapshot.status === "error") {
+        if (
+          !effectiveConfig.enabled ||
+          !machineSnapshot.installed ||
+          machineSnapshot.status === "error"
+        ) {
           return { ...machineSnapshot, slashCommandsPending: false as const };
         }
         const skills = yield* discoverKimiSkillsForCwd(

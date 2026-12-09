@@ -1,22 +1,22 @@
-import { filePreviewResponseSize, readFilePreviewSize } from "@t3tools/client-runtime/file-preview";
+import { filePreviewResponseSize, readFilePreviewSize } from "@n1code/client-runtime/file-preview";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
-import { errorDisplayMessage, Marked } from "@t3tools/client-runtime/errors";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { errorDisplayMessage, Marked } from "@n1code/client-runtime/errors";
+import { formatAttachmentSize } from "@n1code/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
   ARCHIVE_ENTRY_MAX_BYTES,
   ARCHIVE_MAX_BYTES,
   boundedZip,
-} from "@t3tools/client-runtime/zip/bounded-zip";
-import { isZipError } from "@t3tools/client-runtime/zip/error";
-import { zipErrorText } from "@t3tools/client-runtime/zip/error-messages";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+} from "@n1code/client-runtime/zip/bounded-zip";
+import { isZipError } from "@n1code/client-runtime/zip/error";
+import { zipErrorText } from "@n1code/client-runtime/zip/error-messages";
+import type { EnvironmentId } from "@n1code/contracts";
+import { filePreviewDelimiter, parseDelimitedPreview } from "@n1code/shared/delimitedPreview";
 import {
   decodeFilePreviewText,
   filePreviewKind,
   hostPreviewMimeTypeFromExtension,
-} from "@t3tools/shared/filePreview";
+} from "@n1code/shared/filePreview";
 import { LegendList } from "@legendapp/list/react-native";
 import * as Schema from "effect/Schema";
 import { fetch } from "expo/fetch";

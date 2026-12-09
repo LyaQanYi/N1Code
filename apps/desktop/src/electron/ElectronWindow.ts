@@ -2,7 +2,7 @@
 
 import * as NodePath from "node:path";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@n1code/shared/HostProcess";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -141,7 +141,7 @@ export class ElectronWindow extends Context.Service<
       ) => Effect.Effect<void, E, R>,
     ) => Effect.Effect<void, E, R>;
   }
->()("@t3tools/desktop/electron/ElectronWindow") {}
+>()("@n1code/desktop/electron/ElectronWindow") {}
 
 function readOptionalServiceMember<T extends object, K extends keyof T>(
   service: T,

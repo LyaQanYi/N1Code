@@ -1,9 +1,9 @@
-import type { AtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { AtomCommand } from "@n1code/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   EnvironmentAuthorizationError,
   EnvironmentId,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { assert, beforeEach, expect, it, vi } from "vite-plus/test";

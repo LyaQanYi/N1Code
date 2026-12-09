@@ -2,8 +2,8 @@ import {
   type ModelCapabilities,
   type ProviderOptionChoice,
   type ProviderOptionDescriptor,
-} from "@t3tools/contracts";
-import { createModelCapabilities } from "@t3tools/shared/model";
+} from "@n1code/contracts";
+import { createModelCapabilities } from "@n1code/shared/model";
 import * as Predicate from "effect/Predicate";
 
 const STEP_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -51,13 +51,11 @@ function thinkingDescriptor(
     id: "thinking",
     label: "Thinking",
     type: "select",
-    options: levels.map(
-      (level): ProviderOptionChoice => ({
-        id: level,
-        label: STEP_THINKING_LEVEL_LABELS[level],
-        ...(level === defaultLevel ? { isDefault: true } : {}),
-      }),
-    ),
+    options: levels.map((level): ProviderOptionChoice => ({
+      id: level,
+      label: STEP_THINKING_LEVEL_LABELS[level],
+      ...(level === defaultLevel ? { isDefault: true } : {}),
+    })),
   };
 }
 

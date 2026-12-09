@@ -2,12 +2,12 @@ import {
   ProviderSetupError,
   type ProviderAuthMethod,
   type ProviderInstanceId,
-} from "@t3tools/contracts";
-import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
-import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+} from "@n1code/contracts";
+import type * as AcpSessionRuntime from "@n1code/provider-acp/server/AcpSessionRuntime";
+import * as ProviderAuthFlow from "@n1code/provider-core/server/providerAuthFlow";
+import { signalProcessGroup } from "@n1code/provider-core/server/processGroup";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
 import * as EffectAcpErrors from "effect-acp/errors";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -165,33 +165,35 @@ interface CodebuddyBrowserHelper {
  * (including in remote/headless environments) while recording the URL to a temp file
  * as a fallback in case `_codebuddy.ai/authUrl` is not emitted.
  */
-const makeCodebuddyBrowserHelper = Effect.fn("CodebuddyAuth.makeBrowserHelper")(function* (): Effect.fn.Return<
-  CodebuddyBrowserHelper,
-  never,
-  FileSystem.FileSystem | Path.Path | Scope.Scope
-> {
-  const fs = yield* FileSystem.FileSystem;
-  const pathService = yield* Path.Path;
-  const platform = yield* HostProcess.Platform;
-  const tempDir = yield* fs
-    .makeTempDirectoryScoped({ prefix: "n1-codebuddy-browser-" })
-    .pipe(Effect.orDie);
-  const urlFilePath = pathService.join(tempDir, "auth-url.txt");
+const makeCodebuddyBrowserHelper = Effect.fn("CodebuddyAuth.makeBrowserHelper")(
+  function* (): Effect.fn.Return<
+    CodebuddyBrowserHelper,
+    never,
+    FileSystem.FileSystem | Path.Path | Scope.Scope
+  > {
+    const fs = yield* FileSystem.FileSystem;
+    const pathService = yield* Path.Path;
+    const platform = yield* HostProcess.Platform;
+    const tempDir = yield* fs
+      .makeTempDirectoryScoped({ prefix: "n1-codebuddy-browser-" })
+      .pipe(Effect.orDie);
+    const urlFilePath = pathService.join(tempDir, "auth-url.txt");
 
-  if (platform === "win32") {
-    const command = pathService.join(tempDir, "browser-helper.cmd");
-    const safeOut = urlFilePath.replaceAll("%", "%%");
-    const script = `@echo off\r\n>> "${safeOut}" echo %~1\r\nexit /b 0\r\n`;
-    yield* fs.writeFileString(command, script).pipe(Effect.orDie);
+    if (platform === "win32") {
+      const command = pathService.join(tempDir, "browser-helper.cmd");
+      const safeOut = urlFilePath.replaceAll("%", "%%");
+      const script = `@echo off\r\n>> "${safeOut}" echo %~1\r\nexit /b 0\r\n`;
+      yield* fs.writeFileString(command, script).pipe(Effect.orDie);
+      return { command, urlFilePath };
+    }
+
+    const command = pathService.join(tempDir, "browser-helper.sh");
+    const script = `#!/bin/sh\nprintf '%s\\n' "$1" >> ${escapePosixSingleQuotes(urlFilePath)}\nexit 0\n`;
+    yield* fs.writeFileString(command, script, { mode: 0o700 }).pipe(Effect.orDie);
+    yield* fs.chmod(command, 0o700).pipe(Effect.ignore);
     return { command, urlFilePath };
-  }
-
-  const command = pathService.join(tempDir, "browser-helper.sh");
-  const script = `#!/bin/sh\nprintf '%s\\n' "$1" >> ${escapePosixSingleQuotes(urlFilePath)}\nexit 0\n`;
-  yield* fs.writeFileString(command, script, { mode: 0o700 }).pipe(Effect.orDie);
-  yield* fs.chmod(command, 0o700).pipe(Effect.ignore);
-  return { command, urlFilePath };
-});
+  },
+);
 
 function safeAuthErrorDetail(fallback: string, cause: unknown): string {
   const unwrapped = Cause.isCause(cause) ? Cause.squash(cause) : cause;
@@ -517,7 +519,11 @@ export const makeCodebuddyAuth = Effect.fn("makeCodebuddyAuth")(function* (
       .initialize()
       .pipe(
         Effect.mapError((cause) =>
-          failure("start", safeAuthErrorDetail("Could not initialize CodeBuddy CLI.", cause), cause),
+          failure(
+            "start",
+            safeAuthErrorDetail("Could not initialize CodeBuddy CLI.", cause),
+            cause,
+          ),
         ),
       );
 
@@ -552,7 +558,8 @@ export const makeCodebuddyAuth = Effect.fn("makeCodebuddyAuth")(function* (
         `Remove ${CODEBUDDY_API_KEY_ENV_VAR} and ${CODEBUDDY_AUTH_TOKEN_ENV_VAR} from this provider's environment to disconnect it.`,
       );
     }
-    yield* options.runLogout ??
+    yield* (
+      options.runLogout ??
       runCodebuddySdkLogout({
         instanceId: options.instanceId,
         settings: options.settings,
@@ -563,7 +570,8 @@ export const makeCodebuddyAuth = Effect.fn("makeCodebuddyAuth")(function* (
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, pathService),
-      );
+      )
+    );
     yield* options.onChanged(false);
     return "Signed out of CodeBuddy.";
   });

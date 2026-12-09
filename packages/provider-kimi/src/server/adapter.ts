@@ -23,39 +23,39 @@ import {
   type ProviderTurnId,
   type RuntimeRequestId,
   type ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
-} from "@t3tools/provider-core/server/adapterDriver";
+} from "@n1code/provider-core/server/adapterDriver";
 import {
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
-} from "@t3tools/provider-core/server/attachmentPrompt";
+} from "@n1code/provider-core/server/attachmentPrompt";
 import {
   makeProviderFailure,
   makeProviderFailureTurnItem,
   makeProviderRetryTurnItem,
-} from "@t3tools/provider-core/server/failure";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import { subagentThreadTitle } from "@t3tools/provider-core/server/subagentProjection";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+} from "@n1code/provider-core/server/failure";
+import * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
+import { mergeProviderInstanceEnvironment } from "@n1code/provider-core/server/instanceEnvironment";
+import * as McpProviderSession from "@n1code/provider-core/server/mcpSession";
+import * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
+import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
+import * as ProviderAdapter from "@n1code/provider-core/server/ProviderAdapter";
+import type * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
+import * as ProviderHost from "@n1code/provider-core/server/ProviderHost";
+import { buildRuntimeInstructions } from "@n1code/provider-core/server/runtimeInstructions";
+import { turnScopedSelectionTransition } from "@n1code/provider-core/server/selectionTransition";
+import { subagentThreadTitle } from "@n1code/provider-core/server/subagentProjection";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { imageMimeTypeFromBytes } from "@n1code/shared/image";
 import {
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
-} from "@t3tools/shared/model";
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+} from "@n1code/shared/model";
+import { formatDuration } from "@n1code/shared/orchestrationTiming";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -1152,7 +1152,14 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
         turn: ActiveKimiTurn,
         item: Pick<
           KimiSystemCompactionItem,
-          "item_id" | "status" | "outcome" | "trigger" | "tokens_before" | "tokens_after" | "summary" | "error"
+          | "item_id"
+          | "status"
+          | "outcome"
+          | "trigger"
+          | "tokens_before"
+          | "tokens_after"
+          | "summary"
+          | "error"
         >,
       ) {
         const time = yield* DateTime.now;
@@ -1693,9 +1700,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
         }
       });
 
-      const handlePendingInteraction = Effect.fnUntraced(function* (
-        interaction: KimiInteraction,
-      ) {
+      const handlePendingInteraction = Effect.fnUntraced(function* (interaction: KimiInteraction) {
         const nativeInteractionId = interaction.interaction_id;
         if (pendingRequestIdByNativeId.has(nativeInteractionId)) {
           return;
@@ -1912,8 +1917,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
             status: mappedStatus,
             progress: task.state_reason,
             result: task.result_summary ?? task.error ?? null,
-            completedAt:
-              task.status === "ended" ? parseIsoOrFallback(task.ended_at, time) : null,
+            completedAt: task.status === "ended" ? parseIsoOrFallback(task.ended_at, time) : null,
           };
           if (task.status === "running") {
             activeSubagents.set(task.task_id, state);
@@ -2107,12 +2111,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
               return;
             }
             if (frame.turn.outcome === "interrupted") {
-              yield* finishTurn(
-                turn,
-                "interrupted",
-                frame.turn.error?.message,
-                "reusable",
-              );
+              yield* finishTurn(turn, "interrupted", frame.turn.error?.message, "reusable");
               return;
             }
             yield* finishTurn(turn, turn.interruptRequested ? "interrupted" : "completed");
@@ -2151,7 +2150,9 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
                     completed: ended,
                     published: false,
                     startedAt: parseIsoOrFallback(
-                      item.type === "reasoning" ? (item.started_at ?? item.created_at) : item.created_at,
+                      item.type === "reasoning"
+                        ? (item.started_at ?? item.created_at)
+                        : item.created_at,
                       nowTime,
                     ),
                   };
@@ -2458,7 +2459,10 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
             Effect.provideService(Scope.Scope, childScope),
             Effect.tapError(() => Scope.close(childScope, Exit.void).pipe(Effect.ignore)),
             Effect.mapError((cause) =>
-              protocolError(`Failed to subscribe to Kimi session ${sessionId}: ${cause.message}`, cause),
+              protocolError(
+                `Failed to subscribe to Kimi session ${sessionId}: ${cause.message}`,
+                cause,
+              ),
             ),
           );
 
@@ -2520,7 +2524,9 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
         ProviderAdapter.ProviderAdapterV2Error
       > {
         const mediaBlocks: Array<KimiMessageContentInput> = [];
-        const fallbackAttachments: Array<ProviderAdapter.ProviderAdapterV2TurnMessage["attachments"][number]> = [];
+        const fallbackAttachments: Array<
+          ProviderAdapter.ProviderAdapterV2TurnMessage["attachments"][number]
+        > = [];
 
         for (const attachment of args.message.attachments) {
           const resolvedPath = providerHost.resolveAttachmentPath(attachment);
@@ -2537,7 +2543,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
           const isImage = isProviderNativeImageAttachment(attachment);
           const detectedMediaType = isImage
             ? (imageMimeTypeFromBytes(bytes) ?? attachment.mimeType)
-            : (attachment.mimeType || "application/octet-stream");
+            : attachment.mimeType || "application/octet-stream";
 
           if (supportsFileUpload) {
             const uploadedOpt = yield* serverClient
@@ -2783,7 +2789,8 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
           if (!runtimeInstructionsSent) {
             prefixBlocks.push(
               buildRuntimeInstructions({
-                agentFeedback: mcpSession !== undefined ? (turnInput.agentFeedback ?? "off") : "off",
+                agentFeedback:
+                  mcpSession !== undefined ? (turnInput.agentFeedback ?? "off") : "off",
                 harness: "Kimi Code",
                 model: desired.requestedModel ?? appliedModel,
                 reasoningEffort: desired.thinking,
@@ -2961,9 +2968,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
               (existing.driver !== KIMI_PROVIDER ||
                 existing.providerInstanceId !== options.instanceId)
             ) {
-              return yield* protocolError(
-                "Kimi Code thread belongs to another provider instance",
-              );
+              return yield* protocolError("Kimi Code thread belongs to another provider instance");
             }
 
             const requestedNativeId =
@@ -3008,9 +3013,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
               const created = yield* serverClient
                 .createSession(
                   {
-                    ...(workspaceId !== undefined
-                      ? { workspaceId }
-                      : { workspaceRoot: targetCwd }),
+                    ...(workspaceId !== undefined ? { workspaceId } : { workspaceRoot: targetCwd }),
                     ...(args.title?.trim() ? { title: args.title.trim() } : {}),
                     agentConfig: desired.config,
                   },
@@ -3263,11 +3266,16 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
             const sessionId = currentSessionId;
             yield* detachActiveStream();
             if (unloadInput.archive === true && sessionId !== undefined && !broken && !closed) {
-              yield* serverClient.archiveSession(sessionId, options.requestTimeoutMs).pipe(
-                Effect.mapError((cause) =>
-                  protocolError(`Failed to archive Kimi session ${sessionId}: ${cause.message}`, cause),
-                ),
-              );
+              yield* serverClient
+                .archiveSession(sessionId, options.requestTimeoutMs)
+                .pipe(
+                  Effect.mapError((cause) =>
+                    protocolError(
+                      `Failed to archive Kimi session ${sessionId}: ${cause.message}`,
+                      cause,
+                    ),
+                  ),
+                );
             }
             thread = undefined;
             appliedProfileRevision = undefined;

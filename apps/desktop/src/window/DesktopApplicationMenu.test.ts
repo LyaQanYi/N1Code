@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@n1code/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -10,7 +10,7 @@ import type {
   DesktopUpdateCheckResult,
   DesktopUpdateState,
   SplitViewMenuState,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import * as Electron from "electron";
 import { vi } from "vite-plus/test";
 
@@ -68,9 +68,7 @@ interface MenuServices {
   readonly checkResult?: DesktopUpdateCheckResult;
   readonly shownMessageBox?: Deferred.Deferred<Electron.MessageBoxOptions>;
   readonly initialSplitViewState?: SplitViewMenuState;
-  readonly onSplitViewMenuStateListener?: (
-    listener: (state: SplitViewMenuState) => void,
-  ) => void;
+  readonly onSplitViewMenuStateListener?: (listener: (state: SplitViewMenuState) => void) => void;
   readonly onMenuTemplate?: (template: readonly Electron.MenuItemConstructorOptions[]) => void;
 }
 
@@ -140,8 +138,10 @@ const layerDesktopWindow = (
         return () => undefined;
       }),
     dockToMainWindow: () => Effect.void,
-    getWindowIdentity: () => Effect.succeed({ windowId: "win-1", isPrimary: true, isPopout: false }),
-    transferPane: (_win, req) => Effect.succeed({ transferId: req.transferId, ok: false, reason: "aborted" }),
+    getWindowIdentity: () =>
+      Effect.succeed({ windowId: "win-1", isPrimary: true, isPopout: false }),
+    transferPane: (_win, req) =>
+      Effect.succeed({ transferId: req.transferId, ok: false, reason: "aborted" }),
     acknowledgePaneTransfer: () => Effect.succeed(false),
     claimPendingPaneTransfers: () => Effect.succeed([]),
     resetWindowPosition: () =>
@@ -166,7 +166,10 @@ const layerElectronMenu = (
         setApplicationMenu: (template: readonly Electron.MenuItemConstructorOptions[]) =>
           Effect.sync(() => {
             onMenuTemplate?.(template);
-          }).pipe(Effect.andThen(Deferred.succeed(applicationMenuTemplate, template)), Effect.asVoid),
+          }).pipe(
+            Effect.andThen(Deferred.succeed(applicationMenuTemplate, template)),
+            Effect.asVoid,
+          ),
       })),
     ),
   ).pipe(Layer.provide(Layer.succeed(HostProcess.Platform, platform)));
@@ -205,7 +208,9 @@ const configureMenu = (
   Effect.gen(function* () {
     const menu = yield* DesktopApplicationMenu.DesktopApplicationMenu;
     yield* menu.configure;
-  }).pipe(Effect.provide(makeMenuLayer(selectedAction, applicationMenuTemplate, environment, services)));
+  }).pipe(
+    Effect.provide(makeMenuLayer(selectedAction, applicationMenuTemplate, environment, services)),
+  );
 
 const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
   Effect.gen(function* () {
@@ -431,112 +436,114 @@ describe("DesktopApplicationMenu", () => {
     }),
   );
 
-  it.effect("builds dynamic Split View submenu, File Close Pane/Window, and Window Reset Position", () =>
-    Effect.gen(function* () {
-      const templates: Array<readonly Electron.MenuItemConstructorOptions[]> = [];
-      let stateListener: ((state: SplitViewMenuState) => void) | undefined;
-      const selectedAction = yield* Deferred.make<string>();
-      const firstTemplate = yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+  it.effect(
+    "builds dynamic Split View submenu, File Close Pane/Window, and Window Reset Position",
+    () =>
+      Effect.gen(function* () {
+        const templates: Array<readonly Electron.MenuItemConstructorOptions[]> = [];
+        let stateListener: ((state: SplitViewMenuState) => void) | undefined;
+        const selectedAction = yield* Deferred.make<string>();
+        const firstTemplate =
+          yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
 
-      yield* Effect.gen(function* () {
-        const menu = yield* DesktopApplicationMenu.DesktopApplicationMenu;
-        yield* menu.configure;
+        yield* Effect.gen(function* () {
+          const menu = yield* DesktopApplicationMenu.DesktopApplicationMenu;
+          yield* menu.configure;
 
-        const initial = templates.at(-1);
-        assert.isDefined(initial);
-        const initialFileMenu = initial.find((item) => item.label === "File");
-        if (!Array.isArray(initialFileMenu?.submenu)) {
-          throw new Error("Expected File menu submenu to be an array.");
-        }
-        const initialFileItems = initialFileMenu.submenu;
-        assert.isUndefined(initialFileItems.find((item) => item.label === "Close Pane"));
-        assert.equal(
-          initialFileItems.find((item) => item.label === "Close Window")?.accelerator,
-          "CmdOrCtrl+W",
-        );
+          const initial = templates.at(-1);
+          assert.isDefined(initial);
+          const initialFileMenu = initial.find((item) => item.label === "File");
+          if (!Array.isArray(initialFileMenu?.submenu)) {
+            throw new Error("Expected File menu submenu to be an array.");
+          }
+          const initialFileItems = initialFileMenu.submenu;
+          assert.isUndefined(initialFileItems.find((item) => item.label === "Close Pane"));
+          assert.equal(
+            initialFileItems.find((item) => item.label === "Close Window")?.accelerator,
+            "CmdOrCtrl+W",
+          );
 
-        const splitActiveState: SplitViewMenuState = {
-          split: true,
-          canSplitRight: true,
-          canSplitBelow: false,
-          moveLeft: true,
-          moveRight: false,
-          moveUp: true,
-          moveDown: false,
-          isSecondaryWindow: false,
-        };
-        yield* menu.updateSplitViewMenuState(splitActiveState);
-        assert.equal(templates.length, 2);
+          const splitActiveState: SplitViewMenuState = {
+            split: true,
+            canSplitRight: true,
+            canSplitBelow: false,
+            moveLeft: true,
+            moveRight: false,
+            moveUp: true,
+            moveDown: false,
+            isSecondaryWindow: false,
+          };
+          yield* menu.updateSplitViewMenuState(splitActiveState);
+          assert.equal(templates.length, 2);
 
-        // Redundant identical update must not rebuild the application menu.
-        yield* menu.updateSplitViewMenuState({ ...splitActiveState });
-        assert.equal(templates.length, 2);
+          // Redundant identical update must not rebuild the application menu.
+          yield* menu.updateSplitViewMenuState({ ...splitActiveState });
+          assert.equal(templates.length, 2);
 
-        const activeTemplate = templates.at(-1)!;
-        const fileItems = activeTemplate.find((item) => item.label === "File")!
-          .submenu as Electron.MenuItemConstructorOptions[];
-        const closePane = fileItems.find((item) => item.label === "Close Pane");
-        const closeWindow = fileItems.find((item) => item.label === "Close Window");
-        assert.equal(closePane?.accelerator, "CmdOrCtrl+W");
-        assert.equal(closeWindow?.accelerator, "CmdOrCtrl+Shift+W");
+          const activeTemplate = templates.at(-1)!;
+          const fileItems = activeTemplate.find((item) => item.label === "File")!
+            .submenu as Electron.MenuItemConstructorOptions[];
+          const closePane = fileItems.find((item) => item.label === "Close Pane");
+          const closeWindow = fileItems.find((item) => item.label === "Close Window");
+          assert.equal(closePane?.accelerator, "CmdOrCtrl+W");
+          assert.equal(closeWindow?.accelerator, "CmdOrCtrl+Shift+W");
 
-        const viewItems = activeTemplate.find((item) => item.label === "View")!
-          .submenu as Electron.MenuItemConstructorOptions[];
-        const splitSubmenu = viewItems.find((item) => item.label === "Split View")!
-          .submenu as Electron.MenuItemConstructorOptions[];
-        const byLabel = (label: string) => splitSubmenu.find((item) => item.label === label);
-        assert.equal(byLabel("New Session on the Right")?.accelerator, "Control+Command+\\");
-        assert.isTrue(byLabel("New Session on the Right")?.enabled);
-        assert.equal(byLabel("New Session Below")?.accelerator, "Control+Command+-");
-        assert.isFalse(byLabel("New Session Below")?.enabled);
-        assert.equal(byLabel("Focus Next Split View")?.accelerator, "Control+]");
-        assert.isTrue(byLabel("Focus Next Split View")?.enabled);
-        assert.equal(byLabel("Focus Previous Split View")?.accelerator, "Control+[");
-        assert.isTrue(byLabel("Focus Previous Split View")?.enabled);
-        assert.isTrue(byLabel("Move Split View Left")?.enabled);
-        assert.isFalse(byLabel("Move Split View Right")?.enabled);
-        assert.isTrue(byLabel("Move Split View Up")?.enabled);
-        assert.isFalse(byLabel("Move Split View Down")?.enabled);
-        assert.equal(byLabel("Close Split View")?.accelerator, "Control+Command+W");
-        assert.isTrue(byLabel("Close Split View")?.enabled);
+          const viewItems = activeTemplate.find((item) => item.label === "View")!
+            .submenu as Electron.MenuItemConstructorOptions[];
+          const splitSubmenu = viewItems.find((item) => item.label === "Split View")!
+            .submenu as Electron.MenuItemConstructorOptions[];
+          const byLabel = (label: string) => splitSubmenu.find((item) => item.label === label);
+          assert.equal(byLabel("New Session on the Right")?.accelerator, "Control+Command+\\");
+          assert.isTrue(byLabel("New Session on the Right")?.enabled);
+          assert.equal(byLabel("New Session Below")?.accelerator, "Control+Command+-");
+          assert.isFalse(byLabel("New Session Below")?.enabled);
+          assert.equal(byLabel("Focus Next Split View")?.accelerator, "Control+]");
+          assert.isTrue(byLabel("Focus Next Split View")?.enabled);
+          assert.equal(byLabel("Focus Previous Split View")?.accelerator, "Control+[");
+          assert.isTrue(byLabel("Focus Previous Split View")?.enabled);
+          assert.isTrue(byLabel("Move Split View Left")?.enabled);
+          assert.isFalse(byLabel("Move Split View Right")?.enabled);
+          assert.isTrue(byLabel("Move Split View Up")?.enabled);
+          assert.isFalse(byLabel("Move Split View Down")?.enabled);
+          assert.equal(byLabel("Close Split View")?.accelerator, "Control+Command+W");
+          assert.isTrue(byLabel("Close Split View")?.enabled);
 
-        const windowItems = activeTemplate.find((item) => item.label === "Window")!
-          .submenu as Electron.MenuItemConstructorOptions[];
-        const resetPosition = windowItems.find((item) => item.label === "Reset Window Position");
-        assert.isFunction(resetPosition?.click);
-        resetPosition?.click?.({} as Electron.MenuItem, undefined, {} as KeyboardEvent);
-        assert.equal(yield* Deferred.await(selectedAction), "reset-window-position");
+          const windowItems = activeTemplate.find((item) => item.label === "Window")!
+            .submenu as Electron.MenuItemConstructorOptions[];
+          const resetPosition = windowItems.find((item) => item.label === "Reset Window Position");
+          assert.isFunction(resetPosition?.click);
+          resetPosition?.click?.({} as Electron.MenuItem, undefined, {} as KeyboardEvent);
+          assert.equal(yield* Deferred.await(selectedAction), "reset-window-position");
 
-        // Switching focus to a secondary window switches Close Window back to CmdOrCtrl+W.
-        stateListener?.({ ...splitActiveState, isSecondaryWindow: true });
-        yield* Effect.promise(() => Promise.resolve());
-        assert.equal(templates.length, 3);
-        const secondaryFileItems = templates
-          .at(-1)!
-          .find((item) => item.label === "File")!.submenu as Electron.MenuItemConstructorOptions[];
-        assert.isUndefined(secondaryFileItems.find((item) => item.label === "Close Pane"));
-        assert.equal(
-          secondaryFileItems.find((item) => item.label === "Close Window")?.accelerator,
-          "CmdOrCtrl+W",
-        );
-      }).pipe(
-        Effect.provide(
-          makeMenuLayer(
-            selectedAction,
-            firstTemplate,
-            { platform: "darwin" },
-            {
-              onMenuTemplate: (template) => {
-                templates.push(template);
+          // Switching focus to a secondary window switches Close Window back to CmdOrCtrl+W.
+          stateListener?.({ ...splitActiveState, isSecondaryWindow: true });
+          yield* Effect.promise(() => Promise.resolve());
+          assert.equal(templates.length, 3);
+          const secondaryFileItems = templates.at(-1)!.find((item) => item.label === "File")!
+            .submenu as Electron.MenuItemConstructorOptions[];
+          assert.isUndefined(secondaryFileItems.find((item) => item.label === "Close Pane"));
+          assert.equal(
+            secondaryFileItems.find((item) => item.label === "Close Window")?.accelerator,
+            "CmdOrCtrl+W",
+          );
+        }).pipe(
+          Effect.provide(
+            makeMenuLayer(
+              selectedAction,
+              firstTemplate,
+              { platform: "darwin" },
+              {
+                onMenuTemplate: (template) => {
+                  templates.push(template);
+                },
+                onSplitViewMenuStateListener: (listener) => {
+                  stateListener = listener;
+                },
               },
-              onSplitViewMenuStateListener: (listener) => {
-                stateListener = listener;
-              },
-            },
+            ),
           ),
-        ),
-      );
-    }),
+        );
+      }),
   );
 
   it.effect("uses Ctrl+Alt Split View accelerators on non-macOS platforms", () =>

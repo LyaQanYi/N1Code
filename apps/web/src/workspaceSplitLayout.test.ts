@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@n1code/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { DraftId } from "./composerDraftStore";

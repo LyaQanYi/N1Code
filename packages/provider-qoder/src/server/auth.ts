@@ -4,13 +4,13 @@ import {
   SignInUrl,
   type ProviderAuthMethod,
   type ProviderInstanceId,
-} from "@t3tools/contracts";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
-import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
+} from "@n1code/contracts";
+import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
+import { signalProcessGroup } from "@n1code/provider-core/server/processGroup";
+import * as ProviderAuthFlow from "@n1code/provider-core/server/providerAuthFlow";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
+import { windowsSystem32Path } from "@n1code/shared/windowsSystem";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -72,8 +72,9 @@ export function parseQoderLoginUrl(raw: string): string | undefined {
   }
   if (candidates.length === 0) return undefined;
   return (
-    candidates.find((url) => /device\/selectAccounts|oauth|authorize|login|qoder\.(?:com|cn)/i.test(url)) ??
-    candidates[0]
+    candidates.find((url) =>
+      /device\/selectAccounts|oauth|authorize|login|qoder\.(?:com|cn)/i.test(url),
+    ) ?? candidates[0]
   );
 }
 
@@ -390,11 +391,13 @@ export const makeQoderAuth = Effect.fn("makeQoderAuth")(function* (options: Qode
       );
     }
 
-    yield* fileSystem.remove(credentialFilePath, { force: true }).pipe(
-      Effect.mapError((cause) =>
-        failure("logout", `Could not clear the ${brand.displayName} sign-in. Try again.`, cause),
-      ),
-    );
+    yield* fileSystem
+      .remove(credentialFilePath, { force: true })
+      .pipe(
+        Effect.mapError((cause) =>
+          failure("logout", `Could not clear the ${brand.displayName} sign-in. Try again.`, cause),
+        ),
+      );
 
     yield* options.onChanged(false);
     return `Signed out of ${brand.displayName}.`;

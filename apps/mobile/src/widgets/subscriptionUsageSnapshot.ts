@@ -1,4 +1,4 @@
-import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { normalizeProviderAccentColor } from "@n1code/client-runtime/state/provider-instance-display";
 import {
   collectLimitAccounts,
   collectLimitPools,
@@ -6,7 +6,7 @@ import {
   type LimitAccount,
   type LimitPoolWindow,
   type LimitPresentations,
-} from "@t3tools/shared/usageLimits";
+} from "@n1code/shared/usageLimits";
 import { msg, plural, part } from "gt-react-native";
 
 import { m, type MessageResolver } from "../i18n/messages";

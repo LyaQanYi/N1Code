@@ -4,9 +4,9 @@ import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodePathLayer from "@effect/platform-node/NodePath";
-import { codexAuthHandoffUrl, readCodexAuthDelivery } from "@t3tools/shared/codexAuthHandoff";
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { codexAuthHandoffUrl, readCodexAuthDelivery } from "@n1code/shared/codexAuthHandoff";
+import { EnvironmentId, ProviderInstanceId } from "@n1code/contracts";
+import * as HostProcess from "@n1code/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -285,9 +285,7 @@ it.effect("provider auth deep links navigate and reveal the running desktop", ()
       "n1code-dev://app/settings/providers?instanceId=work&code=never-forward",
     ]);
     yield* Effect.promise(() => revealed.promise);
-    assert.deepEqual(loadURL.mock.calls, [
-      ["n1code-dev://app/settings/providers?instanceId=work"],
-    ]);
+    assert.deepEqual(loadURL.mock.calls, [["n1code-dev://app/settings/providers?instanceId=work"]]);
     listeners.get("open-url")!(event, "n1code-dev://app/welcome#agents:machine-id");
     assert.equal(event.preventDefault.mock.calls.length, 1);
   }).pipe(

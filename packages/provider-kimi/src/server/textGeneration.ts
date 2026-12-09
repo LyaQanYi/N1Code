@@ -1,11 +1,11 @@
-import { TextGenerationError } from "@t3tools/contracts";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
-import { toJsonSchemaObject } from "@t3tools/provider-core/server/textGenerationUtils";
+import { TextGenerationError } from "@n1code/contracts";
+import type { ProviderTextGeneration } from "@n1code/provider-core/server/textGeneration";
+import * as TextGenerationOperations from "@n1code/provider-core/server/textGenerationOperations";
+import { toJsonSchemaObject } from "@n1code/provider-core/server/textGenerationUtils";
 import {
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
-} from "@t3tools/shared/model";
+} from "@n1code/shared/model";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -30,11 +30,7 @@ import {
   type KimiInteraction,
   type KimiTurn,
 } from "./protocol.ts";
-import {
-  KimiServerError,
-  makeKimiServerClient,
-  type KimiServerClient,
-} from "./serverClient.ts";
+import { KimiServerError, makeKimiServerClient, type KimiServerClient } from "./serverClient.ts";
 
 const KIMI_TEXT_GENERATION_TIMEOUT_MS = 180_000;
 const KIMI_WAIT_SLICE_MS = 15_000;
@@ -181,9 +177,7 @@ export const makeKimiTextGeneration = Effect.fn("makeKimiTextGeneration")(functi
         });
 
         const client = yield* makeKimiServerClient({
-          ...(externalServerUrl !== undefined
-            ? { serverUrl: externalServerUrl, serverToken }
-            : {}),
+          ...(externalServerUrl !== undefined ? { serverUrl: externalServerUrl, serverToken } : {}),
           binaryPath: resolveKimiBinaryPath(settings),
           env: kimiEnv,
           cwd: isolatedCwd,
@@ -207,7 +201,9 @@ export const makeKimiTextGeneration = Effect.fn("makeKimiTextGeneration")(functi
         // Always delete the ephemeral session so metadata calls never clutter Kimi history.
         yield* Scope.addFinalizer(
           scope,
-          client.deleteSession(session.id, undefined, 2_000).pipe(Effect.ignore, Effect.uninterruptible),
+          client
+            .deleteSession(session.id, undefined, 2_000)
+            .pipe(Effect.ignore, Effect.uninterruptible),
         );
 
         const promptId = `n1-text-${++nextPromptSeq}`;
@@ -222,9 +218,9 @@ export const makeKimiTextGeneration = Effect.fn("makeKimiTextGeneration")(functi
           });
           if (waited.pending_interactions.length > 0) {
             yield* rejectPendingInteractions(client, session.id, waited.pending_interactions);
-            yield* client.cancelSession(session.id, { includeBackground: true }, 2_000).pipe(
-              Effect.ignore,
-            );
+            yield* client
+              .cancelSession(session.id, { includeBackground: true }, 2_000)
+              .pipe(Effect.ignore);
             return yield* new TextGenerationError({
               operation,
               detail: "Kimi Code requested an interactive action during text generation.",

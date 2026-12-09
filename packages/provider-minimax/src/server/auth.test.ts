@@ -6,13 +6,13 @@ import {
   ProviderInstanceId,
   ProviderSetupError,
   type ProviderAuthState,
-} from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@n1code/contracts";
+import * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
+import * as ProviderHost from "@n1code/provider-core/server/ProviderHost";
+import * as ProviderLatestVersions from "@n1code/provider-core/server/ProviderLatestVersions";
+import * as HostProcess from "@n1code/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -98,7 +98,10 @@ function makeControlledProcess() {
       pid: ChildProcessSpawner.ProcessId(900_003_001),
       exitCode: Deferred.await(exitDeferred).pipe(Effect.map(ChildProcessSpawner.ExitCode)),
       exitStatus: Deferred.await(exitDeferred).pipe(
-        Effect.map((code) => ({ _tag: "Exited" as const, code: ChildProcessSpawner.ExitCode(code) })),
+        Effect.map((code) => ({
+          _tag: "Exited" as const,
+          code: ChildProcessSpawner.ExitCode(code),
+        })),
       ),
       isRunning: Effect.sync(() => !exited),
       kill: () =>
@@ -117,8 +120,10 @@ function makeControlledProcess() {
 
     return {
       handle,
-      pushStdout: (text: string) => Queue.offer(stdoutQueue, encoder.encode(text)).pipe(Effect.asVoid),
-      pushStderr: (text: string) => Queue.offer(stderrQueue, encoder.encode(text)).pipe(Effect.asVoid),
+      pushStdout: (text: string) =>
+        Queue.offer(stdoutQueue, encoder.encode(text)).pipe(Effect.asVoid),
+      pushStderr: (text: string) =>
+        Queue.offer(stderrQueue, encoder.encode(text)).pipe(Effect.asVoid),
       finish,
       isKilled: () => killed,
     };
@@ -345,55 +350,57 @@ describe("makeMinimaxAuth", () => {
       }).pipe(Effect.provide(baseLayer)),
   );
 
-  it.effect("emits browser interaction when no code is printed and upgrades if code arrives later", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "minimax-auth-browser-" });
-      const proc = yield* makeControlledProcess();
-      const spawner = ChildProcessSpawner.make(() => Effect.succeed(proc.handle));
+  it.effect(
+    "emits browser interaction when no code is printed and upgrades if code arrives later",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "minimax-auth-browser-" });
+        const proc = yield* makeControlledProcess();
+        const spawner = ChildProcessSpawner.make(() => Effect.succeed(proc.handle));
 
-      const auth = yield* makeMinimaxAuth({
-        instanceId: INSTANCE_ID,
-        settings: BASE_SETTINGS,
-        environment: { MINIMAX_DATA_DIR: tmp },
-        homeDirectory: tmp,
-        cwd: tmp,
-        credentialBindingKey: "minimax",
-        onChanged: () => Effect.void,
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        const auth = yield* makeMinimaxAuth({
+          instanceId: INSTANCE_ID,
+          settings: BASE_SETTINGS,
+          environment: { MINIMAX_DATA_DIR: tmp },
+          homeDirectory: tmp,
+          cwd: tmp,
+          credentialBindingKey: "minimax",
+          onChanged: () => Effect.void,
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
-      const started = yield* auth.controller.start("client-1");
-      yield* proc.pushStdout("Open: https://account.minimax.cn/oauth/authorize?state=123\n");
+        const started = yield* auth.controller.start("client-1");
+        yield* proc.pushStdout("Open: https://account.minimax.cn/oauth/authorize?state=123\n");
 
-      const browserState = yield* waitForAuthState(
-        auth.controller.subscribe("client-1"),
-        (state) => state.phase === "waiting" && state.interaction?.type === "browser",
-      );
-      assert.deepStrictEqual(browserState.interaction, {
-        type: "browser",
-        id: `${started.flowId}:browser`,
-        url: "https://account.minimax.cn/oauth/authorize?state=123",
-        requiresConsent: false,
-      });
+        const browserState = yield* waitForAuthState(
+          auth.controller.subscribe("client-1"),
+          (state) => state.phase === "waiting" && state.interaction?.type === "browser",
+        );
+        assert.deepStrictEqual(browserState.interaction, {
+          type: "browser",
+          id: `${started.flowId}:browser`,
+          url: "https://account.minimax.cn/oauth/authorize?state=123",
+          requiresConsent: false,
+        });
 
-      yield* proc.pushStdout("Code: LATE-4455\n");
-      const deviceState = yield* waitForAuthState(
-        auth.controller.subscribe("client-1"),
-        (state) => state.phase === "waiting" && state.interaction?.type === "deviceCode",
-      );
-      assert.deepStrictEqual(deviceState.interaction, {
-        type: "deviceCode",
-        id: `${started.flowId}:device`,
-        url: "https://account.minimax.cn/oauth/authorize?state=123",
-        userCode: "LATE-4455",
-      });
+        yield* proc.pushStdout("Code: LATE-4455\n");
+        const deviceState = yield* waitForAuthState(
+          auth.controller.subscribe("client-1"),
+          (state) => state.phase === "waiting" && state.interaction?.type === "deviceCode",
+        );
+        assert.deepStrictEqual(deviceState.interaction, {
+          type: "deviceCode",
+          id: `${started.flowId}:device`,
+          url: "https://account.minimax.cn/oauth/authorize?state=123",
+          userCode: "LATE-4455",
+        });
 
-      yield* proc.finish(0);
-      yield* waitForAuthState(
-        auth.controller.subscribe("client-1"),
-        (state) => state.phase === "succeeded",
-      );
-    }).pipe(Effect.provide(baseLayer)),
+        yield* proc.finish(0);
+        yield* waitForAuthState(
+          auth.controller.subscribe("client-1"),
+          (state) => state.phase === "succeeded",
+        );
+      }).pipe(Effect.provide(baseLayer)),
   );
 
   it.effect("kills child process cleanly on cancel and on scope exit", () =>
@@ -453,104 +460,111 @@ describe("makeMinimaxAuth", () => {
     }).pipe(Effect.provide(baseLayer)),
   );
 
-  it.effect("runs mcode logout with active region, handles failures, and rejects when MINIMAX_API_KEY is set", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "minimax-auth-logout-" });
-      const globalDir = path.join(tmp, "auth", "prod", "global", "mcode-public");
-      yield* fs.makeDirectory(globalDir, { recursive: true });
-      const nowMs = yield* Clock.currentTimeMillis;
-      yield* fs.writeFileString(
-        path.join(globalDir, "auth.json"),
-        JSON.stringify({
-          records: { primary: { accessToken: "tok-global", expiresAtMs: nowMs + 60_000 } },
-        }),
-      );
-
-      const spawned: SpawnRecord[] = [];
-      let logoutExitCode = 0;
-      const spawner = ChildProcessSpawner.make((cmd) => {
-        if (ChildProcess.isStandardCommand(cmd)) {
-          spawned.push({
-            command: cmd.command,
-            args: stringifyWords(cmd.args),
-            env: stringifyEnv(cmd.options.env),
-          });
-        }
-        return Effect.succeed(staticProcess({ stdout: "Signed out.\n", exitCode: logoutExitCode }));
-      });
-
-      const changed: boolean[] = [];
-      const auth = yield* makeMinimaxAuth({
-        instanceId: INSTANCE_ID,
-        settings: BASE_SETTINGS,
-        environment: { MINIMAX_DATA_DIR: tmp },
-        homeDirectory: tmp,
-        cwd: tmp,
-        credentialBindingKey: `minimax:data:${tmp}`,
-        onChanged: (signedIn) =>
-          Effect.sync(() => {
-            changed.push(signedIn);
+  it.effect(
+    "runs mcode logout with active region, handles failures, and rejects when MINIMAX_API_KEY is set",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "minimax-auth-logout-" });
+        const globalDir = path.join(tmp, "auth", "prod", "global", "mcode-public");
+        yield* fs.makeDirectory(globalDir, { recursive: true });
+        const nowMs = yield* Clock.currentTimeMillis;
+        yield* fs.writeFileString(
+          path.join(globalDir, "auth.json"),
+          JSON.stringify({
+            records: { primary: { accessToken: "tok-global", expiresAtMs: nowMs + 60_000 } },
           }),
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        );
 
-      const loggedOut = yield* auth.controller.logout(Effect.void);
-      assert.strictEqual(loggedOut.phase, "idle");
-      assert.deepStrictEqual(changed, [false]);
-      assert.deepStrictEqual(spawned[0]!.args, ["logout", "--region", "global"]);
+        const spawned: SpawnRecord[] = [];
+        let logoutExitCode = 0;
+        const spawner = ChildProcessSpawner.make((cmd) => {
+          if (ChildProcess.isStandardCommand(cmd)) {
+            spawned.push({
+              command: cmd.command,
+              args: stringifyWords(cmd.args),
+              env: stringifyEnv(cmd.options.env),
+            });
+          }
+          return Effect.succeed(
+            staticProcess({ stdout: "Signed out.\n", exitCode: logoutExitCode }),
+          );
+        });
 
-      // Non-zero exit from mcode logout fails with ProviderSetupError.
-      logoutExitCode = 1;
-      const failedLogout = yield* Effect.exit(auth.controller.logout(Effect.void));
-      assert.strictEqual(Exit.isFailure(failedLogout), true);
+        const changed: boolean[] = [];
+        const auth = yield* makeMinimaxAuth({
+          instanceId: INSTANCE_ID,
+          settings: BASE_SETTINGS,
+          environment: { MINIMAX_DATA_DIR: tmp },
+          homeDirectory: tmp,
+          cwd: tmp,
+          credentialBindingKey: `minimax:data:${tmp}`,
+          onChanged: (signedIn) =>
+            Effect.sync(() => {
+              changed.push(signedIn);
+            }),
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
-      // Login non-zero exit produces safe error detail without leaking OAuth URL/code.
-      const failProc = yield* makeControlledProcess();
-      const failSpawner = ChildProcessSpawner.make(() => Effect.succeed(failProc.handle));
-      const failAuth = yield* makeMinimaxAuth({
-        instanceId: INSTANCE_ID,
-        settings: BASE_SETTINGS,
-        environment: { MINIMAX_DATA_DIR: tmp },
-        homeDirectory: tmp,
-        cwd: tmp,
-        credentialBindingKey: "minimax",
-        onChanged: () => Effect.void,
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, failSpawner));
+        const loggedOut = yield* auth.controller.logout(Effect.void);
+        assert.strictEqual(loggedOut.phase, "idle");
+        assert.deepStrictEqual(changed, [false]);
+        assert.deepStrictEqual(spawned[0]!.args, ["logout", "--region", "global"]);
 
-      yield* failAuth.controller.start("client-1");
-      yield* failProc.pushStderr(
-        "Open: https://account.minimax.cn/oauth-authorize?user_code=NOLEAK-77\nError: access_denied\n",
-      );
-      yield* failProc.finish(1);
-      const failedState = yield* waitForAuthState(
-        failAuth.controller.subscribe("client-1"),
-        (state) => state.phase === "failed",
-      );
-      assert.strictEqual(failedState.message?.includes("NOLEAK-77"), false);
-      assert.strictEqual(failedState.message?.includes("https://"), false);
-      assert.strictEqual(failedState.message?.includes("declined"), true);
+        // Non-zero exit from mcode logout fails with ProviderSetupError.
+        logoutExitCode = 1;
+        const failedLogout = yield* Effect.exit(auth.controller.logout(Effect.void));
+        assert.strictEqual(Exit.isFailure(failedLogout), true);
 
-      // API key env blocks sign-in and sign-out.
-      const apiKeyAuth = yield* makeMinimaxAuth({
-        instanceId: INSTANCE_ID,
-        settings: BASE_SETTINGS,
-        environment: { MINIMAX_API_KEY: "sk-minimax-secret", MINIMAX_DATA_DIR: tmp },
-        homeDirectory: tmp,
-        cwd: tmp,
-        credentialBindingKey: "minimax",
-        onChanged: () => Effect.void,
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        // Login non-zero exit produces safe error detail without leaking OAuth URL/code.
+        const failProc = yield* makeControlledProcess();
+        const failSpawner = ChildProcessSpawner.make(() => Effect.succeed(failProc.handle));
+        const failAuth = yield* makeMinimaxAuth({
+          instanceId: INSTANCE_ID,
+          settings: BASE_SETTINGS,
+          environment: { MINIMAX_DATA_DIR: tmp },
+          homeDirectory: tmp,
+          cwd: tmp,
+          credentialBindingKey: "minimax",
+          onChanged: () => Effect.void,
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, failSpawner));
 
-      assert.strictEqual(apiKeyAuth.usesApiKey, true);
-      yield* apiKeyAuth.controller.start("client-1");
-      const apiKeyFailed = yield* waitForAuthState(
-        apiKeyAuth.controller.subscribe("client-1"),
-        (state) => state.phase === "failed",
-      );
-      assert.strictEqual(apiKeyFailed.message?.includes("MINIMAX_API_KEY"), true);
-      assert.strictEqual(Exit.isFailure(yield* Effect.exit(apiKeyAuth.controller.logout(Effect.void))), true);
-    }).pipe(Effect.provide(baseLayer)),
+        yield* failAuth.controller.start("client-1");
+        yield* failProc.pushStderr(
+          "Open: https://account.minimax.cn/oauth-authorize?user_code=NOLEAK-77\nError: access_denied\n",
+        );
+        yield* failProc.finish(1);
+        const failedState = yield* waitForAuthState(
+          failAuth.controller.subscribe("client-1"),
+          (state) => state.phase === "failed",
+        );
+        assert.strictEqual(failedState.message?.includes("NOLEAK-77"), false);
+        assert.strictEqual(failedState.message?.includes("https://"), false);
+        assert.strictEqual(failedState.message?.includes("declined"), true);
+
+        // API key env blocks sign-in and sign-out.
+        const apiKeyAuth = yield* makeMinimaxAuth({
+          instanceId: INSTANCE_ID,
+          settings: BASE_SETTINGS,
+          environment: { MINIMAX_API_KEY: "sk-minimax-secret", MINIMAX_DATA_DIR: tmp },
+          homeDirectory: tmp,
+          cwd: tmp,
+          credentialBindingKey: "minimax",
+          onChanged: () => Effect.void,
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
+        assert.strictEqual(apiKeyAuth.usesApiKey, true);
+        yield* apiKeyAuth.controller.start("client-1");
+        const apiKeyFailed = yield* waitForAuthState(
+          apiKeyAuth.controller.subscribe("client-1"),
+          (state) => state.phase === "failed",
+        );
+        assert.strictEqual(apiKeyFailed.message?.includes("MINIMAX_API_KEY"), true);
+        assert.strictEqual(
+          Exit.isFailure(yield* Effect.exit(apiKeyAuth.controller.logout(Effect.void))),
+          true,
+        );
+      }).pipe(Effect.provide(baseLayer)),
   );
 });
 

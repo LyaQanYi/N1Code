@@ -1,4 +1,4 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@n1code/client-runtime/environment";
 import type {
   EnvironmentId,
   PaneTransferAckReason,
@@ -10,7 +10,7 @@ import type {
   PaneTransferStateSnapshot,
   PaneTransferWindowBounds,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 
@@ -29,10 +29,7 @@ import {
 import { toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
 import { readLocalApi } from "../localApi";
-import {
-  exportThreadRightPanelSnapshot,
-  importThreadRightPanelSnapshot,
-} from "../rightPanelStore";
+import { exportThreadRightPanelSnapshot, importThreadRightPanelSnapshot } from "../rightPanelStore";
 import {
   exportThreadTerminalUiSnapshot,
   importThreadTerminalUiSnapshot,
@@ -115,7 +112,9 @@ function captureComposerFocusInPane(paneIndex: number): PaneTransferFocusSnapsho
   }
   if (composerEl instanceof HTMLTextAreaElement || composerEl instanceof HTMLInputElement) {
     const cursor =
-      typeof composerEl.selectionStart === "number" ? Math.max(0, composerEl.selectionStart) : undefined;
+      typeof composerEl.selectionStart === "number"
+        ? Math.max(0, composerEl.selectionStart)
+        : undefined;
     return {
       composerFocused: true,
       ...(cursor !== undefined ? { cursorOffset: cursor } : {}),
@@ -510,8 +509,7 @@ export async function executePaneTransfer(input: {
   const originSlot: WorkspaceGridPosition | undefined =
     input.originSlot ??
     (resolvedPane ? { col: resolvedPane.col, row: resolvedPane.row } : undefined);
-  const sourceHasOtherPanes =
-    splitStore.extraPanes.length > 0 || splitStore.parkedPanes.length > 0;
+  const sourceHasOtherPanes = splitStore.extraPanes.length > 0 || splitStore.parkedPanes.length > 0;
 
   const storedOrigin = splitStore.paneOrigins[targetKey];
   const resolvedTargetWindowId =

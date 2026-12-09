@@ -1,8 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts";
-import {
-  RelayEnvironmentConnectScope,
-  RelayEnvironmentStatusScope,
-} from "@t3tools/contracts/relay";
+import { EnvironmentId } from "@n1code/contracts";
+import { RelayEnvironmentConnectScope, RelayEnvironmentStatusScope } from "@n1code/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

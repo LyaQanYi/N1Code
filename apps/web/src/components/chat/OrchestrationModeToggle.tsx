@@ -1,4 +1,4 @@
-import type { OrchestrationMode } from "@t3tools/contracts";
+import type { OrchestrationMode } from "@n1code/contracts";
 import { useGT } from "gt-react";
 import { NetworkIcon, UserIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
@@ -263,11 +263,7 @@ export function OrchestrationModeToggle({
       ) : null}
 
       {iconOnly ? (
-        <SharedTooltipTrigger
-          render={<button {...soloButtonProps} />}
-          label={soloLabel}
-          side="top"
-        >
+        <SharedTooltipTrigger render={<button {...soloButtonProps} />} label={soloLabel} side="top">
           {soloContent}
         </SharedTooltipTrigger>
       ) : (

@@ -1,13 +1,10 @@
-import { TextGenerationError } from "@t3tools/contracts";
-import {
-  isCommandMissingCause,
-  spawnAndCollect,
-} from "@t3tools/provider-core/server/snapshotProbe";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
-import { toJsonSchemaObject } from "@t3tools/provider-core/server/textGenerationUtils";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { TextGenerationError } from "@n1code/contracts";
+import { isCommandMissingCause, spawnAndCollect } from "@n1code/provider-core/server/snapshotProbe";
+import type { ProviderTextGeneration } from "@n1code/provider-core/server/textGeneration";
+import * as TextGenerationOperations from "@n1code/provider-core/server/textGenerationOperations";
+import { toJsonSchemaObject } from "@n1code/provider-core/server/textGenerationUtils";
+import { getModelSelectionStringOptionValue } from "@n1code/shared/model";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -68,45 +65,42 @@ export const makeZcodeTextGeneration = Effect.fn("makeZcodeTextGeneration")(func
       Effect.provideService(Path.Path, pathService),
     );
 
-  const runViaAppServer = Effect.fn("ZcodeTextGeneration.runViaAppServer")(
-    function* (input: {
-      readonly operation: TextGenerationOperations.Operation;
-      readonly cwd: string;
-      readonly prompt: string;
-      readonly modelId: string;
-      readonly providerId: string;
-      readonly reasoningLevel: string;
-    }) {
-      const client = yield* makeZcodeAppServerClient({
-        settings,
-        env: environment,
-        cwd: input.cwd,
-        homeDirectory,
-        requestTimeoutMs: ZCODE_TEXT_GENERATION_TIMEOUT_MS,
-        syncAccountConfig: true,
-      });
+  const runViaAppServer = Effect.fn("ZcodeTextGeneration.runViaAppServer")(function* (input: {
+    readonly operation: TextGenerationOperations.Operation;
+    readonly cwd: string;
+    readonly prompt: string;
+    readonly modelId: string;
+    readonly providerId: string;
+    readonly reasoningLevel: string;
+  }) {
+    const client = yield* makeZcodeAppServerClient({
+      settings,
+      env: environment,
+      cwd: input.cwd,
+      homeDirectory,
+      requestTimeoutMs: ZCODE_TEXT_GENERATION_TIMEOUT_MS,
+      syncAccountConfig: true,
+    });
 
-      const selection: ZcodeModelSelection = {
-        providerId: input.providerId,
-        modelId: input.modelId,
-        options: { reasoningLevel: input.reasoningLevel },
-      };
+    const selection: ZcodeModelSelection = {
+      providerId: input.providerId,
+      modelId: input.modelId,
+      options: { reasoningLevel: input.reasoningLevel },
+    };
 
-      const generated = yield* client.generateText(
-        {
-          workspace: makeZcodeWorkspaceRef(input.cwd),
-          selection,
-          prompt: input.prompt,
-          querySource: "n1-text-generation",
-        },
-        ZCODE_TEXT_GENERATION_TIMEOUT_MS,
-      );
+    const generated = yield* client.generateText(
+      {
+        workspace: makeZcodeWorkspaceRef(input.cwd),
+        selection,
+        prompt: input.prompt,
+        querySource: "n1-text-generation",
+      },
+      ZCODE_TEXT_GENERATION_TIMEOUT_MS,
+    );
 
-      yield* client.shutdown(1_500);
-      return generated.text;
-    },
-    Effect.scoped,
-  );
+    yield* client.shutdown(1_500);
+    return generated.text;
+  }, Effect.scoped);
 
   const runViaCliPrompt = Effect.fn("ZcodeTextGeneration.runViaCliPrompt")(function* (input: {
     readonly operation: TextGenerationOperations.Operation;

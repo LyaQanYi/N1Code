@@ -1,10 +1,10 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n1code/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { type EditorId, type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
+import { type EditorId, type EnvironmentId, type ScopedProjectRef } from "@n1code/contracts";
+import type { EnvironmentServerConfig } from "@n1code/client-runtime/connection";
 import {
   dropThreadContext,
   endThreadContextDrag,
@@ -32,12 +32,12 @@ import {
   canSnooze,
   effectiveSnoozed,
   threadWokeAt,
-} from "@t3tools/client-runtime/state/thread-settled";
+} from "@n1code/client-runtime/state/thread-settled";
 import {
   asLaunchingThread,
   createInboxReturnTracker,
   isThreadWorking,
-} from "@t3tools/client-runtime/state/thread-inbox";
+} from "@n1code/client-runtime/state/thread-inbox";
 import {
   deriveThreadListShelves,
   partitionThreadList,
@@ -45,8 +45,8 @@ import {
   searchThreadList,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
-} from "@t3tools/client-runtime/state/thread-list";
-import { activeThreadSortKey, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
+} from "@n1code/client-runtime/state/thread-list";
+import { activeThreadSortKey, sortSettledThreads } from "@n1code/client-runtime/state/thread-sort";
 import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
@@ -54,26 +54,26 @@ import {
   threadSearchMatchKey,
   threadSearchSubject,
   type ShownOrder,
-} from "@t3tools/client-runtime/state/thread-search";
-import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
+} from "@n1code/client-runtime/state/thread-search";
+import { foldSearchQuery, rankMessageMatches } from "@n1code/shared/paletteSearch";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   threadRuntimeCanArchive,
   type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/models";
+} from "@n1code/client-runtime/state/models";
 import {
   parseScopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
   scopedThreadKey,
-} from "@t3tools/client-runtime/environment";
+} from "@n1code/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
   type ContextMenuSource,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t3tools/contracts";
-import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
+} from "@n1code/contracts";
+import { resolveListedAncestorThreadRef } from "@n1code/client-runtime/state/threads";
 
 import {
   CheckIcon,
@@ -102,7 +102,7 @@ import {
   settlePromise,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@n1code/client-runtime/state/runtime";
 import { isElectron } from "../env";
 import {
   resolveShortcutCommand,
@@ -123,7 +123,7 @@ import {
   memberIconFallbacks,
   pickableProjectGroups,
   selectProjectGroupingSettings,
-} from "@t3tools/client-runtime/state/project-grouping";
+} from "@n1code/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
   projectGroupsSpanEnvironments,
@@ -177,7 +177,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { threadCanStartHandoff } from "@n1code/client-runtime/state/peerLinks";
 import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
 import {
@@ -281,11 +281,8 @@ import {
   type SidebarDropHit,
   type WorkspaceSplitTarget,
 } from "../workspaceSplitLayout";
-import {
-  resolveSidebarThreadClickAction,
-  useWorkspaceSplitStore,
-} from "../workspaceSplitStore";
-import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import { resolveSidebarThreadClickAction, useWorkspaceSplitStore } from "../workspaceSplitStore";
+import { threadChipCopyTarget } from "@n1code/client-runtime/thread-reference";
 import { Button } from "./ui/button";
 import { isProjectPinShortcut, ProjectPinButton } from "./ProjectPinButton";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
@@ -3265,7 +3262,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           router.state.matches.at(-1)?.params ?? {},
         );
         const draftTarget: WorkspaceSplitTarget = { kind: "draft", draftId };
-        const splitMenuState = resolveThreadSplitContextMenuState(currentPrimaryTarget, draftTarget);
+        const splitMenuState = resolveThreadSplitContextMenuState(
+          currentPrimaryTarget,
+          draftTarget,
+        );
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildDraftActionMenuItems({
@@ -4321,7 +4321,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           wokeAt={threadWokeAt(thread, { now: snoozeNow })}
                           isActive={splitThreadSelectionByKey.get(threadKey) === "focused"}
                           splitSelectionState={splitThreadSelectionByKey.get(threadKey) ?? null}
-                          revealRef={focusedRowThreadKey === threadKey ? revealActiveRow : undefined}
+                          revealRef={
+                            focusedRowThreadKey === threadKey ? revealActiveRow : undefined
+                          }
                           isRouteThread={routeThreadKey === threadKey}
                           readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
                           jumpLabel={showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null}

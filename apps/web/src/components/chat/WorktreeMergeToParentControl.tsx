@@ -3,9 +3,14 @@ import type {
   GitCollectAndMergeStrategy,
   GitCollectAndMergeWorktreeResult,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import { useGT } from "gt-react";
-import { AlertTriangleIcon, ArrowDownToLineIcon, CheckCircle2Icon, Loader2Icon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  ArrowDownToLineIcon,
+  CheckCircle2Icon,
+  Loader2Icon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { useOrchestrationPreferences } from "~/orchestrationPreferences";
@@ -160,9 +165,7 @@ export function WorktreeMergeToParentControl(props: {
           <div className="min-w-0 flex-1 space-y-0.5">
             <p className="break-words">{lastResult.message}</p>
             {lastResult.conflictFiles.length > 0 ? (
-              <p className="font-mono text-2xs opacity-85">
-                {lastResult.conflictFiles.join(", ")}
-              </p>
+              <p className="font-mono text-2xs opacity-85">{lastResult.conflictFiles.join(", ")}</p>
             ) : null}
           </div>
         </div>

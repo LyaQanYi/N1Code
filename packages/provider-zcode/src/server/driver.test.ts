@@ -1,13 +1,13 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+import { ProviderInstanceId } from "@n1code/contracts";
+import * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
+import * as ProviderLatestVersions from "@n1code/provider-core/server/ProviderLatestVersions";
+import * as TestProviderHost from "@n1code/provider-testing/TestProviderHost";
+import { writeFakeCli } from "@n1code/provider-testing/fakeCli";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
@@ -158,94 +158,93 @@ describe("ZcodeDriver", () => {
     );
   });
 
-  it.live("creates managed provider instance with checkProvider, checkUsageLimits, and snapshotForCwd", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "zcode-driver-test-" });
-      const binaryPath = writeFakeCli({
-        directory: tempDir,
-        name: "zcode",
-        source: FAKE_ZCODE_CLI_SOURCE,
-      });
+  it.live(
+    "creates managed provider instance with checkProvider, checkUsageLimits, and snapshotForCwd",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "zcode-driver-test-" });
+        const binaryPath = writeFakeCli({
+          directory: tempDir,
+          name: "zcode",
+          source: FAKE_ZCODE_CLI_SOURCE,
+        });
 
-      const instance = yield* ZcodeDriver.create({
-        instanceId: ProviderInstanceId.make("zcode_main"),
-        displayName: "ZCode",
-        accentColor: "#3859FF",
-        environment: [
-          { name: "BIGMODEL_API_KEY", value: "test-quota-key", sensitive: true },
-          { name: "ZCODE_DATA_BASE_DIR", value: tempDir, sensitive: false },
-        ],
-        enabled: true,
-        config: decodeZcodeSettings({
+        const instance = yield* ZcodeDriver.create({
+          instanceId: ProviderInstanceId.make("zcode_main"),
+          displayName: "ZCode",
+          accentColor: "#3859FF",
+          environment: [
+            { name: "BIGMODEL_API_KEY", value: "test-quota-key", sensitive: true },
+            { name: "ZCODE_DATA_BASE_DIR", value: tempDir, sensitive: false },
+          ],
           enabled: true,
-          binaryPath,
-        }),
-      });
+          config: decodeZcodeSettings({
+            enabled: true,
+            binaryPath,
+          }),
+        });
 
-      assert.strictEqual(instance.driverKind, ZCODE_PROVIDER);
-      assert.strictEqual(
-        instance.continuationIdentity.continuationKey,
-        `zcode:data:${tempDir}`,
-      );
-      assert.isDefined(instance.auth);
-      assert.isDefined(instance.orchestrationAdapter);
-      assert.isDefined(instance.textGeneration);
+        assert.strictEqual(instance.driverKind, ZCODE_PROVIDER);
+        assert.strictEqual(instance.continuationIdentity.continuationKey, `zcode:data:${tempDir}`);
+        assert.isDefined(instance.auth);
+        assert.isDefined(instance.orchestrationAdapter);
+        assert.isDefined(instance.textGeneration);
 
-      const refreshed = yield* instance.snapshot.refresh;
-      assert.strictEqual(refreshed.status, "ready");
-      assert.strictEqual(refreshed.version, "0.18.3");
-      assert.deepStrictEqual(refreshed.setup, { canAuthenticate: false, canInstall: false });
-      assert.strictEqual(refreshed.auth.canLogout, false);
-      assert.isTrue(refreshed.models.some((m) => m.slug === "GLM-5.4"));
-      assert.isDefined(refreshed.usageLimits);
-      assert.strictEqual(refreshed.usageLimits?.windows.length, 2);
-      assert.strictEqual(refreshed.usageLimits?.windows[0]?.id, "zcode_5h");
-      assert.strictEqual(refreshed.usageLimits?.windows[0]?.usedPercent, 35);
+        const refreshed = yield* instance.snapshot.refresh;
+        assert.strictEqual(refreshed.status, "ready");
+        assert.strictEqual(refreshed.version, "0.18.3");
+        assert.deepStrictEqual(refreshed.setup, { canAuthenticate: false, canInstall: false });
+        assert.strictEqual(refreshed.auth.canLogout, false);
+        assert.isTrue(refreshed.models.some((m) => m.slug === "GLM-5.4"));
+        assert.isDefined(refreshed.usageLimits);
+        assert.strictEqual(refreshed.usageLimits?.windows.length, 2);
+        assert.strictEqual(refreshed.usageLimits?.windows[0]?.id, "zcode_5h");
+        assert.strictEqual(refreshed.usageLimits?.windows[0]?.usedPercent, 35);
 
-      // Verify Usage page refresh works via checkUsageLimits
-      assert.isDefined(instance.snapshot.refreshUsage);
-      if (instance.snapshot.refreshUsage !== undefined) {
-        yield* instance.snapshot.refreshUsage;
-      }
-      const afterUsageRefresh = yield* instance.snapshot.getSnapshot;
-      assert.strictEqual(afterUsageRefresh.usageLimits?.windows[0]?.usedPercent, 35);
-      assert.strictEqual(afterUsageRefresh.usageLimits?.windows[1]?.id, "zcode_weekly");
-      assert.strictEqual(afterUsageRefresh.usageLimits?.windows[1]?.usedPercent, 12);
+        // Verify Usage page refresh works via checkUsageLimits
+        assert.isDefined(instance.snapshot.refreshUsage);
+        if (instance.snapshot.refreshUsage !== undefined) {
+          yield* instance.snapshot.refreshUsage;
+        }
+        const afterUsageRefresh = yield* instance.snapshot.getSnapshot;
+        assert.strictEqual(afterUsageRefresh.usageLimits?.windows[0]?.usedPercent, 35);
+        assert.strictEqual(afterUsageRefresh.usageLimits?.windows[1]?.id, "zcode_weekly");
+        assert.strictEqual(afterUsageRefresh.usageLimits?.windows[1]?.usedPercent, 12);
 
-      // Verify workspace-scoped commands/skills discovery
-      const cwdSnapshot = yield* instance.snapshotForCwd!(tempDir);
-      assert.isTrue(cwdSnapshot.slashCommands?.some((cmd) => cmd.name === "deploy") === true);
-      assert.isTrue(cwdSnapshot.skills?.some((skill) => skill.name === "review") === true);
+        // Verify workspace-scoped commands/skills discovery
+        const cwdSnapshot = yield* instance.snapshotForCwd!(tempDir);
+        assert.isTrue(cwdSnapshot.slashCommands?.some((cmd) => cmd.name === "deploy") === true);
+        assert.isTrue(cwdSnapshot.skills?.some((skill) => skill.name === "review") === true);
 
-      // Verify setup.canAuthenticate is true when installed without env API key, and false when missing
-      const oauthInstance = yield* ZcodeDriver.create({
-        instanceId: ProviderInstanceId.make("zcode_oauth"),
-        displayName: "ZCode",
-        accentColor: "#3859FF",
-        environment: [{ name: "ZCODE_DATA_BASE_DIR", value: tempDir, sensitive: false }],
-        enabled: true,
-        config: decodeZcodeSettings({ enabled: true, binaryPath }),
-      });
-      assert.isDefined(oauthInstance.auth);
-      const oauthSnap = yield* oauthInstance.snapshot.refresh;
-      assert.deepStrictEqual(oauthSnap.setup, { canAuthenticate: true, canInstall: false });
-      assert.strictEqual(oauthSnap.auth.canLogout, true);
-
-      const missingInstance = yield* ZcodeDriver.create({
-        instanceId: ProviderInstanceId.make("zcode_missing"),
-        displayName: "ZCode",
-        accentColor: "#3859FF",
-        environment: [{ name: "ZCODE_DATA_BASE_DIR", value: tempDir, sensitive: false }],
-        enabled: true,
-        config: decodeZcodeSettings({
+        // Verify setup.canAuthenticate is true when installed without env API key, and false when missing
+        const oauthInstance = yield* ZcodeDriver.create({
+          instanceId: ProviderInstanceId.make("zcode_oauth"),
+          displayName: "ZCode",
+          accentColor: "#3859FF",
+          environment: [{ name: "ZCODE_DATA_BASE_DIR", value: tempDir, sensitive: false }],
           enabled: true,
-          binaryPath: `${tempDir}/does-not-exist-zcode`,
-        }),
-      });
-      const missingSnap = yield* missingInstance.snapshot.refresh;
-      assert.strictEqual(missingSnap.installed, false);
-      assert.deepStrictEqual(missingSnap.setup, { canAuthenticate: false, canInstall: false });
-    }).pipe(Effect.scoped, Effect.provide(driverTestLayer)),
+          config: decodeZcodeSettings({ enabled: true, binaryPath }),
+        });
+        assert.isDefined(oauthInstance.auth);
+        const oauthSnap = yield* oauthInstance.snapshot.refresh;
+        assert.deepStrictEqual(oauthSnap.setup, { canAuthenticate: true, canInstall: false });
+        assert.strictEqual(oauthSnap.auth.canLogout, true);
+
+        const missingInstance = yield* ZcodeDriver.create({
+          instanceId: ProviderInstanceId.make("zcode_missing"),
+          displayName: "ZCode",
+          accentColor: "#3859FF",
+          environment: [{ name: "ZCODE_DATA_BASE_DIR", value: tempDir, sensitive: false }],
+          enabled: true,
+          config: decodeZcodeSettings({
+            enabled: true,
+            binaryPath: `${tempDir}/does-not-exist-zcode`,
+          }),
+        });
+        const missingSnap = yield* missingInstance.snapshot.refresh;
+        assert.strictEqual(missingSnap.installed, false);
+        assert.deepStrictEqual(missingSnap.setup, { canAuthenticate: false, canInstall: false });
+      }).pipe(Effect.scoped, Effect.provide(driverTestLayer)),
   );
 });

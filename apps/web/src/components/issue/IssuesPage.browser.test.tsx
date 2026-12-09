@@ -5,9 +5,9 @@ import {
   ProjectId,
   type IssueListInput,
   type IssueListResult,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@n1code/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";

@@ -1,5 +1,5 @@
-import { cutLineNoteStart } from "@t3tools/shared/diffCutLines";
-import { diffChangeMarker } from "@t3tools/shared/diffExcerpt";
+import { cutLineNoteStart } from "@n1code/shared/diffCutLines";
+import { diffChangeMarker } from "@n1code/shared/diffExcerpt";
 import type { NativeReviewDiffRow, NativeReviewDiffTheme } from "../diffs/nativeReviewDiffSurface";
 import type { NativeReviewDiffFile } from "../diffs/nativeReviewDiffTypes";
 import * as Arr from "effect/Array";

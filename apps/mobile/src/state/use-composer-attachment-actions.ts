@@ -1,12 +1,12 @@
 import * as Dialog from "../components/ui/Dialog";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n1code/client-runtime/errors";
 import { msg } from "gt-react-native";
 import { useRef } from "react";
 import { m } from "../i18n/messages";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ServerConfig } from "@t3tools/contracts";
-import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
-import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
-import { imageMimeType } from "@t3tools/shared/image";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ServerConfig } from "@n1code/contracts";
+import { clampFileAttachmentUploadBytes } from "@n1code/client-runtime/state/attachments";
+import { nextPastedTextFileName } from "@n1code/client-runtime/text-paste";
+import { imageMimeType } from "@n1code/shared/image";
 import type { ComposerTextPaste } from "../components/ComposerEditor";
 import {
   convertPastedImagesToAttachments,

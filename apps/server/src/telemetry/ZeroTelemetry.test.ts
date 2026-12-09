@@ -2,8 +2,8 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
-import * as RelayTracing from "@t3tools/shared/relayTracing";
+import * as OtelEnvironment from "@n1code/shared/otelEnvironment";
+import * as RelayTracing from "@n1code/shared/relayTracing";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -38,7 +38,11 @@ async function collectSourceFiles(dir: string): Promise<Array<string>> {
   for (const entry of entries) {
     const full = NodePath.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name === "node_modules" || entry.name === "dist" || entry.name === "dist-electron") {
+      if (
+        entry.name === "node_modules" ||
+        entry.name === "dist" ||
+        entry.name === "dist-electron"
+      ) {
         continue;
       }
       results.push(...(await collectSourceFiles(full)));

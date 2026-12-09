@@ -8,14 +8,14 @@ import {
   type OrchestrationV2IdleCompaction,
   type OrchestrationV2UserMessageInputIntent,
   ScheduledTaskId,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
-import { filePreviewKind } from "@t3tools/shared/filePreview";
-import { imageMimeType } from "@t3tools/shared/image";
-import { videoMimeType } from "@t3tools/shared/video";
+} from "@n1code/shared/composerContextReferences";
+import { filePreviewKind } from "@n1code/shared/filePreview";
+import { imageMimeType } from "@n1code/shared/image";
+import { videoMimeType } from "@n1code/shared/video";
 import { msg } from "gt-i18n";
 
 /** The working row while N1 Code's own compaction runs. */

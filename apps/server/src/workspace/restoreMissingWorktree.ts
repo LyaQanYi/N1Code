@@ -4,7 +4,7 @@ import {
   type Project,
   type ProjectId,
   type TerminalCwdNotFoundError,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
@@ -408,7 +408,7 @@ export class ThreadWorktreeRestore extends Context.Service<
       options: { readonly recreated: boolean },
     ) => Effect.Effect<A | undefined, E, R>;
   }
->()("t3/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
+>()("n1code/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
 
 // Turn start restores under the same lease, so concurrent restores see each other's worktree.
 export const layerThreadWorktreeRestore = Layer.effect(

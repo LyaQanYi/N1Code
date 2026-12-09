@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { QrCode } from "@t3tools/shared/qrCode";
+import { QrCode } from "@n1code/shared/qrCode";
 
 type QRCodeSvgProps = {
   value: string;

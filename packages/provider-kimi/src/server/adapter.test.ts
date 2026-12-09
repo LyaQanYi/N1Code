@@ -16,12 +16,12 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
-} from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+} from "@n1code/contracts";
+import * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@n1code/provider-core/server/ProviderAdapter";
+import * as ProviderHost from "@n1code/provider-core/server/ProviderHost";
+import * as TestProviderHost from "@n1code/provider-testing/TestProviderHost";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -94,9 +94,8 @@ function makeEnvelope(data: unknown, code = 0, msg = "success") {
 function extractPromptText(content: unknown): string {
   if (!Array.isArray(content)) return "";
   return content
-    .filter(
-      (part): part is { type: string; text: string } =>
-        Boolean(part && typeof part === "object" && "type" in part && part.type === "text"),
+    .filter((part): part is { type: string; text: string } =>
+      Boolean(part && typeof part === "object" && "type" in part && part.type === "text"),
     )
     .map((part) => part.text)
     .join("\n");
@@ -1517,10 +1516,7 @@ describe("KimiAdapterV2 & KimiDriver", () => {
           }),
         );
 
-        const events = yield* collectUntil(
-          eventQueue,
-          (event) => event.type === "turn.terminal",
-        );
+        const events = yield* collectUntil(eventQueue, (event) => event.type === "turn.terminal");
 
         // Terminal completed
         const terminal = events.find((e) => e.type === "turn.terminal");
@@ -1536,7 +1532,8 @@ describe("KimiAdapterV2 & KimiDriver", () => {
         );
         assert.isDefined(reasoningItem);
         assert.strictEqual(
-          reasoningItem!.type === "turn_item.updated" && reasoningItem!.turnItem.type === "reasoning"
+          reasoningItem!.type === "turn_item.updated" &&
+            reasoningItem!.turnItem.type === "reasoning"
             ? reasoningItem!.turnItem.text
             : "",
           "Thinking step done.",
@@ -1612,9 +1609,7 @@ describe("KimiAdapterV2 & KimiDriver", () => {
         assert.isTrue(
           events.some(
             (e) =>
-              e.type === "plan.updated" &&
-              e.plan.kind === "todo_list" &&
-              e.plan.steps.length === 2,
+              e.type === "plan.updated" && e.plan.kind === "todo_list" && e.plan.steps.length === 2,
           ),
         );
         assert.isTrue(
@@ -1626,9 +1621,7 @@ describe("KimiAdapterV2 & KimiDriver", () => {
           ),
         );
         assert.isTrue(
-          events.some(
-            (e) => e.type === "subagent.updated" && e.subagent.status === "completed",
-          ),
+          events.some((e) => e.type === "subagent.updated" && e.subagent.status === "completed"),
         );
 
         // Verify heartbeat pong was sent back
@@ -1739,9 +1732,7 @@ describe("KimiAdapterV2 & KimiDriver", () => {
         },
       );
 
-      assert.isTrue(
-        events.some((e) => e.type === "turn.terminal" && e.status === "completed"),
-      );
+      assert.isTrue(events.some((e) => e.type === "turn.terminal" && e.status === "completed"));
 
       const interactionPosts = mockServer.requests.filter(
         (r) => r.method === "POST" && r.path.includes("/interactions/"),
@@ -1833,11 +1824,16 @@ describe("KimiAdapterV2 & KimiDriver", () => {
       );
       const startedEvents = yield* collectUntil(
         eventQueue,
-        (e) => e.type === "provider_turn.updated" && e.providerTurn.nativeTurnRef?.strength === "strong",
+        (e) =>
+          e.type === "provider_turn.updated" && e.providerTurn.nativeTurnRef?.strength === "strong",
       );
       const runningTurn = startedEvents.find(
-        (e): e is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "provider_turn.updated" }> =>
-          e.type === "provider_turn.updated",
+        (
+          e,
+        ): e is Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { type: "provider_turn.updated" }
+        > => e.type === "provider_turn.updated",
       )!.providerTurn;
 
       yield* session.steerTurn({
@@ -1884,11 +1880,16 @@ describe("KimiAdapterV2 & KimiDriver", () => {
       );
       const startedCancelEvents = yield* collectUntil(
         eventQueue,
-        (e) => e.type === "provider_turn.updated" && e.providerTurn.nativeTurnRef?.strength === "strong",
+        (e) =>
+          e.type === "provider_turn.updated" && e.providerTurn.nativeTurnRef?.strength === "strong",
       );
       const cancelTurn = startedCancelEvents.find(
-        (e): e is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "provider_turn.updated" }> =>
-          e.type === "provider_turn.updated",
+        (
+          e,
+        ): e is Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { type: "provider_turn.updated" }
+        > => e.type === "provider_turn.updated",
       )!.providerTurn;
 
       yield* session.interruptTurn({
@@ -1979,8 +1980,12 @@ describe("KimiAdapterV2 & KimiDriver", () => {
         const turn1 = [...turn1Events]
           .reverse()
           .find(
-            (e): e is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "provider_turn.updated" }> =>
-              e.type === "provider_turn.updated",
+            (
+              e,
+            ): e is Extract<
+              ProviderAdapter.ProviderAdapterV2Event,
+              { type: "provider_turn.updated" }
+            > => e.type === "provider_turn.updated",
           )!.providerTurn;
 
         // Turn 2
@@ -1997,8 +2002,12 @@ describe("KimiAdapterV2 & KimiDriver", () => {
         const turn2 = [...turn2Events]
           .reverse()
           .find(
-            (e): e is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "provider_turn.updated" }> =>
-              e.type === "provider_turn.updated",
+            (
+              e,
+            ): e is Extract<
+              ProviderAdapter.ProviderAdapterV2Event,
+              { type: "provider_turn.updated" }
+            > => e.type === "provider_turn.updated",
           )!.providerTurn;
 
         // applyModelSelection & applyThreadTitle
@@ -2236,18 +2245,20 @@ describe("KimiAdapterV2 & KimiDriver", () => {
   });
 
   it("builds KAP interaction payloads and tool presentations cleanly", () => {
-    assert.deepStrictEqual(
-      buildKimiApprovalResponsePayload({ decision: "accept" }),
-      { kind: "approval", decision: "approved", selected_label: "Allow once" },
-    );
+    assert.deepStrictEqual(buildKimiApprovalResponsePayload({ decision: "accept" }), {
+      kind: "approval",
+      decision: "approved",
+      selected_label: "Allow once",
+    });
     assert.deepStrictEqual(
       buildKimiApprovalResponsePayload({ decision: "decline", feedback: "unsafe" }),
       { kind: "approval", decision: "rejected", feedback: "unsafe", selected_label: "Deny" },
     );
-    assert.deepStrictEqual(
-      buildKimiApprovalResponsePayload({ decision: "cancel" }),
-      { kind: "approval", decision: "cancelled", selected_label: "Cancel" },
-    );
+    assert.deepStrictEqual(buildKimiApprovalResponsePayload({ decision: "cancel" }), {
+      kind: "approval",
+      decision: "cancelled",
+      selected_label: "Cancel",
+    });
 
     const questionReq = {
       questions: [

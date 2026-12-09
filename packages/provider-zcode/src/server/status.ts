@@ -5,17 +5,17 @@ import {
   type ServerProviderModel,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import {
   brokenVersionDetail,
   noCompatibilityPolicy,
   type ProviderCompatibilityLookup,
-} from "@t3tools/provider-core/server/compatibility";
+} from "@n1code/provider-core/server/compatibility";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   type ProviderMaintenanceCapabilities,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+} from "@n1code/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@n1code/provider-core/server/ProviderLatestVersions";
 import {
   buildServerProvider,
   COMPACT_SLASH_COMMAND,
@@ -26,10 +26,10 @@ import {
   spawnAndCollect,
   type ServerProviderDraft,
   type ServerProviderPresentation,
-} from "@t3tools/provider-core/server/snapshotProbe";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { causeErrorTag } from "@t3tools/shared/observability";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+} from "@n1code/provider-core/server/snapshotProbe";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { causeErrorTag } from "@n1code/shared/observability";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -194,14 +194,18 @@ export const discoverZcodeCommandsForCwd = Effect.fn("ZcodeProviderStatus.discov
 
     const [commandsResult, skillsResult] = yield* Effect.all(
       [
-        runZcodeCliCommand(launchTarget, ["commands", "list", "--json", "--cwd", cwd], probeEnv, cwd).pipe(
-          Effect.timeoutOption(timeoutMs),
-          Effect.result,
-        ),
-        runZcodeCliCommand(launchTarget, ["skills", "list", "--json", "--cwd", cwd], probeEnv, cwd).pipe(
-          Effect.timeoutOption(timeoutMs),
-          Effect.result,
-        ),
+        runZcodeCliCommand(
+          launchTarget,
+          ["commands", "list", "--json", "--cwd", cwd],
+          probeEnv,
+          cwd,
+        ).pipe(Effect.timeoutOption(timeoutMs), Effect.result),
+        runZcodeCliCommand(
+          launchTarget,
+          ["skills", "list", "--json", "--cwd", cwd],
+          probeEnv,
+          cwd,
+        ).pipe(Effect.timeoutOption(timeoutMs), Effect.result),
       ],
       { concurrency: "unbounded" },
     );

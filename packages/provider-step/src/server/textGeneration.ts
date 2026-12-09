@@ -1,6 +1,6 @@
-import { TextGenerationError } from "@t3tools/contracts";
-import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import { TextGenerationError } from "@n1code/contracts";
+import * as TextGenerationOperations from "@n1code/provider-core/server/textGenerationOperations";
+import { getModelSelectionStringOptionValue } from "@n1code/shared/model";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -113,7 +113,10 @@ export const makeStepTextGeneration = Effect.fn("makeStepTextGeneration")(functi
           const event = yield* Queue.take(connection.events);
           if (event["type"] === "agent_settled") return;
           const message = event["message"];
-          if (event["type"] === "message_end" && stepRecordString(message, "role") === "assistant") {
+          if (
+            event["type"] === "message_end" &&
+            stepRecordString(message, "role") === "assistant"
+          ) {
             turnError =
               stepRecordString(message, "stopReason") === "error"
                 ? stepTurnErrorDetail(stepRecordString(message, "errorMessage"))

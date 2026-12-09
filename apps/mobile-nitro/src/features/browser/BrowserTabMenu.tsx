@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand } from "@n1code/client-runtime/state/runtime";
 import {
   DEFAULT_PREVIEW_ZOOM_FACTOR,
   type EnvironmentId,
@@ -8,8 +8,8 @@ import {
   type PreviewAdjustInput,
   type PreviewSessionSnapshot,
   type PreviewViewportSetting,
-} from "@t3tools/contracts";
-import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
+} from "@n1code/contracts";
+import { PREVIEW_VIEWPORT_PRESETS } from "@n1code/shared/previewViewport";
 import { msg } from "gt-i18n";
 
 import { m as resolveNow, useMessages } from "../../i18n/messages.ts";

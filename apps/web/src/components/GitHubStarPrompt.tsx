@@ -2,8 +2,8 @@ import {
   AuthSettingsWriteScope,
   type EnvironmentId,
   SourceControlProviderKind,
-} from "@t3tools/contracts";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+} from "@n1code/contracts";
+import { runAtomCommand } from "@n1code/client-runtime/state/runtime";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";

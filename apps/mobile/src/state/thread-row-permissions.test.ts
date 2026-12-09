@@ -3,7 +3,7 @@ import {
   EnvironmentId,
   type AuthSessionState,
   type ServerConfig,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 

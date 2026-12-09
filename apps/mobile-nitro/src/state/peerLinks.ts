@@ -3,18 +3,18 @@ import {
   linkableMachines,
   type LinkableMachine,
   offersLinkedEnvironments,
-} from "@t3tools/client-runtime/link-request";
+} from "@n1code/client-runtime/link-request";
 import {
   connectLinkedEnvironment,
   type LinkedThreadTarget,
-} from "@t3tools/client-runtime/linked-thread";
+} from "@n1code/client-runtime/linked-thread";
 import {
   createPeerLinkEnvironmentAtoms,
   createThreadHandoffEnvironmentAtoms,
-} from "@t3tools/client-runtime/state/peerLinks";
-import { createPeerPairingCodeCommand } from "@t3tools/client-runtime/state/peerPairingCode";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { AuthMcpClientAccess, EnvironmentId } from "@t3tools/contracts";
+} from "@n1code/client-runtime/state/peerLinks";
+import { createPeerPairingCodeCommand } from "@n1code/client-runtime/state/peerPairingCode";
+import { runAtomCommand, squashAtomCommandFailure } from "@n1code/client-runtime/state/runtime";
+import type { AuthMcpClientAccess, EnvironmentId } from "@n1code/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Result from "effect/Result";
 import { useState } from "react";

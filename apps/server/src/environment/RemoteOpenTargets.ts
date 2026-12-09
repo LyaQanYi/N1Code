@@ -1,7 +1,7 @@
-import { type RemoteOpenTarget } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NetService from "@t3tools/shared/Net";
-import { readTailscaleSshEnabled, readTailscaleStatus } from "@t3tools/tailscale";
+import { type RemoteOpenTarget } from "@n1code/contracts";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import * as NetService from "@n1code/shared/Net";
+import { readTailscaleSshEnabled, readTailscaleStatus } from "@n1code/tailscale";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -19,7 +19,7 @@ export class RemoteOpenTargets extends Context.Service<
     /** Waits for an expired value's refresh instead of answering stale. */
     readonly resolveSettledTargets: () => Effect.Effect<ReadonlyArray<RemoteOpenTarget>>;
   }
->()("t3/environment/RemoteOpenTargets") {}
+>()("n1code/environment/RemoteOpenTargets") {}
 
 /** @public */
 export const make = Effect.gen(function* () {

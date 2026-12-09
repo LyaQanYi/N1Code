@@ -3,8 +3,8 @@ import {
   workflowReferenceLabel,
   workflowReferencePullRequest,
   workflowReferenceThreadId,
-} from "@t3tools/client-runtime/workflows";
-import type { EnvironmentId, WorkflowRunSubject } from "@t3tools/contracts";
+} from "@n1code/client-runtime/workflows";
+import type { EnvironmentId, WorkflowRunSubject } from "@n1code/contracts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
 import { openUrl } from "../../platform/native.ts";

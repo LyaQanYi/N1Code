@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import { unseenConnectDevices } from "@t3tools/client-runtime/connect-device-notices";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { unseenConnectDevices } from "@n1code/client-runtime/connect-device-notices";
+import { runAtomCommand } from "@n1code/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
   type AuthConnectDevice,
   type AuthPairingLink,
   type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
 import { Fragment, useEffect, useRef } from "react";

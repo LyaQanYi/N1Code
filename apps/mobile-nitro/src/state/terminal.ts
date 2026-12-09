@@ -6,14 +6,14 @@ import {
   EMPTY_TERMINAL_SESSION_STATE,
   type KnownTerminalSession,
   type TerminalSessionState,
-} from "@t3tools/client-runtime/state/terminal";
+} from "@n1code/client-runtime/state/terminal";
 import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   type EnvironmentId,
   type TerminalAttachInput,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";

@@ -2,7 +2,7 @@ import {
   DEFAULT_ORCHESTRATION_MODE,
   GitCollectAndMergeStrategy,
   OrchestrationMode,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import * as Schema from "effect/Schema";
 
 import { useLocalStorage } from "./hooks/useLocalStorage";

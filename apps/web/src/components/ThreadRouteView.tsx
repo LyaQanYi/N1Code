@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { visibilityParentKey } from "@t3tools/client-runtime/state/threads";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { parseScopedThreadKey, scopedThreadKey } from "@n1code/client-runtime/environment";
+import { parseThreadKey, threadKey } from "@n1code/client-runtime/state/entities";
+import { visibilityParentKey } from "@n1code/client-runtime/state/threads";
+import type { ScopedThreadRef } from "@n1code/contracts";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { T } from "gt-react";
@@ -233,7 +233,10 @@ export function ThreadRouteView({
       if (draftSession) {
         if (
           hiddenKeys.has(
-            threadKey({ environmentId: draftSession.environmentId, threadId: draftSession.threadId }),
+            threadKey({
+              environmentId: draftSession.environmentId,
+              threadId: draftSession.threadId,
+            }),
           )
         ) {
           closeSplitPaneOnce(targetKey);
@@ -352,7 +355,8 @@ export function ThreadRouteView({
     );
   }
 
-  const effectiveBackground = background || (isSplitMode && splitPane ? !splitPane.isFocused : false);
+  const effectiveBackground =
+    background || (isSplitMode && splitPane ? !splitPane.isFocused : false);
   const body = (
     <>
       <BackgroundThreadContext value={effectiveBackground}>

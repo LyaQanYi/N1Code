@@ -4,17 +4,17 @@ import {
   type ServerProvider,
   type ServerProviderAuth,
   type ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import {
   brokenVersionDetail,
   noCompatibilityPolicy,
   type ProviderCompatibilityLookup,
-} from "@t3tools/provider-core/server/compatibility";
+} from "@n1code/provider-core/server/compatibility";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   type ProviderMaintenanceCapabilities,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+} from "@n1code/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@n1code/provider-core/server/ProviderLatestVersions";
 import {
   buildServerProvider,
   DEFAULT_TIMEOUT_MS,
@@ -25,9 +25,9 @@ import {
   resolveProviderProbeTimeoutMs,
   spawnAndCollect,
   type ServerProviderDraft,
-} from "@t3tools/provider-core/server/snapshotProbe";
-import { causeErrorTag } from "@t3tools/shared/observability";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+} from "@n1code/provider-core/server/snapshotProbe";
+import { causeErrorTag } from "@n1code/shared/observability";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -224,7 +224,14 @@ const discoverStepViaRpc = Effect.fn("StepProviderStatus.discoverViaRpc")(functi
   });
   const connection = yield* makeStepRpcConnection({
     command: target.command,
-    args: [...target.prefixArgs, "--mode", "rpc", "--no-session", "--no-update-check", ...launchArgs],
+    args: [
+      ...target.prefixArgs,
+      "--mode",
+      "rpc",
+      "--no-session",
+      "--no-update-check",
+      ...launchArgs,
+    ],
     cwd,
     env,
   });

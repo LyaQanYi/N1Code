@@ -1,7 +1,7 @@
-import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
+import { signalProcessGroup } from "@n1code/provider-core/server/processGroup";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
+import { windowsSystem32Path } from "@n1code/shared/windowsSystem";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -296,7 +296,10 @@ export interface KimiServerClient {
   ) => Effect.Effect<KimiPromptSubmission, KimiServerError | KimiServerTimeoutError>;
   readonly cancelSession: (
     sessionId: string,
-    input?: { readonly agentId?: string | undefined; readonly includeBackground?: boolean | undefined },
+    input?: {
+      readonly agentId?: string | undefined;
+      readonly includeBackground?: boolean | undefined;
+    },
     timeoutMs?: number,
   ) => Effect.Effect<{ readonly cancelled: boolean }, KimiServerError | KimiServerTimeoutError>;
   readonly continueSession: (
@@ -328,7 +331,10 @@ export interface KimiServerClient {
   ) => Effect.Effect<{ readonly archived: boolean }, KimiServerError | KimiServerTimeoutError>;
   readonly deleteSession: (
     sessionId: string,
-    input?: { readonly removeWorktree?: boolean | undefined; readonly deleteBranch?: boolean | undefined },
+    input?: {
+      readonly removeWorktree?: boolean | undefined;
+      readonly deleteBranch?: boolean | undefined;
+    },
     timeoutMs?: number,
   ) => Effect.Effect<{ readonly deleted: boolean }, KimiServerError | KimiServerTimeoutError>;
   readonly waitSession: (
@@ -391,7 +397,11 @@ export interface KimiServerClient {
 
   readonly connectWebSocket: (
     timeoutMs?: number,
-  ) => Effect.Effect<KimiWebSocketConnection, KimiServerError | KimiServerTimeoutError, Scope.Scope>;
+  ) => Effect.Effect<
+    KimiWebSocketConnection,
+    KimiServerError | KimiServerTimeoutError,
+    Scope.Scope
+  >;
   readonly openSessionStream: (
     sessionId: string,
     agentIds?: ReadonlyArray<string>,
@@ -743,12 +753,14 @@ export const makeKimiServerClient = Effect.fn("KimiServer.makeClient")(function*
     );
     const req =
       targetToken !== undefined ? base.pipe(HttpClientRequest.bearerToken(targetToken)) : base;
-    return httpClient.execute(req).pipe(
-      Effect.timeoutOption(Duration.millis(timeoutMs)),
-      Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
-      Effect.ignore,
-      Effect.asVoid,
-    );
+    return httpClient
+      .execute(req)
+      .pipe(
+        Effect.timeoutOption(Duration.millis(timeoutMs)),
+        Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+        Effect.ignore,
+        Effect.asVoid,
+      );
   };
 
   const configuredOrigin = options.serverUrl?.trim().replace(/\/+$/, "");
@@ -918,9 +930,7 @@ export const makeKimiServerClient = Effect.fn("KimiServer.makeClient")(function*
       path: `/api/v1/oauth/usage${query}`,
       timeoutMs,
     }).pipe(
-      Effect.flatMap((data) =>
-        requireParsed("getUsage", parseKimiOauthUsage(data), "oauth usage"),
-      ),
+      Effect.flatMap((data) => requireParsed("getUsage", parseKimiOauthUsage(data), "oauth usage")),
     );
   };
 
@@ -1306,7 +1316,8 @@ export const makeKimiServerClient = Effect.fn("KimiServer.makeClient")(function*
       timeoutMs,
     }).pipe(
       Effect.catchIf(
-        (error) => isKimiServerError(error) && error.kapCode === KIMI_ERROR_CODES.MCP_SERVER_NOT_FOUND,
+        (error) =>
+          isKimiServerError(error) && error.kapCode === KIMI_ERROR_CODES.MCP_SERVER_NOT_FOUND,
         () =>
           requestRaw({
             operation: "upsertMcpServer",
@@ -1389,7 +1400,9 @@ export const makeKimiServerClient = Effect.fn("KimiServer.makeClient")(function*
 
     const sendFrame =
       /* Avoid per-frame tracing spans on WS writes. */
-      Effect.fnUntraced(function* (frame: KimiWsClientFrame): Effect.fn.Return<void, KimiServerError> {
+      Effect.fnUntraced(function* (
+        frame: KimiWsClientFrame,
+      ): Effect.fn.Return<void, KimiServerError> {
         if (transportError !== undefined) {
           return yield* transportError;
         }
@@ -1576,9 +1589,10 @@ export const makeKimiServerClient = Effect.fn("KimiServer.makeClient")(function*
         }
       });
 
-    yield* Effect.forever(
-      Queue.take(inbox).pipe(Effect.flatMap(handleWsEvent)),
-    ).pipe(Effect.ignore, Effect.forkIn(wsScope));
+    yield* Effect.forever(Queue.take(inbox).pipe(Effect.flatMap(handleWsEvent))).pipe(
+      Effect.ignore,
+      Effect.forkIn(wsScope),
+    );
 
     yield* Deferred.await(opened).pipe(
       Effect.timeoutOrElse({
@@ -1611,11 +1625,7 @@ export const makeKimiServerClient = Effect.fn("KimiServer.makeClient")(function*
       );
     });
 
-    const subscribe: KimiWebSocketConnection["subscribe"] = (
-      sessionId,
-      agentIds,
-      cmdTimeoutMs,
-    ) =>
+    const subscribe: KimiWebSocketConnection["subscribe"] = (sessionId, agentIds, cmdTimeoutMs) =>
       sendCommand(
         (requestId) => ({
           type: "subscribe",

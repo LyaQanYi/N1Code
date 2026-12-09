@@ -1,4 +1,4 @@
-import type { EnvironmentId, ToolActivityIcon } from "@t3tools/contracts";
+import type { EnvironmentId, ToolActivityIcon } from "@n1code/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
 import { createContext, type ReactNode, use } from "react";

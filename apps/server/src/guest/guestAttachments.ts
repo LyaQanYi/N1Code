@@ -2,11 +2,11 @@ import {
   GUEST_MESSAGE_MAX_ATTACHMENT_BYTES,
   GUEST_MESSAGE_MAX_ATTACHMENTS,
   isProviderSendTurnSupportedImageMimeType,
-} from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import { markdownDestinationHostPath } from "@t3tools/shared/markdownLinks";
-import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
-import { isAbsolutePath, isNetworkPath } from "@t3tools/shared/path";
+} from "@n1code/contracts";
+import { splitsSurrogatePair } from "@n1code/shared/assistantCitations";
+import { markdownDestinationHostPath } from "@n1code/shared/markdownLinks";
+import { chatMarkdownImageSources } from "@n1code/shared/markdownPipeline";
+import { isAbsolutePath, isNetworkPath } from "@n1code/shared/path";
 
 /** A file from a guest's message request, saved by the multipart parser to a temporary path. */
 export interface GuestUpload {

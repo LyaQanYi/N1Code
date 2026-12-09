@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@n1code/contracts";
 import { ScrollArea } from "../ui/scroll-area";
 import { cn } from "../../lib/utils";
 import { Popover, PopoverPopup, PopoverCreateHandle } from "../ui/popover";
@@ -64,8 +64,7 @@ export function ThreadDetailsCard({
     panelAnimationDurationMs,
   );
   const inlinePlacement = inlineVisible ? placement : inlinePresence.value;
-  const inlineHeight =
-    inlinePlacement?.height ?? Math.max(0, (canvas?.container.height ?? 0) - 52);
+  const inlineHeight = inlinePlacement?.height ?? Math.max(0, (canvas?.container.height ?? 0) - 52);
   const measurementKey = `${threadRef.environmentId}:${threadRef.threadId}:${preferredPlacement?.width ?? "popup"}:${contentKey}`;
   const [measurements, setMeasurements] = useState({
     key: measurementKey,

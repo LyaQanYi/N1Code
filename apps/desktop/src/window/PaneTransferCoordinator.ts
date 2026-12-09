@@ -6,7 +6,7 @@ import type {
   PaneTransferResult,
   PaneTransferRollbackPayload,
   PaneTransferTargetAck,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 
 export const DEFAULT_PANE_TRANSFER_TIMEOUT_MS = 8_000;
 const SETTLED_TRANSFER_RETENTION_MS = 60_000;
@@ -64,7 +64,10 @@ export interface PaneTransferCoordinator<TWindow extends PaneTransferWindowLike>
     request: PaneTransferRequest,
   ) => Promise<PaneTransferResult>;
   readonly claimPendingDeliveries: (window: TWindow) => ReadonlyArray<PaneTransferIncomingPayload>;
-  readonly acknowledgeTransfer: (senderWindow: TWindow, ack: PaneTransferTargetAck) => Promise<boolean>;
+  readonly acknowledgeTransfer: (
+    senderWindow: TWindow,
+    ack: PaneTransferTargetAck,
+  ) => Promise<boolean>;
   readonly handleWindowClosed: (windowId: string) => void;
   readonly dispose: () => void;
 }

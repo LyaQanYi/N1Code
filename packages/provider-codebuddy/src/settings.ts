@@ -4,8 +4,8 @@ import {
   makeBinaryPathSetting,
   makeProviderSettingsSchema,
   trimUnescapedCliArgEdges,
-} from "@t3tools/contracts";
-import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+} from "@n1code/contracts";
+import { tokenizeCliArgs } from "@n1code/shared/cliArgs";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

@@ -1,12 +1,12 @@
 // Step Code RPC frames are LF-delimited JSON with trailing CR stripped.
-import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { signalProcessGroup } from "@n1code/provider-core/server/processGroup";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
 import {
   MAX_TOOL_OUTPUT_IMAGES,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
-} from "@t3tools/shared/toolOutput";
-import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
+} from "@n1code/shared/toolOutput";
+import { windowsSystem32Path } from "@n1code/shared/windowsSystem";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -45,13 +45,10 @@ export class StepRpcError extends Schema.TaggedError<
 export class StepRpcTimeoutError extends Schema.TaggedError<
   StepRpcTimeoutError,
   { readonly brand: unique symbol }
->()(
-  "StepRpcTimeoutError",
-  {
-    operation: Schema.String,
-    timeoutMs: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
-  },
-) {
+>()("StepRpcTimeoutError", {
+  operation: Schema.String,
+  timeoutMs: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
+}) {
   override get message(): string {
     return `Step Code RPC ${this.operation} failed: timed out after ${this.timeoutMs}ms.`;
   }
@@ -165,9 +162,7 @@ const wrapScriptLaunchTarget = Effect.fn("StepRpc.wrapScriptLaunchTarget")(funct
     };
   }
   if (isMac) {
-    if (
-      yield* fs.exists(STEP_MACOS_ELECTRON_BINARY).pipe(Effect.orElseSucceed(() => false))
-    ) {
+    if (yield* fs.exists(STEP_MACOS_ELECTRON_BINARY).pipe(Effect.orElseSucceed(() => false))) {
       return {
         command: STEP_MACOS_ELECTRON_BINARY,
         prefixArgs: [scriptPath],
@@ -229,7 +224,10 @@ export const resolveStepLaunchTarget = Effect.fn("StepRpc.resolveStepLaunchTarge
   // 2. Common standalone install locations
   const home = environment.HOME?.trim() || environment.USERPROFILE?.trim() || homeDir;
   const standaloneCandidates = isWindows
-    ? [path.join(home, ".stepcode", "bin", "step.exe"), path.join(home, ".local", "bin", "step.exe")]
+    ? [
+        path.join(home, ".stepcode", "bin", "step.exe"),
+        path.join(home, ".local", "bin", "step.exe"),
+      ]
     : [
         path.join(home, ".stepcode", "bin", "step"),
         path.join(home, ".local", "bin", "step"),

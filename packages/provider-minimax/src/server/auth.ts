@@ -4,12 +4,12 @@ import {
   SignInUrl,
   type ProviderAuthMethod,
   type ProviderInstanceId,
-} from "@t3tools/contracts";
-import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
-import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+} from "@n1code/contracts";
+import type { ProviderAuthController } from "@n1code/provider-core/server/auth";
+import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
+import * as ProviderAuthFlow from "@n1code/provider-core/server/providerAuthFlow";
+import { spawnAndCollect } from "@n1code/provider-core/server/snapshotProbe";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -158,38 +158,38 @@ export function parseMinimaxRegionValue(raw: string | undefined): MinimaxRegion 
   return undefined;
 }
 
-export const resolveMinimaxDefaultRegion = Effect.fn("MinimaxAuth.resolveDefaultRegion")(function* (
-  input: {
+export const resolveMinimaxDefaultRegion = Effect.fn("MinimaxAuth.resolveDefaultRegion")(
+  function* (input: {
     readonly environment: NodeJS.ProcessEnv;
     readonly homeDirectory: string;
+  }): Effect.fn.Return<MinimaxRegion, never, FileSystem.FileSystem | Path.Path> {
+    const envRegion =
+      parseMinimaxRegionValue(input.environment.MINIMAX_REGION) ??
+      parseMinimaxRegionValue(input.environment.MINIMAX_OAUTH_REGION);
+    if (envRegion !== undefined) return envRegion;
+
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const rawDataDir = resolveMinimaxDataDir(input.environment);
+    const dataDir =
+      rawDataDir !== undefined
+        ? expandHomePath(rawDataDir, input.homeDirectory)
+        : path.join(input.homeDirectory, ".minimax");
+
+    const stored = yield* readMinimaxStoredOAuthCredential(dataDir);
+    if (stored !== undefined) return stored.region;
+
+    const hasGlobalState = yield* fs
+      .exists(path.join(dataDir, "auth", "prod", "global", "mcode-public", "auth-state.json"))
+      .pipe(Effect.orElseSucceed(() => false));
+    const hasCnState = yield* fs
+      .exists(path.join(dataDir, "auth", "prod", "cn", "mcode-public", "auth-state.json"))
+      .pipe(Effect.orElseSucceed(() => false));
+    if (hasGlobalState && !hasCnState) return MINIMAX_AUTH_METHOD_GLOBAL;
+
+    return MINIMAX_AUTH_METHOD_CN;
   },
-): Effect.fn.Return<MinimaxRegion, never, FileSystem.FileSystem | Path.Path> {
-  const envRegion =
-    parseMinimaxRegionValue(input.environment.MINIMAX_REGION) ??
-    parseMinimaxRegionValue(input.environment.MINIMAX_OAUTH_REGION);
-  if (envRegion !== undefined) return envRegion;
-
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const rawDataDir = resolveMinimaxDataDir(input.environment);
-  const dataDir =
-    rawDataDir !== undefined
-      ? expandHomePath(rawDataDir, input.homeDirectory)
-      : path.join(input.homeDirectory, ".minimax");
-
-  const stored = yield* readMinimaxStoredOAuthCredential(dataDir);
-  if (stored !== undefined) return stored.region;
-
-  const hasGlobalState = yield* fs
-    .exists(path.join(dataDir, "auth", "prod", "global", "mcode-public", "auth-state.json"))
-    .pipe(Effect.orElseSucceed(() => false));
-  const hasCnState = yield* fs
-    .exists(path.join(dataDir, "auth", "prod", "cn", "mcode-public", "auth-state.json"))
-    .pipe(Effect.orElseSucceed(() => false));
-  if (hasGlobalState && !hasCnState) return MINIMAX_AUTH_METHOD_GLOBAL;
-
-  return MINIMAX_AUTH_METHOD_CN;
-});
+);
 
 function resolveMinimaxLoginRegion(methodId: string): MinimaxRegion | undefined {
   if (methodId === MINIMAX_AUTH_METHOD_CN || methodId === MINIMAX_AUTH_METHOD_GLOBAL) {

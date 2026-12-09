@@ -1,5 +1,5 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
-import { defineProviderClient } from "@t3tools/provider-core/client";
+import { ProviderDriverKind } from "@n1code/contracts";
+import { defineProviderClient } from "@n1code/provider-core/client";
 
 import { KIMI_API_KEY_ENV_VAR, KIMI_HOME_ENV_VAR, KimiSettings } from "./settings.ts";
 

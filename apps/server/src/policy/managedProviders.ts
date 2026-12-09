@@ -14,21 +14,21 @@ import {
   resolveProviderInstanceEnabled,
   type RuntimeMode,
   type ServerSettings,
-} from "@t3tools/contracts";
-import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
-import { codebuddyClient } from "@t3tools/provider-codebuddy/client";
-import { cursorClient } from "@t3tools/provider-cursor/client";
-import { fxClient } from "@t3tools/provider-fx/client";
-import { kimiClient } from "@t3tools/provider-kimi/client";
-import { kiroClient } from "@t3tools/provider-kiro/client";
-import { minimaxClient } from "@t3tools/provider-minimax/client";
-import { museClient } from "@t3tools/provider-muse/client";
-import { openCodeClient } from "@t3tools/provider-opencode/client";
-import { piClient } from "@t3tools/provider-pi/client";
-import { qoderClient } from "@t3tools/provider-qoder/client";
-import { stepClient } from "@t3tools/provider-step/client";
-import { zcodeClient } from "@t3tools/provider-zcode/client";
-import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
+} from "@n1code/contracts";
+import { acpRegistryClient } from "@n1code/provider-acp-registry/client";
+import { codebuddyClient } from "@n1code/provider-codebuddy/client";
+import { cursorClient } from "@n1code/provider-cursor/client";
+import { fxClient } from "@n1code/provider-fx/client";
+import { kimiClient } from "@n1code/provider-kimi/client";
+import { kiroClient } from "@n1code/provider-kiro/client";
+import { minimaxClient } from "@n1code/provider-minimax/client";
+import { museClient } from "@n1code/provider-muse/client";
+import { openCodeClient } from "@n1code/provider-opencode/client";
+import { piClient } from "@n1code/provider-pi/client";
+import { qoderClient } from "@n1code/provider-qoder/client";
+import { stepClient } from "@n1code/provider-step/client";
+import { zcodeClient } from "@n1code/provider-zcode/client";
+import type { ProviderClientDefinition } from "@n1code/provider-core/client";
 
 interface KnownDriver {
   readonly label: string;

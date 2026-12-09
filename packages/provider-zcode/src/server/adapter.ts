@@ -26,40 +26,40 @@ import {
   type ServerProviderModel,
   type ToolActivityIcon,
   type ToolActivitySource,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
-} from "@t3tools/provider-core/server/adapterDriver";
+} from "@n1code/provider-core/server/adapterDriver";
 import {
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
-} from "@t3tools/provider-core/server/attachmentPrompt";
+} from "@n1code/provider-core/server/attachmentPrompt";
 import {
   makeProviderFailure,
   makeProviderFailureTurnItem,
-} from "@t3tools/provider-core/server/failure";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+} from "@n1code/provider-core/server/failure";
+import * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
+import { mergeProviderInstanceEnvironment } from "@n1code/provider-core/server/instanceEnvironment";
+import * as McpProviderSession from "@n1code/provider-core/server/mcpSession";
+import * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
+import { mcpToolPresentation } from "@n1code/provider-core/server/mcpToolPresentation";
+import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
+import * as ProviderAdapter from "@n1code/provider-core/server/ProviderAdapter";
+import type * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
+import * as ProviderHost from "@n1code/provider-core/server/ProviderHost";
+import { buildRuntimeInstructions } from "@n1code/provider-core/server/runtimeInstructions";
+import { turnScopedSelectionTransition } from "@n1code/provider-core/server/selectionTransition";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { imageMimeTypeFromBytes } from "@n1code/shared/image";
+import { viewedImagePreviewPath } from "@n1code/shared/mediaPreview";
+import { getModelSelectionStringOptionValue } from "@n1code/shared/model";
 import {
   dynamicToolTitle,
   formatReadToolLabel,
   formatSearchToolLabel,
-} from "@t3tools/shared/toolActivity";
+} from "@n1code/shared/toolActivity";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -768,9 +768,7 @@ function extractToolResultInfo(
   return { outputText, outputValue, exitCode, diffStr, isError };
 }
 
-function mapZcodePermissionOptions(
-  rawOptions: ReadonlyArray<ZcodePermissionOption>,
-): {
+function mapZcodePermissionOptions(rawOptions: ReadonlyArray<ZcodePermissionOption>): {
   readonly options: ReadonlyArray<ProviderApprovalOption>;
   readonly optionByDecision: ReadonlyMap<ProviderApprovalDecision, ZcodePermissionOption>;
 } {
@@ -1290,10 +1288,10 @@ export const makeZcodeAdapterV2 = Effect.fn("makeZcodeAdapterV2")(function* (
         const reasoningLevel =
           availableModel !== undefined
             ? resolveZcodeReasoningLevel(availableModel, requestedEffort)
-            : (requestedEffort?.trim() ||
-                (requestedSlug.toLowerCase().startsWith("glm-5")
-                  ? ZCODE_DEFAULT_THOUGHT_LEVEL
-                  : undefined));
+            : requestedEffort?.trim() ||
+              (requestedSlug.toLowerCase().startsWith("glm-5")
+                ? ZCODE_DEFAULT_THOUGHT_LEVEL
+                : undefined);
 
         const providerId =
           availableModel?.ref.providerId ??
@@ -1949,10 +1947,11 @@ export const makeZcodeAdapterV2 = Effect.fn("makeZcodeAdapterV2")(function* (
 
       // ── Interactive Reverse-Request Handlers ───────────────────────────────
 
-      const handlePermissionRequest = Effect.fn("ZcodeAdapterV2.handlePermissionRequest")(function* (
-        params: ZcodePermissionRequestParams,
-      ): Effect.fn.Return<ZcodePermissionDecisionResponse, never> {
-        const setupResult = yield* eventPermit.withPermits(1)(
+      const handlePermissionRequest = Effect.fn("ZcodeAdapterV2.handlePermissionRequest")(
+        function* (
+          params: ZcodePermissionRequestParams,
+        ): Effect.fn.Return<ZcodePermissionDecisionResponse, never> {
+          const setupResult = yield* eventPermit.withPermits(1)(
             Effect.gen(function* () {
               const turn = activeTurn;
               if (
@@ -2085,137 +2084,68 @@ export const makeZcodeAdapterV2 = Effect.fn("makeZcodeAdapterV2")(function* (
             } satisfies ZcodePermissionDecisionResponse;
           }
           return yield* Deferred.await(setupResult);
-      });
+        },
+      );
 
       const handleUserInputRequest = Effect.fn("ZcodeAdapterV2.handleUserInputRequest")(function* (
         params: ZcodeUserInputRequestParams,
       ): Effect.fn.Return<ZcodeUserInputResponse, never> {
         const setupResult = yield* eventPermit.withPermits(1)(
-            Effect.gen(function* () {
-              const turn = activeTurn;
-              if (
-                closed ||
-                broken ||
-                turn === undefined ||
-                thread === undefined ||
-                (activeZcodeSessionId !== undefined && params.sessionId !== activeZcodeSessionId)
-              ) {
-                return undefined;
+          Effect.gen(function* () {
+            const turn = activeTurn;
+            if (
+              closed ||
+              broken ||
+              turn === undefined ||
+              thread === undefined ||
+              (activeZcodeSessionId !== undefined && params.sessionId !== activeZcodeSessionId)
+            ) {
+              return undefined;
+            }
+            yield* flushDirtyBlocks(turn);
+
+            const time = yield* DateTime.now;
+            const schemaObj = asRecord(params.schema);
+            const isPlanApproval =
+              zcodeRecordString(schemaObj, "interaction") === "plan_approval" ||
+              isExitPlanModeTool(params.toolName ?? "");
+
+            if (isPlanApproval) {
+              const planMarkdown = extractProposedPlan(params.input, params.prompt);
+              if (planMarkdown !== null) {
+                yield* emitProposedPlan(
+                  turn,
+                  params.toolCallId ?? params.requestId,
+                  planMarkdown,
+                ).pipe(Effect.ignore);
               }
-              yield* flushDirtyBlocks(turn);
+            }
 
-              const time = yield* DateTime.now;
-              const schemaObj = asRecord(params.schema);
-              const isPlanApproval =
-                zcodeRecordString(schemaObj, "interaction") === "plan_approval" ||
-                isExitPlanModeTool(params.toolName ?? "");
+            const requestId = yield* idAllocator.allocate
+              .runtimeRequest({
+                driver: ZCODE_PROVIDER,
+                providerTurnId: turn.providerTurn.id,
+                nativeRequestId: params.requestId,
+              })
+              .pipe(Effect.orElseSucceed(() => undefined));
+            if (requestId === undefined) return undefined;
 
-              if (isPlanApproval) {
-                const planMarkdown = extractProposedPlan(params.input, params.prompt);
-                if (planMarkdown !== null) {
-                  yield* emitProposedPlan(
-                    turn,
-                    params.toolCallId ?? params.requestId,
-                    planMarkdown,
-                  ).pipe(Effect.ignore);
-                }
-              }
+            const nodeId = idAllocator.derive.approvalNode({ requestId });
+            const itemBase = allocateBaseItem(turn, `request:${params.requestId}`, time);
+            const deferred = yield* Deferred.make<ZcodeUserInputResponse, never>();
 
-              const requestId = yield* idAllocator.allocate
-                .runtimeRequest({
-                  driver: ZCODE_PROVIDER,
-                  providerTurnId: turn.providerTurn.id,
-                  nativeRequestId: params.requestId,
-                })
-                .pipe(Effect.orElseSucceed(() => undefined));
-              if (requestId === undefined) return undefined;
-
-              const nodeId = idAllocator.derive.approvalNode({ requestId });
-              const itemBase = allocateBaseItem(turn, `request:${params.requestId}`, time);
-              const deferred = yield* Deferred.make<ZcodeUserInputResponse, never>();
-
-              if (isPlanApproval) {
-                const runtimeRequest: OrchestrationV2RuntimeRequest = {
-                  id: requestId,
-                  nodeId,
-                  providerTurnId: turn.providerTurn.id,
-                  nativeRequestRef: nativeRef(params.requestId),
-                  kind: "permission",
-                  status: "pending",
-                  responseCapability: {
-                    type: "live",
-                    providerSessionId: input.providerSessionId,
-                    supportsFeedback: true,
-                  },
-                  createdAt: time,
-                  resolvedAt: null,
-                };
-                const node: OrchestrationV2ExecutionNode = {
-                  id: nodeId,
-                  threadId: turn.input.threadId,
-                  runId: turn.input.runId,
-                  parentNodeId: turn.input.rootNodeId,
-                  rootNodeId: turn.input.rootNodeId,
-                  kind: "approval_request",
-                  status: "waiting",
-                  countsForRun: false,
-                  providerThreadId: turn.input.providerThread.id,
-                  providerTurnId: turn.providerTurn.id,
-                  nativeItemRef: nativeRef(params.requestId),
-                  runtimeRequestId: requestId,
-                  checkpointScopeId: null,
-                  startedAt: time,
-                  completedAt: null,
-                };
-                const item: OrchestrationV2TurnItem = {
-                  ...itemBase,
-                  id: idAllocator.derive.approvalTurnItem({ requestId }),
-                  nodeId,
-                  status: "waiting",
-                  title: null,
-                  completedAt: null,
-                  type: "approval_request",
-                  requestId,
-                  requestKind: "permission",
-                  prompt:
-                    params.prompt?.trim() || "Approve proposed plan and begin implementation?",
-                  options: [
-                    { decision: "accept", label: "Approve plan" },
-                    { decision: "decline", label: "Keep planning" },
-                  ],
-                };
-                pendingRequests.set(requestId, {
-                  kind: "user_input",
-                  nativeRequestId: params.requestId,
-                  isPlanApproval: true,
-                  deferred,
-                  request: runtimeRequest,
-                  node,
-                  item,
-                });
-                yield* emit({
-                  type: "runtime_request.updated",
-                  driver: ZCODE_PROVIDER,
-                  threadId: turn.input.threadId,
-                  runtimeRequest,
-                });
-                yield* emit({ type: "node.updated", driver: ZCODE_PROVIDER, node });
-                yield* emit({ type: "turn_item.updated", driver: ZCODE_PROVIDER, turnItem: item });
-                yield* updateSession("waiting");
-                return deferred;
-              }
-
-              const questions = mapZcodeUserInputQuestions(params);
+            if (isPlanApproval) {
               const runtimeRequest: OrchestrationV2RuntimeRequest = {
                 id: requestId,
                 nodeId,
                 providerTurnId: turn.providerTurn.id,
                 nativeRequestRef: nativeRef(params.requestId),
-                kind: "user_input",
+                kind: "permission",
                 status: "pending",
                 responseCapability: {
                   type: "live",
                   providerSessionId: input.providerSessionId,
+                  supportsFeedback: true,
                 },
                 createdAt: time,
                 resolvedAt: null,
@@ -2226,7 +2156,7 @@ export const makeZcodeAdapterV2 = Effect.fn("makeZcodeAdapterV2")(function* (
                 runId: turn.input.runId,
                 parentNodeId: turn.input.rootNodeId,
                 rootNodeId: turn.input.rootNodeId,
-                kind: "user_input_request",
+                kind: "approval_request",
                 status: "waiting",
                 countsForRun: false,
                 providerThreadId: turn.input.providerThread.id,
@@ -2244,15 +2174,19 @@ export const makeZcodeAdapterV2 = Effect.fn("makeZcodeAdapterV2")(function* (
                 status: "waiting",
                 title: null,
                 completedAt: null,
-                type: "user_input_request",
+                type: "approval_request",
                 requestId,
-                questions: [...questions],
+                requestKind: "permission",
+                prompt: params.prompt?.trim() || "Approve proposed plan and begin implementation?",
+                options: [
+                  { decision: "accept", label: "Approve plan" },
+                  { decision: "decline", label: "Keep planning" },
+                ],
               };
-
               pendingRequests.set(requestId, {
                 kind: "user_input",
                 nativeRequestId: params.requestId,
-                isPlanApproval: false,
+                isPlanApproval: true,
                 deferred,
                 request: runtimeRequest,
                 node,
@@ -2268,16 +2202,81 @@ export const makeZcodeAdapterV2 = Effect.fn("makeZcodeAdapterV2")(function* (
               yield* emit({ type: "turn_item.updated", driver: ZCODE_PROVIDER, turnItem: item });
               yield* updateSession("waiting");
               return deferred;
-            }),
-          );
+            }
 
-          if (setupResult === undefined) {
-            return {
-              action: "cancel",
-              reason: "ZCode adapter has no active turn for this user input request.",
-            } satisfies ZcodeUserInputResponse;
-          }
-          return yield* Deferred.await(setupResult);
+            const questions = mapZcodeUserInputQuestions(params);
+            const runtimeRequest: OrchestrationV2RuntimeRequest = {
+              id: requestId,
+              nodeId,
+              providerTurnId: turn.providerTurn.id,
+              nativeRequestRef: nativeRef(params.requestId),
+              kind: "user_input",
+              status: "pending",
+              responseCapability: {
+                type: "live",
+                providerSessionId: input.providerSessionId,
+              },
+              createdAt: time,
+              resolvedAt: null,
+            };
+            const node: OrchestrationV2ExecutionNode = {
+              id: nodeId,
+              threadId: turn.input.threadId,
+              runId: turn.input.runId,
+              parentNodeId: turn.input.rootNodeId,
+              rootNodeId: turn.input.rootNodeId,
+              kind: "user_input_request",
+              status: "waiting",
+              countsForRun: false,
+              providerThreadId: turn.input.providerThread.id,
+              providerTurnId: turn.providerTurn.id,
+              nativeItemRef: nativeRef(params.requestId),
+              runtimeRequestId: requestId,
+              checkpointScopeId: null,
+              startedAt: time,
+              completedAt: null,
+            };
+            const item: OrchestrationV2TurnItem = {
+              ...itemBase,
+              id: idAllocator.derive.approvalTurnItem({ requestId }),
+              nodeId,
+              status: "waiting",
+              title: null,
+              completedAt: null,
+              type: "user_input_request",
+              requestId,
+              questions: [...questions],
+            };
+
+            pendingRequests.set(requestId, {
+              kind: "user_input",
+              nativeRequestId: params.requestId,
+              isPlanApproval: false,
+              deferred,
+              request: runtimeRequest,
+              node,
+              item,
+            });
+            yield* emit({
+              type: "runtime_request.updated",
+              driver: ZCODE_PROVIDER,
+              threadId: turn.input.threadId,
+              runtimeRequest,
+            });
+            yield* emit({ type: "node.updated", driver: ZCODE_PROVIDER, node });
+            yield* emit({ type: "turn_item.updated", driver: ZCODE_PROVIDER, turnItem: item });
+            yield* updateSession("waiting");
+            return deferred;
+          }),
+        );
+
+        if (setupResult === undefined) {
+          return {
+            action: "cancel",
+            reason: "ZCode adapter has no active turn for this user input request.",
+          } satisfies ZcodeUserInputResponse;
+        }
+        return yield* Deferred.await(setupResult);
       });
 
       appServerClient.setHandlers({
@@ -2634,12 +2633,7 @@ export const makeZcodeAdapterV2 = Effect.fn("makeZcodeAdapterV2")(function* (
               cacheCreationTokens:
                 nonNegativeInt(cache?.["write"]) ?? turn.usage.cacheCreationTokens,
             };
-            yield* updateTokenUsage(
-              turn,
-              turn.usage,
-              "partial",
-              nonNegativeInt(tokens["total"]),
-            );
+            yield* updateTokenUsage(turn, turn.usage, "partial", nonNegativeInt(tokens["total"]));
           }
           return;
         }
@@ -2742,7 +2736,10 @@ export const makeZcodeAdapterV2 = Effect.fn("makeZcodeAdapterV2")(function* (
         switch (kind) {
           case "scheduled":
           case "started": {
-            if (payload["input"] !== undefined && zcodeRecordBoolean(payload, "inputOmitted") !== true) {
+            if (
+              payload["input"] !== undefined &&
+              zcodeRecordBoolean(payload, "inputOmitted") !== true
+            ) {
               toolCall.input = payload["input"];
             }
             toolCall.status = "running";
@@ -2829,11 +2826,12 @@ export const makeZcodeAdapterV2 = Effect.fn("makeZcodeAdapterV2")(function* (
       });
 
       const handleSessionEvent = Effect.fnUntraced(function* (event: ZcodeSessionEventEnvelope) {
-        if (options.nativeEventLogger && event.type !== "model.streaming" && event.type !== "part.delta") {
-          yield* options.nativeEventLogger.write(
-            { provider: "zcode", event },
-            input.threadId,
-          );
+        if (
+          options.nativeEventLogger &&
+          event.type !== "model.streaming" &&
+          event.type !== "part.delta"
+        ) {
+          yield* options.nativeEventLogger.write({ provider: "zcode", event }, input.threadId);
         }
 
         if (activeZcodeSessionId !== undefined && event.sessionId !== activeZcodeSessionId) {
@@ -2949,8 +2947,7 @@ export const makeZcodeAdapterV2 = Effect.fn("makeZcodeAdapterV2")(function* (
               return;
             }
             if (resultType.startsWith("error")) {
-              const detail =
-                responseText?.trim() || `ZCode turn failed (${resultType}).`;
+              const detail = responseText?.trim() || `ZCode turn failed (${resultType}).`;
               yield* finishTurn(turn, "failed", detail, "reusable");
               return;
             }
@@ -3026,7 +3023,10 @@ export const makeZcodeAdapterV2 = Effect.fn("makeZcodeAdapterV2")(function* (
           if (contextWindow !== undefined && contextWindow > 0) {
             appliedContextWindow = contextWindow;
           }
-          if (activeTurn !== undefined && (contextUsed !== undefined || contextWindow !== undefined)) {
+          if (
+            activeTurn !== undefined &&
+            (contextUsed !== undefined || contextWindow !== undefined)
+          ) {
             yield* updateTokenUsage(
               activeTurn,
               activeTurn.usage,
@@ -3245,7 +3245,9 @@ export const makeZcodeAdapterV2 = Effect.fn("makeZcodeAdapterV2")(function* (
         readonly resumeSessionId?: string | undefined;
       }) {
         if (closed || broken) {
-          return yield* protocolError("ZCode app-server session is unavailable; reopen the session");
+          return yield* protocolError(
+            "ZCode app-server session is unavailable; reopen the session",
+          );
         }
         yield* closeActiveZcodeSession(true);
 
@@ -3372,15 +3374,17 @@ export const makeZcodeAdapterV2 = Effect.fn("makeZcodeAdapterV2")(function* (
               "attachment_unreadable",
             );
           }
-          const bytes = yield* fileSystem.readFile(attachmentPath).pipe(
-            Effect.mapError((cause) =>
-              protocolError(
-                `Cannot read ZCode image attachment '${attachment.name}'`,
-                cause,
-                "attachment_unreadable",
+          const bytes = yield* fileSystem
+            .readFile(attachmentPath)
+            .pipe(
+              Effect.mapError((cause) =>
+                protocolError(
+                  `Cannot read ZCode image attachment '${attachment.name}'`,
+                  cause,
+                  "attachment_unreadable",
+                ),
               ),
-            ),
-          );
+            );
           attachments.push({
             type: "image",
             name: attachment.name,
@@ -3501,8 +3505,10 @@ export const makeZcodeAdapterV2 = Effect.fn("makeZcodeAdapterV2")(function* (
           turnInput.runtimePolicy,
         );
 
-        let payload: { readonly content: string; readonly attachments: ReadonlyArray<ZcodeRecord> } =
-          { content: "", attachments: [] };
+        let payload: {
+          readonly content: string;
+          readonly attachments: ReadonlyArray<ZcodeRecord>;
+        } = { content: "", attachments: [] };
         let compactInstructions: string | undefined;
 
         if (compact) {
@@ -3514,7 +3520,8 @@ export const makeZcodeAdapterV2 = Effect.fn("makeZcodeAdapterV2")(function* (
           if (!runtimeInstructionsSent) {
             prefixBlocks.push(
               buildRuntimeInstructions({
-                agentFeedback: mcpSession !== undefined ? (turnInput.agentFeedback ?? "off") : "off",
+                agentFeedback:
+                  mcpSession !== undefined ? (turnInput.agentFeedback ?? "off") : "off",
                 harness: "ZCode",
                 model: targetModel,
                 reasoningEffort: targetEffort,

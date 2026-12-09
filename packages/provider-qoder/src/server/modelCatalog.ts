@@ -4,9 +4,9 @@ import {
   type ProviderOptionChoice,
   type ProviderOptionDescriptor,
   type ServerProviderModel,
-} from "@t3tools/contracts";
-import { providerModelsFromSettings } from "@t3tools/provider-core/server/snapshotProbe";
-import { createModelCapabilities, getProviderOptionDescriptors } from "@t3tools/shared/model";
+} from "@n1code/contracts";
+import { providerModelsFromSettings } from "@n1code/provider-core/server/snapshotProbe";
+import { createModelCapabilities, getProviderOptionDescriptors } from "@n1code/shared/model";
 import * as Predicate from "effect/Predicate";
 
 import { QODER_DEFAULT_MODEL } from "../settings.ts";
@@ -101,13 +101,11 @@ function reasoningEffortDescriptor(model: QoderModelInfo): ProviderOptionDescrip
     type: "select",
     role: "reasoning",
     ...(defaultEffort !== undefined ? { currentValue: defaultEffort } : {}),
-    options: efforts.map(
-      (effort): ProviderOptionChoice => ({
-        id: effort,
-        label: formatReasoningEffortLabel(effort),
-        ...(effort === defaultEffort ? { isDefault: true } : {}),
-      }),
-    ),
+    options: efforts.map((effort): ProviderOptionChoice => ({
+      id: effort,
+      label: formatReasoningEffortLabel(effort),
+      ...(effort === defaultEffort ? { isDefault: true } : {}),
+    })),
   };
 }
 
@@ -117,26 +115,21 @@ function contextWindowDescriptor(model: QoderModelInfo): ProviderOptionDescripto
   }
   const unique = Array.from(
     new Set(
-      model.availableContextWindows.filter(
-        (tokens) => Number.isFinite(tokens) && tokens > 0,
-      ),
+      model.availableContextWindows.filter((tokens) => Number.isFinite(tokens) && tokens > 0),
     ),
   ).toSorted((left, right) => left - right);
   if (unique.length <= 1) return undefined;
-  const defaultWindow =
-    unique.find((tokens) => tokens === model.defaultContextWindow) ?? unique[0];
+  const defaultWindow = unique.find((tokens) => tokens === model.defaultContextWindow) ?? unique[0];
   return {
     id: "contextWindow",
     label: "Context Window",
     type: "select",
     ...(defaultWindow !== undefined ? { currentValue: String(defaultWindow) } : {}),
-    options: unique.map(
-      (tokens): ProviderOptionChoice => ({
-        id: String(tokens),
-        label: formatQoderContextWindowLabel(tokens),
-        ...(tokens === defaultWindow ? { isDefault: true } : {}),
-      }),
-    ),
+    options: unique.map((tokens): ProviderOptionChoice => ({
+      id: String(tokens),
+      label: formatQoderContextWindowLabel(tokens),
+      ...(tokens === defaultWindow ? { isDefault: true } : {}),
+    })),
   };
 }
 
@@ -162,8 +155,7 @@ export function parseQoderInitializeModels(
     if (slug.length === 0 || seen.has(slug)) continue;
     seen.add(slug);
     const name = model.displayName.trim() || slug;
-    const aliases =
-      name.toLowerCase() !== slug.toLowerCase() ? [name] : undefined;
+    const aliases = name.toLowerCase() !== slug.toLowerCase() ? [name] : undefined;
     parsed.push({
       slug,
       name,
@@ -219,13 +211,8 @@ export function qoderModelsFromSettings(
   customModels: ReadonlyArray<CustomModelSetting> | undefined,
   discovered: ReadonlyArray<ServerProviderModel> = [],
 ): ReadonlyArray<ServerProviderModel> {
-  const baseModels =
-    discovered.length > 0 ? discovered : [FALLBACK_DEFAULT_QODER_MODEL];
-  return providerModelsFromSettings(
-    baseModels,
-    customModels ?? [],
-    EMPTY_QODER_MODEL_CAPABILITIES,
-  );
+  const baseModels = discovered.length > 0 ? discovered : [FALLBACK_DEFAULT_QODER_MODEL];
+  return providerModelsFromSettings(baseModels, customModels ?? [], EMPTY_QODER_MODEL_CAPABILITIES);
 }
 
 export function resolveQoderReasoningEffort(
@@ -246,10 +233,7 @@ export function resolveQoderContextWindow(
   capabilities: ModelCapabilities | null | undefined,
   contextWindow: string | number | undefined,
 ): number | undefined {
-  const raw =
-    typeof contextWindow === "number"
-      ? String(contextWindow)
-      : contextWindow?.trim();
+  const raw = typeof contextWindow === "number" ? String(contextWindow) : contextWindow?.trim();
   if (!capabilities) {
     if (!raw) return undefined;
     const numeric = Number(raw);

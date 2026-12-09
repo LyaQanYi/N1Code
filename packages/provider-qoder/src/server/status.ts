@@ -4,17 +4,17 @@ import {
   type ServerProviderAuth,
   type ServerProviderModel,
   type ServerProviderUsageLimits,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import {
   brokenVersionDetail,
   noCompatibilityPolicy,
   type ProviderCompatibilityLookup,
-} from "@t3tools/provider-core/server/compatibility";
+} from "@n1code/provider-core/server/compatibility";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   type ProviderMaintenanceCapabilities,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+} from "@n1code/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@n1code/provider-core/server/ProviderLatestVersions";
 import {
   AUTH_PROBE_TIMEOUT_MS,
   buildServerProvider,
@@ -27,10 +27,10 @@ import {
   spawnAndCollect,
   type ServerProviderDraft,
   type ServerProviderPresentation,
-} from "@t3tools/provider-core/server/snapshotProbe";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { causeErrorTag } from "@t3tools/shared/observability";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+} from "@n1code/provider-core/server/snapshotProbe";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { causeErrorTag } from "@n1code/shared/observability";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -132,10 +132,7 @@ export const runQoderListModelsCommand = Effect.fn("QoderProviderStatus.runListM
   function* (settings: QoderSettings, environment: NodeJS.ProcessEnv, cwd?: string) {
     const binaryPath = resolveQoderBinaryPath(settings);
     const configDir = resolveQoderConfigDir(settings, environment);
-    const args = [
-      ...(configDir !== undefined ? ["--config-dir", configDir] : []),
-      "--list-models",
-    ];
+    const args = [...(configDir !== undefined ? ["--config-dir", configDir] : []), "--list-models"];
     const spawnCommand = yield* resolveSpawnCommand(binaryPath, args, { env: environment });
     return yield* spawnAndCollect(
       binaryPath,
@@ -154,73 +151,70 @@ export interface QoderDaemonDiscoveryResult extends QoderDiscoveredCommands {
   readonly usageLimits?: ServerProviderUsageLimits | undefined;
 }
 
-export const discoverQoderViaDaemon = Effect.fn("QoderProviderStatus.discoverViaDaemon")(
-  function* (
-    settings: QoderSettings,
-    environment: NodeJS.ProcessEnv,
-    launchArgs: ReadonlyArray<string>,
-    cwd?: string,
-    options?: { readonly includeUsage?: boolean | undefined },
-  ) {
-    const effectiveCwd = cwd ?? (yield* HostProcess.WorkingDirectory);
-    const binaryPath = resolveQoderBinaryPath(settings);
-    const configDir = resolveQoderConfigDir(settings, environment);
-    const authPayload = resolveQoderAuthPayload(settings.edition, environment);
-    const timeoutMs = resolveProviderProbeTimeoutMs(
-      "qoder",
-      QODER_DAEMON_DISCOVERY_TIMEOUT_MS,
-      environment,
-    );
+export const discoverQoderViaDaemon = Effect.fn("QoderProviderStatus.discoverViaDaemon")(function* (
+  settings: QoderSettings,
+  environment: NodeJS.ProcessEnv,
+  launchArgs: ReadonlyArray<string>,
+  cwd?: string,
+  options?: { readonly includeUsage?: boolean | undefined },
+) {
+  const effectiveCwd = cwd ?? (yield* HostProcess.WorkingDirectory);
+  const binaryPath = resolveQoderBinaryPath(settings);
+  const configDir = resolveQoderConfigDir(settings, environment);
+  const authPayload = resolveQoderAuthPayload(settings.edition, environment);
+  const timeoutMs = resolveProviderProbeTimeoutMs(
+    "qoder",
+    QODER_DAEMON_DISCOVERY_TIMEOUT_MS,
+    environment,
+  );
 
-    const { client, session, initialized } = yield* openQoderSingleSession({
-      binaryPath,
-      env: environment,
-      cwd: effectiveCwd,
-      authPayload,
+  const { client, session, initialized } = yield* openQoderSingleSession({
+    binaryPath,
+    env: environment,
+    cwd: effectiveCwd,
+    authPayload,
+    configDir,
+    requestTimeoutMs: timeoutMs,
+    timeoutMs,
+    workerArgs: buildQoderSessionWorkerArgs({
+      noSessionPersistence: true,
+      disableTools: true,
+      includePartialMessages: false,
+      permissionPromptToolStdio: false,
       configDir,
-      requestTimeoutMs: timeoutMs,
-      timeoutMs,
-      workerArgs: buildQoderSessionWorkerArgs({
-        noSessionPersistence: true,
-        disableTools: true,
-        includePartialMessages: false,
-        permissionPromptToolStdio: false,
-        configDir,
-        extraArgs: launchArgs,
-      }),
-      initializeOptions: {
-        supportsAvailableModelsUpdate: true,
-        supportsCommandsChanged: true,
-        includeShellProgress: true,
-      },
-    });
+      extraArgs: launchArgs,
+    }),
+    initializeOptions: {
+      supportsAvailableModelsUpdate: true,
+      supportsCommandsChanged: true,
+      includeShellProgress: true,
+    },
+  });
 
-    const models = parseQoderInitializeModels(initialized.models);
-    const { slashCommands, skills } = parseQoderDiscoveredCommands(initialized);
+  const models = parseQoderInitializeModels(initialized.models);
+  const { slashCommands, skills } = parseQoderDiscoveredCommands(initialized);
 
-    let usageLimits: ServerProviderUsageLimits | undefined;
-    if (options?.includeUsage !== false) {
-      const usageTimeoutMs = Math.min(timeoutMs, QODER_USAGE_PROBE_TIMEOUT_MS);
-      const usageResult = yield* session.getUsageInfo(usageTimeoutMs).pipe(Effect.result);
-      if (Result.isSuccess(usageResult)) {
-        const usageCheckedAt = DateTime.formatIso(yield* DateTime.now);
-        usageLimits = parseQoderUsageInfo(usageResult.success, usageCheckedAt);
-      }
+  let usageLimits: ServerProviderUsageLimits | undefined;
+  if (options?.includeUsage !== false) {
+    const usageTimeoutMs = Math.min(timeoutMs, QODER_USAGE_PROBE_TIMEOUT_MS);
+    const usageResult = yield* session.getUsageInfo(usageTimeoutMs).pipe(Effect.result);
+    if (Result.isSuccess(usageResult)) {
+      const usageCheckedAt = DateTime.formatIso(yield* DateTime.now);
+      usageLimits = parseQoderUsageInfo(usageResult.success, usageCheckedAt);
     }
+  }
 
-    yield* session.close(1_000);
-    yield* client.shutdown(1_000);
+  yield* session.close(1_000);
+  yield* client.shutdown(1_000);
 
-    return {
-      models,
-      slashCommands,
-      skills,
-      initialized,
-      ...(usageLimits !== undefined ? { usageLimits } : {}),
-    };
-  },
-  Effect.scoped,
-);
+  return {
+    models,
+    slashCommands,
+    skills,
+    initialized,
+    ...(usageLimits !== undefined ? { usageLimits } : {}),
+  };
+}, Effect.scoped);
 
 export const discoverQoderCommandsForCwd = Effect.fn("QoderProviderStatus.discoverCommandsForCwd")(
   function* (
@@ -254,7 +248,8 @@ export const discoverQoderCommandsForCwd = Effect.fn("QoderProviderStatus.discov
     ).pipe(
       Effect.timeoutOrElse({
         duration: timeoutMs,
-        orElse: () => Effect.fail(new QoderDaemonTimeoutError({ operation: "discovery", timeoutMs })),
+        orElse: () =>
+          Effect.fail(new QoderDaemonTimeoutError({ operation: "discovery", timeoutMs })),
       }),
     );
     return {
@@ -594,10 +589,13 @@ export const checkQoderProviderStatus = Effect.fn("QoderProviderStatus.check")(f
 
   if (Exit.isFailure(discoveryExit)) {
     const failure = Cause.findErrorOption(discoveryExit.cause);
-    yield* Effect.logWarning("Qoder daemon discovery probe failed; falling back to --list-models.", {
-      errorTag: causeErrorTag(discoveryExit.cause),
-      ...(Option.isSome(failure) ? { operation: failure.value.operation } : {}),
-    });
+    yield* Effect.logWarning(
+      "Qoder daemon discovery probe failed; falling back to --list-models.",
+      {
+        errorTag: causeErrorTag(discoveryExit.cause),
+        ...(Option.isSome(failure) ? { operation: failure.value.operation } : {}),
+      },
+    );
   }
 
   // Fallback to `<bin> --list-models` when daemon probe fails or times out.

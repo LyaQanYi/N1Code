@@ -2,11 +2,11 @@ import {
   ProviderSetupError,
   type ProviderAuthMethod,
   type ProviderInstanceId,
-} from "@t3tools/contracts";
-import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
-import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+} from "@n1code/contracts";
+import * as ProviderAuthFlow from "@n1code/provider-core/server/providerAuthFlow";
+import { signalProcessGroup } from "@n1code/provider-core/server/processGroup";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -460,7 +460,8 @@ export const makeZcodeAuth = Effect.fn("makeZcodeAuth")(function* (options: Zcod
         `Remove ${ZCODE_BIGMODEL_API_KEY_ENV_VAR} and ${ZCODE_ZAI_API_KEY_ENV_VAR} from this provider's environment to disconnect it.`,
       );
     }
-    yield* options.runLogout ??
+    yield* (
+      options.runLogout ??
       runZcodeCliLogout({
         instanceId: options.instanceId,
         settings: options.settings,
@@ -471,7 +472,8 @@ export const makeZcodeAuth = Effect.fn("makeZcodeAuth")(function* (options: Zcod
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, pathService),
-      );
+      )
+    );
     yield* options.onChanged(false);
     return "Signed out of ZCode.";
   });

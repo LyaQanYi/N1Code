@@ -1,7 +1,7 @@
 /**
  * DesktopUpdatePolicy - N1 Code local-only build permanently disables remote auto-updates.
  */
-import type { ManagedUpdatesMode } from "@t3tools/contracts";
+import type { ManagedUpdatesMode } from "@n1code/contracts";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 
@@ -14,7 +14,7 @@ export interface UpdatePolicy {
 }
 
 export class DesktopUpdatePolicy extends Context.Service<DesktopUpdatePolicy, UpdatePolicy>()(
-  "@t3tools/desktop/updates/DesktopUpdatePolicy",
+  "@n1code/desktop/updates/DesktopUpdatePolicy",
 ) {}
 
 export const unmanagedUpdatePolicy: UpdatePolicy = {

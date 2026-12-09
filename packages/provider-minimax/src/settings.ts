@@ -3,8 +3,8 @@ import {
   makeBinaryPathSetting,
   makeProviderSettingsSchema,
   trimUnescapedCliArgEdges,
-} from "@t3tools/contracts";
-import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+} from "@n1code/contracts";
+import { tokenizeCliArgs } from "@n1code/shared/cliArgs";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -35,9 +35,10 @@ export const MinimaxSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Launch arguments",
-        description: "Extra CLI flags passed to `mcode acp` (for example `--append-system-prompt`).",
+        description:
+          "Extra CLI flags passed to `mcode acp` (for example `--append-system-prompt`).",
         providerSettingsForm: {
-          placeholder: "--append-system-prompt \"...\"",
+          placeholder: '--append-system-prompt "..."',
           clearWhenEmpty: "omit",
         },
       }),

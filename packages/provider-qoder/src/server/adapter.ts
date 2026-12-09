@@ -23,36 +23,36 @@ import {
   type ProviderTurnId,
   type RuntimeRequestId,
   type ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
-} from "@t3tools/provider-core/server/adapterDriver";
+} from "@n1code/provider-core/server/adapterDriver";
 import {
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
-} from "@t3tools/provider-core/server/attachmentPrompt";
+} from "@n1code/provider-core/server/attachmentPrompt";
 import {
   makeProviderFailure,
   makeProviderFailureTurnItem,
   makeProviderRetryTurnItem,
-} from "@t3tools/provider-core/server/failure";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import { subagentThreadTitle } from "@t3tools/provider-core/server/subagentProjection";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+} from "@n1code/provider-core/server/failure";
+import * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
+import { mergeProviderInstanceEnvironment } from "@n1code/provider-core/server/instanceEnvironment";
+import * as McpProviderSession from "@n1code/provider-core/server/mcpSession";
+import * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
+import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
+import * as ProviderAdapter from "@n1code/provider-core/server/ProviderAdapter";
+import type * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
+import * as ProviderHost from "@n1code/provider-core/server/ProviderHost";
+import { buildRuntimeInstructions } from "@n1code/provider-core/server/runtimeInstructions";
+import { turnScopedSelectionTransition } from "@n1code/provider-core/server/selectionTransition";
+import { subagentThreadTitle } from "@n1code/provider-core/server/subagentProjection";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { imageMimeTypeFromBytes } from "@n1code/shared/image";
+import { getModelSelectionStringOptionValue } from "@n1code/shared/model";
+import { formatDuration } from "@n1code/shared/orchestrationTiming";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -328,7 +328,11 @@ interface ActiveQoderTurn {
   readonly toolIndexMap: Map<number, string>;
   readonly pendingSubagentLaunches: Map<
     string,
-    { readonly prompt: string; readonly title?: string | undefined; readonly model?: string | undefined }
+    {
+      readonly prompt: string;
+      readonly title?: string | undefined;
+      readonly model?: string | undefined;
+    }
   >;
   readonly retries: Array<QoderRetryRow>;
   readonly pendingSteerMessageIds: Array<MessageId>;
@@ -405,9 +409,7 @@ function parseUsageAccumulator(
   return {
     inputTokens: nonNegativeInt(usage?.["input_tokens"]) ?? previous?.inputTokens ?? 0,
     cacheCreationTokens:
-      nonNegativeInt(usage?.["cache_creation_input_tokens"]) ??
-      previous?.cacheCreationTokens ??
-      0,
+      nonNegativeInt(usage?.["cache_creation_input_tokens"]) ?? previous?.cacheCreationTokens ?? 0,
     cacheReadTokens:
       nonNegativeInt(usage?.["cache_read_input_tokens"]) ?? previous?.cacheReadTokens ?? 0,
     outputTokens: nonNegativeInt(usage?.["output_tokens"]) ?? previous?.outputTokens ?? 0,
@@ -496,19 +498,17 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
 
       let mcpConfigPath: string | undefined;
       if (mcpSession !== undefined) {
-        const tempDir = yield* fileSystem
-          .makeTempDirectoryScoped({ prefix: "n1-qoder-mcp-" })
-          .pipe(
-            Effect.provideService(Scope.Scope, scope),
-            Effect.mapError(
-              (cause) =>
-                new ProviderAdapter.ProviderAdapterOpenSessionError({
-                  driver: QODER_PROVIDER,
-                  providerSessionId: input.providerSessionId,
-                  cause,
-                }),
-            ),
-          );
+        const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n1-qoder-mcp-" }).pipe(
+          Effect.provideService(Scope.Scope, scope),
+          Effect.mapError(
+            (cause) =>
+              new ProviderAdapter.ProviderAdapterOpenSessionError({
+                driver: QODER_PROVIDER,
+                providerSessionId: input.providerSessionId,
+                cause,
+              }),
+          ),
+        );
         const configFile = pathService.join(tempDir, "mcp-config.json");
         yield* fileSystem
           .writeFileString(configFile, encodeQoderJsonLine(buildMcpConfigPayload(mcpSession)), {
@@ -670,9 +670,7 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
         return catalog.find((candidate) => candidate.slug === slug)?.capabilities;
       });
 
-      const getModelContextWindow = (
-        modelSelection: ModelSelection,
-      ): number | undefined => {
+      const getModelContextWindow = (modelSelection: ModelSelection): number | undefined => {
         const selected = getModelSelectionStringOptionValue(modelSelection, "contextWindow");
         if (selected !== undefined) {
           const parsed = Number(selected);
@@ -998,7 +996,9 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
               driver: QODER_PROVIDER,
             })
             .pipe(
-              Effect.mapError((cause) => protocolError("Cannot allocate Qoder proposed plan", cause)),
+              Effect.mapError((cause) =>
+                protocolError("Cannot allocate Qoder proposed plan", cause),
+              ),
             ));
         turn.proposedPlanId = planId;
         yield* emit({
@@ -1243,7 +1243,8 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
         contextUsageRatio?: number,
       ) {
         const time = yield* DateTime.now;
-        const maxTokens = appliedContextWindow ?? getModelContextWindow(turn.input.modelSelection) ?? null;
+        const maxTokens =
+          appliedContextWindow ?? getModelContextWindow(turn.input.modelSelection) ?? null;
         const promptInput = usage.inputTokens + usage.cacheCreationTokens + usage.cacheReadTokens;
         const computedUsed = promptInput + usage.outputTokens;
         const usedTokens =
@@ -1443,9 +1444,7 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
         }
       });
 
-      const handleCanUseTool = Effect.fnUntraced(function* (
-        canUseTool: QoderCanUseToolRequest,
-      ) {
+      const handleCanUseTool = Effect.fnUntraced(function* (canUseTool: QoderCanUseToolRequest) {
         const sessionRef = workerSession;
         if (sessionRef === undefined) return;
         const turn = activeTurn;
@@ -1511,7 +1510,9 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
             nativeRequestId,
           })
           .pipe(
-            Effect.mapError((cause) => protocolError("Cannot allocate Qoder runtime request", cause)),
+            Effect.mapError((cause) =>
+              protocolError("Cannot allocate Qoder runtime request", cause),
+            ),
           );
         const nodeId = idAllocator.derive.approvalNode({ requestId });
         const itemBase = allocateBaseItem(turn, `request:${nativeRequestId}`, time);
@@ -1694,7 +1695,9 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
               const initialText =
                 blockType === "text"
                   ? (qoderRecordString(block, "text") ?? "")
-                  : (qoderRecordString(block, "thinking") ?? qoderRecordString(block, "text") ?? "");
+                  : (qoderRecordString(block, "thinking") ??
+                    qoderRecordString(block, "text") ??
+                    "");
               const state: QoderStreamBlockState = {
                 index,
                 nativeItemId: `${turn.currentMessageKey}:${blockType}:${index}`,
@@ -1716,8 +1719,7 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
               }
             } else if (blockType === "tool_use") {
               const toolUseId =
-                qoderRecordNonEmptyString(block, "id") ??
-                `${turn.currentMessageKey}:tool:${index}`;
+                qoderRecordNonEmptyString(block, "id") ?? `${turn.currentMessageKey}:tool:${index}`;
               const toolName = qoderRecordNonEmptyString(block, "name") ?? "tool";
               const initialInput = qoderRecordObject(block, "input") ?? {};
               const hidden =
@@ -1754,7 +1756,9 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
               const chunk =
                 deltaType === "text_delta"
                   ? (qoderRecordString(delta, "text") ?? "")
-                  : (qoderRecordString(delta, "thinking") ?? qoderRecordString(delta, "text") ?? "");
+                  : (qoderRecordString(delta, "thinking") ??
+                    qoderRecordString(delta, "text") ??
+                    "");
               if (chunk.length === 0) return;
               let block = turn.activeBlocksByIndex.get(index);
               if (block === undefined) {
@@ -2375,10 +2379,7 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
               ordinal: base.ordinal,
               prompt,
               title,
-              model:
-                qoderRecordNonEmptyString(record, "model") ??
-                launch?.model ??
-                null,
+              model: qoderRecordNonEmptyString(record, "model") ?? launch?.model ?? null,
               startedAt: time,
               status: "running",
               result: null,
@@ -2421,7 +2422,9 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
             const terminalStatus: OrchestrationV2Subagent["status"] =
               rawStatus === "completed" || rawStatus === "success"
                 ? "completed"
-                : rawStatus === "stopped" || rawStatus === "cancelled" || rawStatus === "interrupted"
+                : rawStatus === "stopped" ||
+                    rawStatus === "cancelled" ||
+                    rawStatus === "interrupted"
                   ? "cancelled"
                   : "failed";
             const result =
@@ -2488,7 +2491,12 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
         // Flush streaming blocks first so we know if assistant text was already emitted.
         yield* flushDirtyBlocks(turn);
 
-        if (!isError && resultText !== undefined && resultText.trim().length > 0 && !turn.emittedAssistantText) {
+        if (
+          !isError &&
+          resultText !== undefined &&
+          resultText.trim().length > 0 &&
+          !turn.emittedAssistantText
+        ) {
           const time = yield* DateTime.now;
           const block: QoderStreamBlockState = {
             index: 0,
@@ -2530,10 +2538,7 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
       const handleSessionRecord = Effect.fnUntraced(function* (record: QoderRecord) {
         const type = qoderRecordString(record, "type");
         if (options.nativeEventLogger && type !== "stream_event") {
-          yield* options.nativeEventLogger.write(
-            { provider: "qoder", record },
-            input.threadId,
-          );
+          yield* options.nativeEventLogger.write({ provider: "qoder", record }, input.threadId);
         }
 
         if (type === "control_request") {
@@ -2663,7 +2668,10 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
           })
           .pipe(
             Effect.mapError((cause) =>
-              protocolError(`Failed to open ${brand.displayName} worker session: ${cause.message}`, cause),
+              protocolError(
+                `Failed to open ${brand.displayName} worker session: ${cause.message}`,
+                cause,
+              ),
             ),
           );
 
@@ -2694,17 +2702,15 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
           targetSdkPermissionMode === "plan" ? "default" : targetSdkPermissionMode;
 
         if (targetSdkPermissionMode === "plan") {
-          yield* opened
-            .setPermissionMode("plan", options.requestTimeoutMs)
-            .pipe(
-              Effect.tapError(() => opened.close(DEFAULT_SESSION_CLOSE_TIMEOUT_MS)),
-              Effect.mapError((cause) =>
-                protocolError(
-                  `Failed to enter ${brand.displayName} plan mode: ${cause.message}`,
-                  cause,
-                ),
+          yield* opened.setPermissionMode("plan", options.requestTimeoutMs).pipe(
+            Effect.tapError(() => opened.close(DEFAULT_SESSION_CLOSE_TIMEOUT_MS)),
+            Effect.mapError((cause) =>
+              protocolError(
+                `Failed to enter ${brand.displayName} plan mode: ${cause.message}`,
+                cause,
               ),
-            );
+            ),
+          );
           appliedPermissionMode = "plan";
         }
 
@@ -2886,15 +2892,17 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
               "attachment_unreadable",
             );
           }
-          const bytes = yield* fileSystem.readFile(attachmentPath).pipe(
-            Effect.mapError((cause) =>
-              protocolError(
-                `Cannot read ${brand.displayName} image attachment '${attachment.name}'`,
-                cause,
-                "attachment_unreadable",
+          const bytes = yield* fileSystem
+            .readFile(attachmentPath)
+            .pipe(
+              Effect.mapError((cause) =>
+                protocolError(
+                  `Cannot read ${brand.displayName} image attachment '${attachment.name}'`,
+                  cause,
+                  "attachment_unreadable",
+                ),
               ),
-            ),
-          );
+            );
           imageBlocks.push({
             type: "image",
             source: {
@@ -3039,7 +3047,8 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
           if (!runtimeInstructionsSent) {
             prefixBlocks.push(
               buildRuntimeInstructions({
-                agentFeedback: mcpSession !== undefined ? (turnInput.agentFeedback ?? "off") : "off",
+                agentFeedback:
+                  mcpSession !== undefined ? (turnInput.agentFeedback ?? "off") : "off",
                 harness: brand.displayName,
                 model: targetModel,
                 reasoningEffort: targetEffort,
@@ -3291,10 +3300,7 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
 
         unloadThread: Effect.fn("QoderAdapterV2.unloadThread")(
           function* (unloadInput) {
-            if (
-              thread === undefined ||
-              unloadInput.providerThread.id !== thread.id
-            ) {
+            if (thread === undefined || unloadInput.providerThread.id !== thread.id) {
               return;
             }
             yield* closeActiveWorkerSession(unloadInput.awaitClosed === true);
@@ -3370,7 +3376,10 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
               .sendUserMessage({ content, priority: "next" })
               .pipe(
                 Effect.mapError((cause) =>
-                  protocolError(`Failed to steer ${brand.displayName} turn: ${cause.message}`, cause),
+                  protocolError(
+                    `Failed to steer ${brand.displayName} turn: ${cause.message}`,
+                    cause,
+                  ),
                 ),
               );
             yield* eventPermit.withPermits(1)(
@@ -3413,9 +3422,7 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
               turn.providerTurn.id !== args.providerTurnId ||
               !validateAttachedThread(args.providerThread)
             ) {
-              return yield* protocolError(
-                `This ${brand.displayName} turn is no longer active`,
-              );
+              return yield* protocolError(`This ${brand.displayName} turn is no longer active`);
             }
             turn.interruptRequested = true;
             yield* workerSession!
@@ -3564,10 +3571,7 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
               .rewind({ userMessageId }, options.requestTimeoutMs)
               .pipe(
                 Effect.mapError((cause) =>
-                  protocolError(
-                    `${brand.displayName} rewind failed: ${cause.message}`,
-                    cause,
-                  ),
+                  protocolError(`${brand.displayName} rewind failed: ${cause.message}`, cause),
                 ),
               );
             return buildThreadSnapshot(thread!);

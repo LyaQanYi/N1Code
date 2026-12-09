@@ -1,27 +1,31 @@
-import { ProviderSetupError, type ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import {
+  ProviderSetupError,
+  type ProviderDriverKind,
+  type ServerProvider,
+} from "@n1code/contracts";
 import type {
   ProviderContinuationIdentity,
   ProviderDriver,
   ProviderInstance,
-} from "@t3tools/provider-core/server/driver";
-import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
+} from "@n1code/provider-core/server/driver";
+import { ProviderDriverError } from "@n1code/provider-core/server/errors";
+import { mergeProviderInstanceEnvironment } from "@n1code/provider-core/server/instanceEnvironment";
+import { withInstanceIdentity } from "@n1code/provider-core/server/instanceIdentity";
 import {
   makeCachedProviderMaintenanceResolution,
   makeManualOnlyProviderMaintenanceCapabilities,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+} from "@n1code/provider-core/server/maintenanceResolver";
+import { makeManagedServerProvider } from "@n1code/provider-core/server/managedProvider";
+import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
+import * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
+import * as ProviderHost from "@n1code/provider-core/server/ProviderHost";
+import * as ProviderLatestVersions from "@n1code/provider-core/server/ProviderLatestVersions";
 import {
   haveProviderSnapshotSettingsChanged,
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
-} from "@t3tools/provider-core/server/snapshotSettings";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@n1code/provider-core/server/snapshotSettings";
+import * as HostProcess from "@n1code/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -30,16 +34,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import {
-  ZCODE_DEFAULT_BINARY,
-  ZcodeSettings,
-  resolveZcodeDataBaseDir,
-} from "../settings.ts";
-import {
-  ZCODE_PROVIDER,
-  makeZcodeAdapterV2,
-  type ZcodeAdapterV2DriverEnv,
-} from "./adapter.ts";
+import { ZCODE_DEFAULT_BINARY, ZcodeSettings, resolveZcodeDataBaseDir } from "../settings.ts";
+import { ZCODE_PROVIDER, makeZcodeAdapterV2, type ZcodeAdapterV2DriverEnv } from "./adapter.ts";
 import {
   mergeZcodeLaunchEnvironment,
   readZcodeLocalAuthContext,
@@ -267,7 +263,8 @@ export const ZcodeDriver: ProviderDriver<ZcodeSettings, ZcodeDriverEnv> = {
                     instanceId,
                     operation: "start",
                     detail:
-                      provider.message ?? "Could not verify the ZCode sign-in. Try signing in again.",
+                      provider.message ??
+                      "Could not verify the ZCode sign-in. Try signing in again.",
                   }),
                 ),
           ),

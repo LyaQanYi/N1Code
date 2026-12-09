@@ -4,9 +4,9 @@ import {
   type ProviderOptionChoice,
   type ProviderOptionDescriptor,
   type ServerProviderModel,
-} from "@t3tools/contracts";
-import { providerModelsFromSettings } from "@t3tools/provider-core/server/snapshotProbe";
-import { createModelCapabilities, getProviderOptionDescriptors } from "@t3tools/shared/model";
+} from "@n1code/contracts";
+import { providerModelsFromSettings } from "@n1code/provider-core/server/snapshotProbe";
+import { createModelCapabilities, getProviderOptionDescriptors } from "@n1code/shared/model";
 import * as Predicate from "effect/Predicate";
 
 import { KIMI_DEFAULT_MODEL } from "../settings.ts";
@@ -24,15 +24,7 @@ export const EMPTY_KIMI_MODEL_CAPABILITIES: ModelCapabilities = createModelCapab
   optionDescriptors: [],
 });
 
-const REASONING_EFFORT_ORDER = [
-  "off",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] as const;
+const REASONING_EFFORT_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 const REASONING_EFFORT_LABELS: Readonly<Record<string, string>> = {
   off: "Off",
@@ -90,13 +82,11 @@ function reasoningEffortDescriptor(model: KimiModelItem): ProviderOptionDescript
     type: "select",
     role: "reasoning",
     ...(defaultEffort !== undefined ? { currentValue: defaultEffort } : {}),
-    options: efforts.map(
-      (effort): ProviderOptionChoice => ({
-        id: effort,
-        label: formatReasoningEffortLabel(effort),
-        ...(effort === defaultEffort ? { isDefault: true } : {}),
-      }),
-    ),
+    options: efforts.map((effort): ProviderOptionChoice => ({
+      id: effort,
+      label: formatReasoningEffortLabel(effort),
+      ...(effort === defaultEffort ? { isDefault: true } : {}),
+    })),
   };
 }
 

@@ -13,12 +13,12 @@ import {
   ThreadId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
-} from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+} from "@n1code/contracts";
+import * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@n1code/provider-core/server/ProviderAdapter";
+import * as TestProviderHost from "@n1code/provider-testing/TestProviderHost";
+import { writeFakeCli } from "@n1code/provider-testing/fakeCli";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -904,155 +904,175 @@ const makeHarness = Effect.fnUntraced(function* (opts?: {
 });
 
 describe("QoderAdapterV2", () => {
-  it.live("streams reasoning and assistant text deltas, tracks token usage, and reads snapshot", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
-      yield* h.runtime.startTurn(
-        makeTurnInput({
-          appThread: h.appThread,
-          providerThread: h.providerThread,
-          ordinal: 1,
-          text: "SCENARIO_STREAM",
-        }),
-      );
+  it.live(
+    "streams reasoning and assistant text deltas, tracks token usage, and reads snapshot",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.runtime.startTurn(
+          makeTurnInput({
+            appThread: h.appThread,
+            providerThread: h.providerThread,
+            ordinal: 1,
+            text: "SCENARIO_STREAM",
+          }),
+        );
 
-      const terminal = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
-          event.type === "turn.terminal",
-      );
-      assert.strictEqual(terminal.status, "completed");
+        const terminal = yield* h.waitForEvent(
+          (
+            event,
+          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+            event.type === "turn.terminal",
+        );
+        assert.strictEqual(terminal.status, "completed");
 
-      const reasoningItems = h.collected.filter(
-        (
-          event,
-        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }> =>
-          event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
-      );
-      assert.isTrue(reasoningItems.length >= 2);
-      const finalReasoning = reasoningItems.at(-1)?.turnItem;
-      assert.strictEqual(finalReasoning?.type, "reasoning");
-      if (finalReasoning?.type === "reasoning") {
-        assert.strictEqual(finalReasoning.text, "Step 1. Step 2.");
-        assert.strictEqual(finalReasoning.streaming, false);
-      }
-
-      const assistantItems = h.collected.filter(
-        (
-          event,
-        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }> =>
-          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
-      );
-      assert.isTrue(assistantItems.length >= 2);
-      const finalAssistant = assistantItems.at(-1)?.turnItem;
-      assert.strictEqual(finalAssistant?.type, "assistant_message");
-      if (finalAssistant?.type === "assistant_message") {
-        assert.strictEqual(finalAssistant.text, "Hello Qoder!");
-        assert.strictEqual(finalAssistant.streaming, false);
-      }
-
-      const turnUsageEvent = h.collected.findLast(
-        (
-          event,
-        ): event is Extract<
-          ProviderAdapter.ProviderAdapterV2Event,
-          { type: "provider_turn.updated" }
-        > => event.type === "provider_turn.updated" && event.providerTurn.tokenUsage !== undefined,
-      );
-      assert.isDefined(turnUsageEvent);
-      assert.strictEqual(turnUsageEvent?.providerTurn.tokenUsage?.inputTokens, 140);
-      assert.strictEqual(turnUsageEvent?.providerTurn.tokenUsage?.outputTokens, 25);
-
-      const snapshot = yield* h.runtime.readThreadSnapshot({ providerThread: h.providerThread });
-      assert.isTrue(snapshot.messages.some((m) => m.role === "user" && m.text === "SCENARIO_STREAM"));
-      assert.isTrue(snapshot.messages.some((m) => m.role === "assistant" && m.text === "Hello Qoder!"));
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.live("projects Bash + tool_progress, Edit, Write, WebSearch, Read, Grep, and MCP tool cards", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
-      yield* h.runtime.startTurn(
-        makeTurnInput({
-          appThread: h.appThread,
-          providerThread: h.providerThread,
-          ordinal: 1,
-          text: "SCENARIO_TOOLS",
-        }),
-      );
-
-      const terminal = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
-          event.type === "turn.terminal",
-      );
-      assert.strictEqual(terminal.status, "completed");
-
-      const deltas = h.collected
-        .filter(
+        const reasoningItems = h.collected.filter(
           (
             event,
           ): event is Extract<
             ProviderAdapter.ProviderAdapterV2Event,
-            { type: "command_output.delta" }
-          > => event.type === "command_output.delta",
-        )
-        .map((e) => e.chunk);
-      assert.deepStrictEqual(deltas, ["line1\n", "line2\n"]);
-
-      const latestByNativeId = new Map<string, Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }>["turnItem"]>();
-      for (const event of h.collected) {
-        if (event.type === "turn_item.updated" && event.turnItem.nativeItemRef?.nativeId) {
-          latestByNativeId.set(event.turnItem.nativeItemRef.nativeId, event.turnItem);
+            { type: "turn_item.updated" }
+          > => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+        );
+        assert.isTrue(reasoningItems.length >= 2);
+        const finalReasoning = reasoningItems.at(-1)?.turnItem;
+        assert.strictEqual(finalReasoning?.type, "reasoning");
+        if (finalReasoning?.type === "reasoning") {
+          assert.strictEqual(finalReasoning.text, "Step 1. Step 2.");
+          assert.strictEqual(finalReasoning.streaming, false);
         }
-      }
 
-      const bash = latestByNativeId.get("tool:call-bash");
-      assert.strictEqual(bash?.type, "command_execution");
-      if (bash?.type === "command_execution") {
-        assert.strictEqual(bash.input, "echo hi");
-        assert.strictEqual(bash.output, "line1\nline2\n");
-        assert.strictEqual(bash.exitCode, 0);
-        assert.strictEqual(bash.status, "completed");
-      }
+        const assistantItems = h.collected.filter(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "turn_item.updated" }
+          > => event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+        );
+        assert.isTrue(assistantItems.length >= 2);
+        const finalAssistant = assistantItems.at(-1)?.turnItem;
+        assert.strictEqual(finalAssistant?.type, "assistant_message");
+        if (finalAssistant?.type === "assistant_message") {
+          assert.strictEqual(finalAssistant.text, "Hello Qoder!");
+          assert.strictEqual(finalAssistant.streaming, false);
+        }
 
-      const edit = latestByNativeId.get("tool:call-edit");
-      assert.strictEqual(edit?.type, "file_change");
-      if (edit?.type === "file_change") {
-        assert.strictEqual(edit.fileName, "/repo/a.ts");
-        assert.strictEqual(edit.oldStr, "old");
-        assert.strictEqual(edit.newStr, "new");
-        assert.strictEqual(edit.diffStr, "@@ -1,1 +1,1 @@\n-old\n+new");
-        assert.strictEqual(edit.additions, 1);
-        assert.strictEqual(edit.deletions, 1);
-      }
+        const turnUsageEvent = h.collected.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "provider_turn.updated" }
+          > =>
+            event.type === "provider_turn.updated" && event.providerTurn.tokenUsage !== undefined,
+        );
+        assert.isDefined(turnUsageEvent);
+        assert.strictEqual(turnUsageEvent?.providerTurn.tokenUsage?.inputTokens, 140);
+        assert.strictEqual(turnUsageEvent?.providerTurn.tokenUsage?.outputTokens, 25);
 
-      const write = latestByNativeId.get("tool:call-write");
-      assert.strictEqual(write?.type, "file_change");
-      if (write?.type === "file_change") {
-        assert.strictEqual(write.fileName, "/repo/b.ts");
-        assert.strictEqual(write.newStr, "export const x = 1;");
-      }
+        const snapshot = yield* h.runtime.readThreadSnapshot({ providerThread: h.providerThread });
+        assert.isTrue(
+          snapshot.messages.some((m) => m.role === "user" && m.text === "SCENARIO_STREAM"),
+        );
+        assert.isTrue(
+          snapshot.messages.some((m) => m.role === "assistant" && m.text === "Hello Qoder!"),
+        );
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
 
-      const web = latestByNativeId.get("tool:call-web");
-      assert.strictEqual(web?.type, "web_search");
-      if (web?.type === "web_search") {
-        assert.deepStrictEqual(web.patterns, ["qoder cli"]);
-        assert.strictEqual(web.results?.[0]?.url, "https://qoder.com");
-      }
+  it.live(
+    "projects Bash + tool_progress, Edit, Write, WebSearch, Read, Grep, and MCP tool cards",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.runtime.startTurn(
+          makeTurnInput({
+            appThread: h.appThread,
+            providerThread: h.providerThread,
+            ordinal: 1,
+            text: "SCENARIO_TOOLS",
+          }),
+        );
 
-      const read = latestByNativeId.get("tool:call-read");
-      assert.strictEqual(read?.type, "dynamic_tool");
-      assert.strictEqual(read?.title, "Read /repo/app.ts");
+        const terminal = yield* h.waitForEvent(
+          (
+            event,
+          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+            event.type === "turn.terminal",
+        );
+        assert.strictEqual(terminal.status, "completed");
 
-      const grep = latestByNativeId.get("tool:call-grep");
-      assert.strictEqual(grep?.type, "dynamic_tool");
-      assert.strictEqual(grep?.title, "Searched TODO in src");
+        const deltas = h.collected
+          .filter(
+            (
+              event,
+            ): event is Extract<
+              ProviderAdapter.ProviderAdapterV2Event,
+              { type: "command_output.delta" }
+            > => event.type === "command_output.delta",
+          )
+          .map((e) => e.chunk);
+        assert.deepStrictEqual(deltas, ["line1\n", "line2\n"]);
 
-      const mcp = latestByNativeId.get("tool:call-mcp");
-      assert.strictEqual(mcp?.type, "dynamic_tool");
-      if (mcp?.type === "dynamic_tool") {
-        assert.strictEqual(mcp.toolSource?.key, "mcp:github");
-      }
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+        const latestByNativeId = new Map<
+          string,
+          Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }>["turnItem"]
+        >();
+        for (const event of h.collected) {
+          if (event.type === "turn_item.updated" && event.turnItem.nativeItemRef?.nativeId) {
+            latestByNativeId.set(event.turnItem.nativeItemRef.nativeId, event.turnItem);
+          }
+        }
+
+        const bash = latestByNativeId.get("tool:call-bash");
+        assert.strictEqual(bash?.type, "command_execution");
+        if (bash?.type === "command_execution") {
+          assert.strictEqual(bash.input, "echo hi");
+          assert.strictEqual(bash.output, "line1\nline2\n");
+          assert.strictEqual(bash.exitCode, 0);
+          assert.strictEqual(bash.status, "completed");
+        }
+
+        const edit = latestByNativeId.get("tool:call-edit");
+        assert.strictEqual(edit?.type, "file_change");
+        if (edit?.type === "file_change") {
+          assert.strictEqual(edit.fileName, "/repo/a.ts");
+          assert.strictEqual(edit.oldStr, "old");
+          assert.strictEqual(edit.newStr, "new");
+          assert.strictEqual(edit.diffStr, "@@ -1,1 +1,1 @@\n-old\n+new");
+          assert.strictEqual(edit.additions, 1);
+          assert.strictEqual(edit.deletions, 1);
+        }
+
+        const write = latestByNativeId.get("tool:call-write");
+        assert.strictEqual(write?.type, "file_change");
+        if (write?.type === "file_change") {
+          assert.strictEqual(write.fileName, "/repo/b.ts");
+          assert.strictEqual(write.newStr, "export const x = 1;");
+        }
+
+        const web = latestByNativeId.get("tool:call-web");
+        assert.strictEqual(web?.type, "web_search");
+        if (web?.type === "web_search") {
+          assert.deepStrictEqual(web.patterns, ["qoder cli"]);
+          assert.strictEqual(web.results?.[0]?.url, "https://qoder.com");
+        }
+
+        const read = latestByNativeId.get("tool:call-read");
+        assert.strictEqual(read?.type, "dynamic_tool");
+        assert.strictEqual(read?.title, "Read /repo/app.ts");
+
+        const grep = latestByNativeId.get("tool:call-grep");
+        assert.strictEqual(grep?.type, "dynamic_tool");
+        assert.strictEqual(grep?.title, "Searched TODO in src");
+
+        const mcp = latestByNativeId.get("tool:call-mcp");
+        assert.strictEqual(mcp?.type, "dynamic_tool");
+        if (mcp?.type === "dynamic_tool") {
+          assert.strictEqual(mcp.toolSource?.key, "mcp:github");
+        }
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.live("handles interactive can_use_tool allow (session scope) and deny (with feedback)", () =>
@@ -1081,8 +1101,10 @@ describe("QoderAdapterV2", () => {
       const approvalItem = h.collected.findLast(
         (
           event,
-        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }> =>
-          event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+        ): event is Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { type: "turn_item.updated" }
+        > => event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
       );
       assert.isDefined(approvalItem);
       if (approvalItem?.turnItem.type === "approval_request") {
@@ -1094,7 +1116,9 @@ describe("QoderAdapterV2", () => {
         decision: "acceptForSession",
       });
       const term1 = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+        (
+          event,
+        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
           event.type === "turn.terminal",
       );
       assert.strictEqual(term1.status, "completed");
@@ -1130,7 +1154,9 @@ describe("QoderAdapterV2", () => {
         feedback: "Too risky",
       });
       const term2 = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+        (
+          event,
+        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
           event.type === "turn.terminal",
       );
       assert.strictEqual(term2.status, "completed");
@@ -1144,73 +1170,82 @@ describe("QoderAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.live("handles AskUserQuestion structured answers and ExitPlanMode proposed plan approval", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
-      yield* h.runtime.startTurn(
-        makeTurnInput({
-          appThread: h.appThread,
-          providerThread: h.providerThread,
-          ordinal: 1,
-          text: "SCENARIO_ASK_AND_PLAN",
-        }),
-      );
+  it.live(
+    "handles AskUserQuestion structured answers and ExitPlanMode proposed plan approval",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.runtime.startTurn(
+          makeTurnInput({
+            appThread: h.appThread,
+            providerThread: h.providerThread,
+            ordinal: 1,
+            text: "SCENARIO_ASK_AND_PLAN",
+          }),
+        );
 
-      const askReq = yield* h.waitForEvent(
-        (
-          event,
-        ): event is Extract<
-          ProviderAdapter.ProviderAdapterV2Event,
-          { type: "runtime_request.updated" }
-        > => event.type === "runtime_request.updated" && event.runtimeRequest.kind === "user_input",
-      );
-      assert.strictEqual(askReq.runtimeRequest.status, "pending");
+        const askReq = yield* h.waitForEvent(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "runtime_request.updated" }
+          > =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.kind === "user_input",
+        );
+        assert.strictEqual(askReq.runtimeRequest.status, "pending");
 
-      yield* h.runtime.respondToRuntimeRequest({
-        requestId: askReq.runtimeRequest.id,
-        answers: { "Which database?": "PostgreSQL" },
-      });
+        yield* h.runtime.respondToRuntimeRequest({
+          requestId: askReq.runtimeRequest.id,
+          answers: { "Which database?": "PostgreSQL" },
+        });
 
-      const planReq = yield* h.waitForEvent(
-        (
-          event,
-        ): event is Extract<
-          ProviderAdapter.ProviderAdapterV2Event,
-          { type: "runtime_request.updated" }
-        > =>
-          event.type === "runtime_request.updated" &&
-          event.runtimeRequest.kind === "permission" &&
-          event.runtimeRequest.status === "pending",
-      );
+        const planReq = yield* h.waitForEvent(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "runtime_request.updated" }
+          > =>
+            event.type === "runtime_request.updated" &&
+            event.runtimeRequest.kind === "permission" &&
+            event.runtimeRequest.status === "pending",
+        );
 
-      const planEvent = h.collected.findLast(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "plan.updated" }> =>
-          event.type === "plan.updated" && event.plan.kind === "proposed_plan",
-      );
-      assert.isDefined(planEvent);
-      if (planEvent?.plan.kind === "proposed_plan") {
-        assert.strictEqual(planEvent.plan.markdown, "# Plan\n1. Use PostgreSQL");
-      }
+        const planEvent = h.collected.findLast(
+          (
+            event,
+          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "plan.updated" }> =>
+            event.type === "plan.updated" && event.plan.kind === "proposed_plan",
+        );
+        assert.isDefined(planEvent);
+        if (planEvent?.plan.kind === "proposed_plan") {
+          assert.strictEqual(planEvent.plan.markdown, "# Plan\n1. Use PostgreSQL");
+        }
 
-      yield* h.runtime.respondToRuntimeRequest({
-        requestId: planReq.runtimeRequest.id,
-        decision: "accept",
-      });
+        yield* h.runtime.respondToRuntimeRequest({
+          requestId: planReq.runtimeRequest.id,
+          decision: "accept",
+        });
 
-      const terminal = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
-          event.type === "turn.terminal",
-      );
-      assert.strictEqual(terminal.status, "completed");
+        const terminal = yield* h.waitForEvent(
+          (
+            event,
+          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+            event.type === "turn.terminal",
+        );
+        assert.strictEqual(terminal.status, "completed");
 
-      const finalMsg = h.collected.findLast(
-        (
-          event,
-        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "message.updated" }> =>
-          event.type === "message.updated",
-      );
-      assert.strictEqual(finalMsg?.message.text, "DB=PostgreSQL;Plan=allow");
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+        const finalMsg = h.collected.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "message.updated" }
+          > => event.type === "message.updated",
+        );
+        assert.strictEqual(finalMsg?.message.text, "DB=PostgreSQL;Plan=allow");
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.live("supports interruptTurn and steerTurn (priority: next)", () =>
@@ -1235,7 +1270,9 @@ describe("QoderAdapterV2", () => {
         > => event.type === "provider_turn.updated" && event.providerTurn.status === "running",
       );
       yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "message.updated" }> =>
+        (
+          event,
+        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "message.updated" }> =>
           event.type === "message.updated",
       );
       yield* h.runtime.interruptTurn({
@@ -1243,7 +1280,9 @@ describe("QoderAdapterV2", () => {
         providerTurnId: startedTurn1.providerTurn.id,
       });
       const interruptedTerminal = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+        (
+          event,
+        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
           event.type === "turn.terminal",
       );
       assert.strictEqual(interruptedTerminal.status, "interrupted");
@@ -1266,7 +1305,9 @@ describe("QoderAdapterV2", () => {
         > => event.type === "provider_turn.updated" && event.providerTurn.ordinal === 2,
       );
       yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "message.updated" }> =>
+        (
+          event,
+        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "message.updated" }> =>
           event.type === "message.updated" && event.message.text === "Working...",
       );
       const steerMsgId = MessageId.make("msg-steer-1");
@@ -1284,14 +1325,18 @@ describe("QoderAdapterV2", () => {
         },
       });
       const steerTerminal = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+        (
+          event,
+        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
           event.type === "turn.terminal",
       );
       assert.strictEqual(steerTerminal.status, "completed");
 
       const steerStatuses = h.collected
         .filter(
-          (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "steer.updated" }> =>
+          (
+            event,
+          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "steer.updated" }> =>
             event.type === "steer.updated" && event.messageId === steerMsgId,
         )
         .map((e) => e.status);
@@ -1299,109 +1344,122 @@ describe("QoderAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.live("syncs set_model, camelCase set_permission_mode, MCP config, compaction, and rewind", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness({ setupMcp: true });
+  it.live(
+    "syncs set_model, camelCase set_permission_mode, MCP config, compaction, and rewind",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ setupMcp: true });
 
-      // Turn 1: switches model + effort + contextWindow + runtimeMode (auto-accept-edits -> acceptEdits)
-      yield* h.runtime.startTurn(
-        makeTurnInput({
-          appThread: h.appThread,
+        // Turn 1: switches model + effort + contextWindow + runtimeMode (auto-accept-edits -> acceptEdits)
+        yield* h.runtime.startTurn(
+          makeTurnInput({
+            appThread: h.appThread,
+            providerThread: h.providerThread,
+            ordinal: 1,
+            text: "SCENARIO_ECHO_STATE",
+            model: "ultimate",
+            options: [
+              { id: "reasoningEffort", value: "high" },
+              { id: "contextWindow", value: "400000" },
+            ],
+            runtimeMode: "auto-accept-edits",
+          }),
+        );
+        const term1 = yield* h.waitForEvent(
+          (
+            event,
+          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+            event.type === "turn.terminal",
+        );
+        assert.strictEqual(term1.status, "completed");
+
+        const stateMsg = h.collected.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "message.updated" }
+          > => event.type === "message.updated",
+        );
+        const parsed = JSON.parse(stateMsg!.message.text) as {
+          readonly workerArgs: ReadonlyArray<string>;
+          readonly controls: ReadonlyArray<Record<string, unknown>>;
+          readonly mcpServers: ReadonlyArray<string>;
+        };
+        assert.isTrue(parsed.workerArgs.includes("--permission-mode"));
+        assert.isTrue(parsed.workerArgs.includes("default"));
+        assert.isTrue(parsed.workerArgs.includes("--permission-prompt-tool"));
+        assert.isTrue(parsed.workerArgs.includes("--mcp-config"));
+        assert.deepStrictEqual(parsed.mcpServers, ["t3-code"]);
+        assert.isTrue(
+          parsed.controls.some(
+            (c) =>
+              c.type === "set_model" &&
+              c.model === "ultimate" &&
+              c.effort === "high" &&
+              c.context_window === 400000,
+          ),
+        );
+        assert.isTrue(
+          parsed.controls.some((c) => c.type === "set_permission_mode" && c.mode === "acceptEdits"),
+        );
+
+        // Compact thread
+        yield* h.runtime.compactThread!(
+          makeTurnInput({
+            appThread: h.appThread,
+            providerThread: h.providerThread,
+            ordinal: 2,
+            text: "/compact",
+            model: "ultimate",
+            options: [
+              { id: "reasoningEffort", value: "high" },
+              { id: "contextWindow", value: "400000" },
+            ],
+            runtimeMode: "auto-accept-edits",
+          }),
+        );
+        const compactTerm = yield* h.waitForEvent(
+          (
+            event,
+          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+            event.type === "turn.terminal",
+        );
+        assert.strictEqual(compactTerm.status, "completed");
+        const compactionItem = h.collected.find(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "turn_item.updated" }
+          > =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "compaction" &&
+            event.turnItem.status === "completed",
+        );
+        assert.isDefined(compactionItem);
+
+        // Rollback thread using captured user_message_id from turn 1
+        const completedTurn1 = h.collected.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "provider_turn.updated" }
+          > => event.type === "provider_turn.updated" && event.providerTurn.ordinal === 1,
+        )!.providerTurn;
+        const rewoundSnapshot = yield* h.runtime.rollbackThread({
           providerThread: h.providerThread,
-          ordinal: 1,
-          text: "SCENARIO_ECHO_STATE",
-          model: "ultimate",
-          options: [
-            { id: "reasoningEffort", value: "high" },
-            { id: "contextWindow", value: "400000" },
-          ],
-          runtimeMode: "auto-accept-edits",
-        }),
-      );
-      const term1 = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
-          event.type === "turn.terminal",
-      );
-      assert.strictEqual(term1.status, "completed");
-
-      const stateMsg = h.collected.findLast(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "message.updated" }> =>
-          event.type === "message.updated",
-      );
-      const parsed = JSON.parse(stateMsg!.message.text) as {
-        readonly workerArgs: ReadonlyArray<string>;
-        readonly controls: ReadonlyArray<Record<string, unknown>>;
-        readonly mcpServers: ReadonlyArray<string>;
-      };
-      assert.isTrue(parsed.workerArgs.includes("--permission-mode"));
-      assert.isTrue(parsed.workerArgs.includes("default"));
-      assert.isTrue(parsed.workerArgs.includes("--permission-prompt-tool"));
-      assert.isTrue(parsed.workerArgs.includes("--mcp-config"));
-      assert.deepStrictEqual(parsed.mcpServers, ["t3-code"]);
-      assert.isTrue(
-        parsed.controls.some(
-          (c) =>
-            c.type === "set_model" &&
-            c.model === "ultimate" &&
-            c.effort === "high" &&
-            c.context_window === 400000,
-        ),
-      );
-      assert.isTrue(
-        parsed.controls.some((c) => c.type === "set_permission_mode" && c.mode === "acceptEdits"),
-      );
-
-      // Compact thread
-      yield* h.runtime.compactThread!(
-        makeTurnInput({
-          appThread: h.appThread,
-          providerThread: h.providerThread,
-          ordinal: 2,
-          text: "/compact",
-          model: "ultimate",
-          options: [
-            { id: "reasoningEffort", value: "high" },
-            { id: "contextWindow", value: "400000" },
-          ],
-          runtimeMode: "auto-accept-edits",
-        }),
-      );
-      const compactTerm = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
-          event.type === "turn.terminal",
-      );
-      assert.strictEqual(compactTerm.status, "completed");
-      const compactionItem = h.collected.find(
-        (
-          event,
-        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }> =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.type === "compaction" &&
-          event.turnItem.status === "completed",
-      );
-      assert.isDefined(compactionItem);
-
-      // Rollback thread using captured user_message_id from turn 1
-      const completedTurn1 = h.collected.findLast(
-        (
-          event,
-        ): event is Extract<
-          ProviderAdapter.ProviderAdapterV2Event,
-          { type: "provider_turn.updated" }
-        > => event.type === "provider_turn.updated" && event.providerTurn.ordinal === 1,
-      )!.providerTurn;
-      const rewoundSnapshot = yield* h.runtime.rollbackThread({
-        providerThread: h.providerThread,
-        target: {
-          type: "provider_turn",
-          checkpointId: CheckpointId.make("cp-1"),
-          appRunOrdinal: 1,
-          providerTurn: completedTurn1,
-        },
-        providerThreadTurns: [completedTurn1],
-      });
-      assert.strictEqual(rewoundSnapshot.providerThread.id, h.providerThread.id);
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+          target: {
+            type: "provider_turn",
+            checkpointId: CheckpointId.make("cp-1"),
+            appRunOrdinal: 1,
+            providerTurn: completedTurn1,
+          },
+          providerThreadTurns: [completedTurn1],
+        });
+        assert.strictEqual(rewoundSnapshot.providerThread.id, h.providerThread.id);
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.live("supports resumeThread (--resume), forkThread (--fork-session), and unloadThread", () =>
@@ -1427,11 +1485,15 @@ describe("QoderAdapterV2", () => {
         }),
       );
       yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+        (
+          event,
+        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
           event.type === "turn.terminal",
       );
       const forkStateMsg = h.collected.findLast(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "message.updated" }> =>
+        (
+          event,
+        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "message.updated" }> =>
           event.type === "message.updated",
       );
       const forkState = JSON.parse(forkStateMsg!.message.text) as {
@@ -1453,65 +1515,81 @@ describe("QoderAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.live("projects subagent task_started/task_progress/task_notification, api_retry, and TodoWrite", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
-      yield* h.runtime.startTurn(
-        makeTurnInput({
-          appThread: h.appThread,
-          providerThread: h.providerThread,
-          ordinal: 1,
-          text: "SCENARIO_SUBAGENT_AND_RETRY",
-        }),
-      );
-      const terminal = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
-          event.type === "turn.terminal",
-      );
-      assert.strictEqual(terminal.status, "completed");
+  it.live(
+    "projects subagent task_started/task_progress/task_notification, api_retry, and TodoWrite",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.runtime.startTurn(
+          makeTurnInput({
+            appThread: h.appThread,
+            providerThread: h.providerThread,
+            ordinal: 1,
+            text: "SCENARIO_SUBAGENT_AND_RETRY",
+          }),
+        );
+        const terminal = yield* h.waitForEvent(
+          (
+            event,
+          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+            event.type === "turn.terminal",
+        );
+        assert.strictEqual(terminal.status, "completed");
 
-      const subagentEvents = h.collected.filter(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "subagent.updated" }> =>
-          event.type === "subagent.updated",
-      );
-      assert.isTrue(subagentEvents.length >= 2);
-      assert.strictEqual(subagentEvents[0]?.subagent.status, "running");
-      assert.strictEqual(subagentEvents.at(-1)?.subagent.status, "completed");
-      assert.strictEqual(subagentEvents.at(-1)?.subagent.result, "Found 3 test files");
+        const subagentEvents = h.collected.filter(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "subagent.updated" }
+          > => event.type === "subagent.updated",
+        );
+        assert.isTrue(subagentEvents.length >= 2);
+        assert.strictEqual(subagentEvents[0]?.subagent.status, "running");
+        assert.strictEqual(subagentEvents.at(-1)?.subagent.status, "completed");
+        assert.strictEqual(subagentEvents.at(-1)?.subagent.result, "Found 3 test files");
 
-      const progressItem = h.collected.find(
-        (
-          event,
-        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }> =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.type === "subagent" &&
-          event.turnItem.progress === "Scanned 12 files",
-      );
-      assert.isDefined(progressItem);
+        const progressItem = h.collected.find(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "turn_item.updated" }
+          > =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "subagent" &&
+            event.turnItem.progress === "Scanned 12 files",
+        );
+        assert.isDefined(progressItem);
 
-      const retryItems = h.collected.filter(
-        (
-          event,
-        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }> =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.type === "error" &&
-          event.turnItem.retry !== undefined,
-      );
-      assert.isTrue(retryItems.length >= 2);
-      assert.strictEqual(retryItems[0]?.turnItem.status, "running");
-      assert.strictEqual(retryItems.at(-1)?.turnItem.status, "completed");
+        const retryItems = h.collected.filter(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "turn_item.updated" }
+          > =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "error" &&
+            event.turnItem.retry !== undefined,
+        );
+        assert.isTrue(retryItems.length >= 2);
+        assert.strictEqual(retryItems[0]?.turnItem.status, "running");
+        assert.strictEqual(retryItems.at(-1)?.turnItem.status, "completed");
 
-      const todoPlan = h.collected.find(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "plan.updated" }> =>
-          event.type === "plan.updated" && event.plan.kind === "todo_list",
-      );
-      assert.isDefined(todoPlan);
-      if (todoPlan?.plan.kind === "todo_list") {
-        assert.strictEqual(todoPlan.plan.steps.length, 2);
-        assert.strictEqual(todoPlan.plan.steps[0]?.status, "completed");
-        assert.strictEqual(todoPlan.plan.steps[1]?.status, "running");
-      }
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+        const todoPlan = h.collected.find(
+          (
+            event,
+          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "plan.updated" }> =>
+            event.type === "plan.updated" && event.plan.kind === "todo_list",
+        );
+        assert.isDefined(todoPlan);
+        if (todoPlan?.plan.kind === "todo_list") {
+          assert.strictEqual(todoPlan.plan.steps.length, 2);
+          assert.strictEqual(todoPlan.plan.steps[0]?.status, "completed");
+          assert.strictEqual(todoPlan.plan.steps[1]?.status, "running");
+        }
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it("isolates continuation identity between global and cn editions and custom configDir", () => {

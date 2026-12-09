@@ -1,4 +1,4 @@
-import { type ServerProviderSkill, type ServerProviderSlashCommand } from "@t3tools/contracts";
+import { type ServerProviderSkill, type ServerProviderSlashCommand } from "@n1code/contracts";
 import * as Predicate from "effect/Predicate";
 
 const STEP_COMPACT_SLASH_COMMAND: ServerProviderSlashCommand = {

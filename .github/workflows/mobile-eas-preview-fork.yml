@@ -207,7 +207,7 @@ jobs:
           cache: false
           run-install: |
             args:
-              - --filter=@t3tools/mobile...
+              - --filter=@n1code/mobile...
 
       - name: Expose pnpm
         if: steps.expo-token.outputs.present == 'true'

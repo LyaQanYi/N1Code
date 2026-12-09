@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
-import type { OtlpEndpointSource } from "@t3tools/contracts";
+import type { OtlpEndpointSource } from "@n1code/contracts";
 
 import { OtlpHeadersFromString, OtlpProtocol, type SignalExport } from "./observability.ts";
 
@@ -323,7 +323,10 @@ export const resolveSignalEndpoint = (
   _otel: OtelEnvironment,
   _signal: SignalName,
   _t3: { readonly url: string | undefined; readonly export: SignalExport },
-  _fallback: { readonly bootstrapUrl: string | undefined; readonly settingsUrl: string | undefined },
+  _fallback: {
+    readonly bootstrapUrl: string | undefined;
+    readonly settingsUrl: string | undefined;
+  },
 ): SignalEndpoint | undefined => undefined;
 
 /** Give OTLP exporters the accepted resource attributes so their own decoding cannot fail. */

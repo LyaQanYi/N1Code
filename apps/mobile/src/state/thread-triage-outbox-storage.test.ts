@@ -1,4 +1,4 @@
-import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, ThreadId } from "@n1code/contracts";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

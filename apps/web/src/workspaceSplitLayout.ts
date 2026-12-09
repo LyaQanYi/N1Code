@@ -1,5 +1,5 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey } from "@n1code/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@n1code/contracts";
 
 import type { DraftId } from "./composerDraftStore";
 import type { ThreadRouteTarget } from "./threadRoutes";

@@ -1,9 +1,9 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { type ChatAttachment, type ModelSelection, TextGenerationError } from "@t3tools/contracts";
-import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
-import { extractJsonObject } from "@t3tools/shared/schemaJson";
+import { type ChatAttachment, type ModelSelection, TextGenerationError } from "@n1code/contracts";
+import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@n1code/shared/git";
+import { extractJsonObject } from "@n1code/shared/schemaJson";
 
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 import {

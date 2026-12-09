@@ -12,7 +12,7 @@ import type {
   PaneTransferIncomingPayload,
   PaneTransferRollbackPayload,
   SplitViewMenuCommand,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
@@ -266,9 +266,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   beginTearOffHalo: (options) =>
     ipcRenderer.invoke(IpcChannels.BEGIN_TEAR_OFF_HALO_CHANNEL, options),
   setTearOffHalo: (options) => {
-    void ipcRenderer
-      .invoke(IpcChannels.SET_TEAR_OFF_HALO_CHANNEL, options)
-      .catch(() => undefined);
+    void ipcRenderer.invoke(IpcChannels.SET_TEAR_OFF_HALO_CHANNEL, options).catch(() => undefined);
   },
   endTearOffHalo: () => {
     void ipcRenderer.invoke(IpcChannels.END_TEAR_OFF_HALO_CHANNEL).catch(() => undefined);

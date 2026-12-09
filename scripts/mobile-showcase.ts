@@ -423,7 +423,7 @@ function printUsage(config: ShowcaseConfig): void {
   NodeProcess.stdout.write(`App screenshot showcase
 
 Usage:
-  pnpm --filter @t3tools/mobile screenshots [options]
+  pnpm --filter @n1code/mobile screenshots [options]
 
 Options:
   --platform ios|android|all  Capture one platform (repeatable)

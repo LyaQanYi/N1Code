@@ -1,6 +1,6 @@
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import type { VcsRef } from "@t3tools/client-runtime/state/vcs";
-import { EnvironmentId } from "@t3tools/contracts";
+import type { AtomCommandResult } from "@n1code/client-runtime/state/runtime";
+import type { VcsRef } from "@n1code/client-runtime/state/vcs";
+import { EnvironmentId } from "@n1code/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";

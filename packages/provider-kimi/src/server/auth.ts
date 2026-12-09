@@ -4,11 +4,11 @@ import {
   SignInUrl,
   type ProviderAuthMethod,
   type ProviderInstanceId,
-} from "@t3tools/contracts";
-import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+} from "@n1code/contracts";
+import type { ProviderAuthController } from "@n1code/provider-core/server/auth";
+import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
+import * as ProviderAuthFlow from "@n1code/provider-core/server/providerAuthFlow";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -170,37 +170,39 @@ export function parseKimiRegionValue(raw: string | undefined): KimiLoginRegion |
   return undefined;
 }
 
-export const resolveKimiDefaultRegion = Effect.fn("KimiAuth.resolveDefaultRegion")(function* (input: {
-  readonly settings: Pick<KimiSettings, "homeDir">;
-  readonly environment: NodeJS.ProcessEnv;
-  readonly homeDirectory: string;
-}): Effect.fn.Return<KimiLoginRegion, never, FileSystem.FileSystem | Path.Path> {
-  const envRegion =
-    parseKimiRegionValue(input.environment.KIMI_CODE_REGION) ??
-    parseKimiRegionValue(input.environment.KIMI_REGION);
-  if (envRegion !== undefined) return envRegion;
+export const resolveKimiDefaultRegion = Effect.fn("KimiAuth.resolveDefaultRegion")(
+  function* (input: {
+    readonly settings: Pick<KimiSettings, "homeDir">;
+    readonly environment: NodeJS.ProcessEnv;
+    readonly homeDirectory: string;
+  }): Effect.fn.Return<KimiLoginRegion, never, FileSystem.FileSystem | Path.Path> {
+    const envRegion =
+      parseKimiRegionValue(input.environment.KIMI_CODE_REGION) ??
+      parseKimiRegionValue(input.environment.KIMI_REGION);
+    if (envRegion !== undefined) return envRegion;
 
-  const envOAuthHost =
-    input.environment.KIMI_CODE_OAUTH_HOST?.trim().toLowerCase() ??
-    input.environment.KIMI_OAUTH_HOST?.trim().toLowerCase();
-  if (envOAuthHost) {
-    if (envOAuthHost.includes("kimi.ai")) return KIMI_AUTH_METHOD_GLOBAL;
-    if (envOAuthHost.includes("kimi.com")) return KIMI_AUTH_METHOD_MAINLAND_CN;
-  }
+    const envOAuthHost =
+      input.environment.KIMI_CODE_OAUTH_HOST?.trim().toLowerCase() ??
+      input.environment.KIMI_OAUTH_HOST?.trim().toLowerCase();
+    if (envOAuthHost) {
+      if (envOAuthHost.includes("kimi.ai")) return KIMI_AUTH_METHOD_GLOBAL;
+      if (envOAuthHost.includes("kimi.com")) return KIMI_AUTH_METHOD_MAINLAND_CN;
+    }
 
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const configuredHomeDir = resolveKimiHomeDir(input.settings, input.environment);
-  const effectiveHomeDir =
-    configuredHomeDir !== undefined
-      ? expandHomePath(configuredHomeDir, input.homeDirectory)
-      : path.join(input.homeDirectory, ".kimi-code");
-  const markerText = yield* fs
-    .readFileString(path.join(effectiveHomeDir, "region"))
-    .pipe(Effect.orElseSucceed(() => undefined));
-  const markerRegion = parseKimiRegionValue(markerText);
-  return markerRegion ?? KIMI_AUTH_METHOD_MAINLAND_CN;
-});
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const configuredHomeDir = resolveKimiHomeDir(input.settings, input.environment);
+    const effectiveHomeDir =
+      configuredHomeDir !== undefined
+        ? expandHomePath(configuredHomeDir, input.homeDirectory)
+        : path.join(input.homeDirectory, ".kimi-code");
+    const markerText = yield* fs
+      .readFileString(path.join(effectiveHomeDir, "region"))
+      .pipe(Effect.orElseSucceed(() => undefined));
+    const markerRegion = parseKimiRegionValue(markerText);
+    return markerRegion ?? KIMI_AUTH_METHOD_MAINLAND_CN;
+  },
+);
 
 function resolveKimiLoginRegion(methodId: string): KimiLoginRegion | undefined {
   if (methodId === KIMI_AUTH_METHOD_MAINLAND_CN || methodId === KIMI_AUTH_METHOD_GLOBAL) {
@@ -209,34 +211,31 @@ function resolveKimiLoginRegion(methodId: string): KimiLoginRegion | undefined {
   return undefined;
 }
 
-const logoutKimiViaServer = Effect.fn("KimiAuth.logoutViaServer")(
-  function* (input: {
-    readonly settings: KimiSettings;
-    readonly environment: NodeJS.ProcessEnv;
-    readonly cwd: string;
-    readonly timeoutMs: number;
-  }) {
-    const serverUrl = resolveKimiServerUrl(input.settings);
-    const serverToken = resolveKimiServerToken(input.settings);
-    const resolvedLaunchArgs = resolveKimiLaunchArgs(input.settings.launchArgs);
-    const launchArgs = resolvedLaunchArgs.ok ? resolvedLaunchArgs.args : [];
+const logoutKimiViaServer = Effect.fn("KimiAuth.logoutViaServer")(function* (input: {
+  readonly settings: KimiSettings;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly cwd: string;
+  readonly timeoutMs: number;
+}) {
+  const serverUrl = resolveKimiServerUrl(input.settings);
+  const serverToken = resolveKimiServerToken(input.settings);
+  const resolvedLaunchArgs = resolveKimiLaunchArgs(input.settings.launchArgs);
+  const launchArgs = resolvedLaunchArgs.ok ? resolvedLaunchArgs.args : [];
 
-    const client = yield* makeKimiServerClient({
-      ...(serverUrl !== undefined ? { serverUrl, serverToken } : {}),
-      binaryPath: resolveKimiBinaryPath(input.settings),
-      env: input.environment,
-      cwd: input.cwd,
-      launchArgs,
-      startupTimeoutMs: input.timeoutMs,
-      requestTimeoutMs: input.timeoutMs,
-    });
-    yield* client.logoutOAuth(undefined, input.timeoutMs);
-    if (client.managed) {
-      yield* client.shutdown(1_000);
-    }
-  },
-  Effect.scoped,
-);
+  const client = yield* makeKimiServerClient({
+    ...(serverUrl !== undefined ? { serverUrl, serverToken } : {}),
+    binaryPath: resolveKimiBinaryPath(input.settings),
+    env: input.environment,
+    cwd: input.cwd,
+    launchArgs,
+    startupTimeoutMs: input.timeoutMs,
+    requestTimeoutMs: input.timeoutMs,
+  });
+  yield* client.logoutOAuth(undefined, input.timeoutMs);
+  if (client.managed) {
+    yield* client.shutdown(1_000);
+  }
+}, Effect.scoped);
 
 const removeLocalKimiOAuthFiles = Effect.fn("KimiAuth.removeLocalOAuthFiles")(function* (
   kimiHomeDir: string,

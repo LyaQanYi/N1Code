@@ -9,7 +9,7 @@ import {
   type DesktopUpdateChannel,
   type SplitViewMenuCommand,
   type SplitViewMenuState,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
@@ -41,7 +41,7 @@ export class DesktopApplicationMenu extends Context.Service<
     readonly configure: Effect.Effect<void>;
     readonly updateSplitViewMenuState: (state: SplitViewMenuState) => Effect.Effect<void>;
   }
->()("@t3tools/desktop/window/DesktopApplicationMenu") {}
+>()("@n1code/desktop/window/DesktopApplicationMenu") {}
 
 type DesktopApplicationMenuRuntimeServices =
   | DesktopUpdates.DesktopUpdates

@@ -1,8 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { ManagedPolicyLimits } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
+import type { ManagedPolicyLimits } from "@n1code/contracts";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { ManagedPolicyFileError } from "@n1code/shared/managedPolicyFile";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
@@ -536,186 +536,190 @@ describe("multi-window per-sender IPC resolution", () => {
     return { primary, secondary, electronWindowLayer };
   };
 
-  it.effect("resolves sender window for getWindowFullscreenState, dialogs, contextMenu, and alwaysOnTop", () =>
-    Effect.gen(function* () {
-      const { primary, secondary, electronWindowLayer } = makeTwoWindowFixture();
-      const recordedOwners: Array<Option.Option<Electron.BrowserWindow>> = [];
-      const contextMenuWindows: Array<Electron.BrowserWindow> = [];
+  it.effect(
+    "resolves sender window for getWindowFullscreenState, dialogs, contextMenu, and alwaysOnTop",
+    () =>
+      Effect.gen(function* () {
+        const { primary, secondary, electronWindowLayer } = makeTwoWindowFixture();
+        const recordedOwners: Array<Option.Option<Electron.BrowserWindow>> = [];
+        const contextMenuWindows: Array<Electron.BrowserWindow> = [];
 
-      const sharedLayer = Layer.mergeAll(
-        electronWindowLayer,
-        Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
-          platform: "darwin",
-          resolvePickFolderDefaultPath: () => Option.none(),
-        } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
-        Layer.succeed(HostProcess.HomeDirectory, "/Users/alice"),
-        FileSystem.layerNoop({ exists: () => Effect.succeed(false) }),
-        Path.layer,
-        DesktopAppSettings.layerTest({
-          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-          localEnvironmentEnabled: true,
-        }),
-        DesktopWslEnvironment.layerTest(),
-        DesktopBackendPool.layerTest([defaultWslInstance]),
-        Layer.mock(ElectronDialog.ElectronDialog)({
-          pickFolder: (input) =>
-            Effect.sync(() => {
-              recordedOwners.push(input.owner);
-              return Option.some("/tmp/project");
-            }),
-          pickFiles: (input) =>
-            Effect.sync(() => {
-              recordedOwners.push(input.owner);
-              return [];
-            }),
-        }),
-        Layer.mock(ElectronMenu.ElectronMenu)({
-          showContextMenu: (input) =>
-            Effect.sync(() => {
-              contextMenuWindows.push(input.window);
-              return Option.some("item-1");
-            }),
-        }),
-      );
-
-      yield* Effect.gen(function* () {
-        // Primary is fullscreen=true and focused, secondary is fullscreen=false.
-        assert.isTrue(
-          yield* getWindowFullscreenState.handler({
-            sender: { id: 1 },
-            returnValue: undefined,
+        const sharedLayer = Layer.mergeAll(
+          electronWindowLayer,
+          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+            platform: "darwin",
+            resolvePickFolderDefaultPath: () => Option.none(),
+          } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+          Layer.succeed(HostProcess.HomeDirectory, "/Users/alice"),
+          FileSystem.layerNoop({ exists: () => Effect.succeed(false) }),
+          Path.layer,
+          DesktopAppSettings.layerTest({
+            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+            localEnvironmentEnabled: true,
           }),
-        );
-        assert.isFalse(
-          yield* getWindowFullscreenState.handler({
-            sender: { id: 2 },
-            returnValue: undefined,
+          DesktopWslEnvironment.layerTest(),
+          DesktopBackendPool.layerTest([defaultWslInstance]),
+          Layer.mock(ElectronDialog.ElectronDialog)({
+            pickFolder: (input) =>
+              Effect.sync(() => {
+                recordedOwners.push(input.owner);
+                return Option.some("/tmp/project");
+              }),
+            pickFiles: (input) =>
+              Effect.sync(() => {
+                recordedOwners.push(input.owner);
+                return [];
+              }),
+          }),
+          Layer.mock(ElectronMenu.ElectronMenu)({
+            showContextMenu: (input) =>
+              Effect.sync(() => {
+                contextMenuWindows.push(input.window);
+                return Option.some("item-1");
+              }),
           }),
         );
 
-        const fromSecondary = { sender: { id: 2 } };
-        assert.equal(yield* pickFolder.handler(undefined, fromSecondary), "/tmp/project");
-        assert.equal(yield* pickProjectFavicon.handler(undefined, fromSecondary), null);
-        assert.equal(yield* pickThemeFiles.handler(undefined, fromSecondary), null);
-        assert.deepEqual(
-          recordedOwners.map((owner) => Option.getOrUndefined(owner)),
-          [secondary, secondary, secondary],
-        );
+        yield* Effect.gen(function* () {
+          // Primary is fullscreen=true and focused, secondary is fullscreen=false.
+          assert.isTrue(
+            yield* getWindowFullscreenState.handler({
+              sender: { id: 1 },
+              returnValue: undefined,
+            }),
+          );
+          assert.isFalse(
+            yield* getWindowFullscreenState.handler({
+              sender: { id: 2 },
+              returnValue: undefined,
+            }),
+          );
 
-        assert.equal(
-          yield* showContextMenu.handler(
-            { items: [{ id: "item-1", label: "Open" }] },
-            fromSecondary,
-          ),
-          "item-1",
-        );
-        assert.deepEqual(contextMenuWindows, [secondary]);
+          const fromSecondary = { sender: { id: 2 } };
+          assert.equal(yield* pickFolder.handler(undefined, fromSecondary), "/tmp/project");
+          assert.equal(yield* pickProjectFavicon.handler(undefined, fromSecondary), null);
+          assert.equal(yield* pickThemeFiles.handler(undefined, fromSecondary), null);
+          assert.deepEqual(
+            recordedOwners.map((owner) => Option.getOrUndefined(owner)),
+            [secondary, secondary, secondary],
+          );
 
-        assert.isFalse(yield* getAlwaysOnTop.handler(undefined, fromSecondary));
-        assert.isTrue(yield* setAlwaysOnTop.handler(true, fromSecondary));
-        assert.isTrue(yield* getAlwaysOnTop.handler(undefined, fromSecondary));
-        assert.isFalse(yield* getAlwaysOnTop.handler(undefined, { sender: { id: 1 } }));
-        assert.notStrictEqual(primary.isAlwaysOnTop(), secondary.isAlwaysOnTop());
-      }).pipe(Effect.provide(sharedLayer));
-    }),
+          assert.equal(
+            yield* showContextMenu.handler(
+              { items: [{ id: "item-1", label: "Open" }] },
+              fromSecondary,
+            ),
+            "item-1",
+          );
+          assert.deepEqual(contextMenuWindows, [secondary]);
+
+          assert.isFalse(yield* getAlwaysOnTop.handler(undefined, fromSecondary));
+          assert.isTrue(yield* setAlwaysOnTop.handler(true, fromSecondary));
+          assert.isTrue(yield* getAlwaysOnTop.handler(undefined, fromSecondary));
+          assert.isFalse(yield* getAlwaysOnTop.handler(undefined, { sender: { id: 1 } }));
+          assert.notStrictEqual(primary.isAlwaysOnTop(), secondary.isAlwaysOnTop());
+        }).pipe(Effect.provide(sharedLayer));
+      }),
   );
 
-  it.effect("forwards sender window to openNewWindow, dock, thread/menu reporting, reset, and halo handlers", () =>
-    Effect.gen(function* () {
-      const { primary, secondary, electronWindowLayer } = makeTwoWindowFixture();
-      const events: Array<readonly [string, unknown]> = [];
+  it.effect(
+    "forwards sender window to openNewWindow, dock, thread/menu reporting, reset, and halo handlers",
+    () =>
+      Effect.gen(function* () {
+        const { primary, secondary, electronWindowLayer } = makeTwoWindowFixture();
+        const events: Array<readonly [string, unknown]> = [];
 
-      const desktopWindowLayer = Layer.mock(DesktopWindow.DesktopWindow)({
-        openNewWindow: (options, caller) =>
-          Effect.sync(() => {
-            events.push(["openNewWindow", { options, caller }]);
-            return { window: primary, focusedExisting: true };
+        const desktopWindowLayer = Layer.mock(DesktopWindow.DesktopWindow)({
+          openNewWindow: (options, caller) =>
+            Effect.sync(() => {
+              events.push(["openNewWindow", { options, caller }]);
+              return { window: primary, focusedExisting: true };
+            }),
+          dockToMainWindow: (caller, options) =>
+            Effect.sync(() => {
+              events.push(["dockToMainWindow", { caller, options }]);
+            }),
+          reportOpenThreads: (caller, threadKeys) =>
+            Effect.sync(() => {
+              events.push(["reportOpenThreads", { caller, threadKeys }]);
+            }),
+          reportSplitViewMenuState: (caller, state) =>
+            Effect.sync(() => {
+              events.push(["reportSplitViewMenuState", { caller, state }]);
+            }),
+          resetWindowPosition: (caller) =>
+            Effect.sync(() => {
+              events.push(["resetWindowPosition", caller]);
+            }),
+          beginTearOffHalo: (options) =>
+            Effect.sync(() => {
+              events.push(["beginTearOffHalo", options]);
+            }),
+          setTearOffHalo: (options) =>
+            Effect.sync(() => {
+              events.push(["setTearOffHalo", options]);
+            }),
+          endTearOffHalo: Effect.sync(() => {
+            events.push(["endTearOffHalo", true]);
           }),
-        dockToMainWindow: (caller, options) =>
-          Effect.sync(() => {
-            events.push(["dockToMainWindow", { caller, options }]);
-          }),
-        reportOpenThreads: (caller, threadKeys) =>
-          Effect.sync(() => {
-            events.push(["reportOpenThreads", { caller, threadKeys }]);
-          }),
-        reportSplitViewMenuState: (caller, state) =>
-          Effect.sync(() => {
-            events.push(["reportSplitViewMenuState", { caller, state }]);
-          }),
-        resetWindowPosition: (caller) =>
-          Effect.sync(() => {
-            events.push(["resetWindowPosition", caller]);
-          }),
-        beginTearOffHalo: (options) =>
-          Effect.sync(() => {
-            events.push(["beginTearOffHalo", options]);
-          }),
-        setTearOffHalo: (options) =>
-          Effect.sync(() => {
-            events.push(["setTearOffHalo", options]);
-          }),
-        endTearOffHalo: Effect.sync(() => {
-          events.push(["endTearOffHalo", true]);
-        }),
-      });
+        });
 
-      const fromSecondary = { sender: { id: 2 } };
-      yield* Effect.gen(function* () {
-        const opened = yield* openNewWindow.handler(
-          { routePath: "/env/t-1", threadKey: "env:t-1", popout: true },
-          fromSecondary,
-        );
-        assert.deepEqual(opened, { focusedExisting: true });
+        const fromSecondary = { sender: { id: 2 } };
+        yield* Effect.gen(function* () {
+          const opened = yield* openNewWindow.handler(
+            { routePath: "/env/t-1", threadKey: "env:t-1", popout: true },
+            fromSecondary,
+          );
+          assert.deepEqual(opened, { focusedExisting: true });
 
-        yield* dockToMainWindow.handler(
-          { routePath: "/env/t-1", threadKey: "env:t-1" },
-          fromSecondary,
-        );
-        yield* reportOpenThreads.handler(["env:t-1", "env:t-2"], fromSecondary);
-        yield* reportSplitViewMenuState.handler(
+          yield* dockToMainWindow.handler(
+            { routePath: "/env/t-1", threadKey: "env:t-1" },
+            fromSecondary,
+          );
+          yield* reportOpenThreads.handler(["env:t-1", "env:t-2"], fromSecondary);
+          yield* reportSplitViewMenuState.handler(
+            {
+              split: true,
+              canSplitRight: true,
+              canSplitBelow: true,
+              moveLeft: false,
+              moveRight: true,
+              moveUp: false,
+              moveDown: false,
+              isSecondaryWindow: true,
+            },
+            fromSecondary,
+          );
+          yield* resetWindowPosition.handler(undefined, fromSecondary);
+          yield* beginTearOffHalo.handler({ title: "Thread 1", subtitle: "main" }, fromSecondary);
+          yield* setTearOffHalo.handler({ armed: true, screenX: 400, screenY: 300 }, fromSecondary);
+          yield* endTearOffHalo.handler(undefined, fromSecondary);
+        }).pipe(Effect.provide(Layer.mergeAll(electronWindowLayer, desktopWindowLayer)));
+
+        assert.deepEqual(events[0], [
+          "openNewWindow",
           {
-            split: true,
-            canSplitRight: true,
-            canSplitBelow: true,
-            moveLeft: false,
-            moveRight: true,
-            moveUp: false,
-            moveDown: false,
-            isSecondaryWindow: true,
+            options: { routePath: "/env/t-1", threadKey: "env:t-1", popout: true },
+            caller: secondary,
           },
-          fromSecondary,
-        );
-        yield* resetWindowPosition.handler(undefined, fromSecondary);
-        yield* beginTearOffHalo.handler({ title: "Thread 1", subtitle: "main" }, fromSecondary);
-        yield* setTearOffHalo.handler({ armed: true, screenX: 400, screenY: 300 }, fromSecondary);
-        yield* endTearOffHalo.handler(undefined, fromSecondary);
-      }).pipe(Effect.provide(Layer.mergeAll(electronWindowLayer, desktopWindowLayer)));
-
-      assert.deepEqual(events[0], [
-        "openNewWindow",
-        {
-          options: { routePath: "/env/t-1", threadKey: "env:t-1", popout: true },
-          caller: secondary,
-        },
-      ]);
-      assert.deepEqual(events[1], [
-        "dockToMainWindow",
-        { caller: secondary, options: { routePath: "/env/t-1", threadKey: "env:t-1" } },
-      ]);
-      assert.deepEqual(events[2], [
-        "reportOpenThreads",
-        { caller: secondary, threadKeys: ["env:t-1", "env:t-2"] },
-      ]);
-      assert.equal(events[3]?.[0], "reportSplitViewMenuState");
-      assert.strictEqual(
-        (events[3]?.[1] as { caller: unknown } | undefined)?.caller,
-        secondary,
-      );
-      assert.deepEqual(events[4], ["resetWindowPosition", secondary]);
-      assert.deepEqual(events[5], ["beginTearOffHalo", { title: "Thread 1", subtitle: "main" }]);
-      assert.deepEqual(events[6], ["setTearOffHalo", { armed: true, screenX: 400, screenY: 300 }]);
-      assert.deepEqual(events[7], ["endTearOffHalo", true]);
-    }),
+        ]);
+        assert.deepEqual(events[1], [
+          "dockToMainWindow",
+          { caller: secondary, options: { routePath: "/env/t-1", threadKey: "env:t-1" } },
+        ]);
+        assert.deepEqual(events[2], [
+          "reportOpenThreads",
+          { caller: secondary, threadKeys: ["env:t-1", "env:t-2"] },
+        ]);
+        assert.equal(events[3]?.[0], "reportSplitViewMenuState");
+        assert.strictEqual((events[3]?.[1] as { caller: unknown } | undefined)?.caller, secondary);
+        assert.deepEqual(events[4], ["resetWindowPosition", secondary]);
+        assert.deepEqual(events[5], ["beginTearOffHalo", { title: "Thread 1", subtitle: "main" }]);
+        assert.deepEqual(events[6], [
+          "setTearOffHalo",
+          { armed: true, screenX: 400, screenY: 300 },
+        ]);
+        assert.deepEqual(events[7], ["endTearOffHalo", true]);
+      }),
   );
 });

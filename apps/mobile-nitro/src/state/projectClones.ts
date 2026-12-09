@@ -1,5 +1,5 @@
-import { parseScopedProjectKey, scopedProjectKey } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ProjectCloneSnapshot, ProjectId } from "@t3tools/contracts";
+import { parseScopedProjectKey, scopedProjectKey } from "@n1code/client-runtime/environment";
+import type { EnvironmentId, ProjectCloneSnapshot, ProjectId } from "@n1code/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { serverEnvironment } from "./server.ts";

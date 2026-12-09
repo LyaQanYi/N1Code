@@ -1,23 +1,23 @@
-import { scopedProjectKey, scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedProjectKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@n1code/client-runtime/environment";
 import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
-} from "@t3tools/client-runtime/state/project-grouping";
+} from "@n1code/client-runtime/state/project-grouping";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ThreadId,
   type ScopedProjectRef,
-} from "@t3tools/contracts";
-import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+} from "@n1code/contracts";
+import { resolveNewThreadEnvMode, resolveProjectSettings } from "@n1code/shared/projectSettings";
+import { resolveNewThreadModelSelection } from "@n1code/shared/usageLimits";
 import type { AnyRouter } from "@tanstack/react-router";
 
-import {
-  composerDraftHasUserContent,
-  DraftId,
-  useComposerDraftStore,
-} from "../composerDraftStore";
+import { composerDraftHasUserContent, DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { readLastUsedProjectKey, resolveDefaultProjectRef } from "../hooks/useHandleNewThread";
 import { getClientSettings } from "../hooks/useSettings";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
@@ -100,8 +100,7 @@ export function createFreshDraftTargetForSplit(
   const projects = readProjects();
   const project = projects.find(
     (candidate) =>
-      candidate.id === projectRef.projectId &&
-      candidate.environmentId === projectRef.environmentId,
+      candidate.id === projectRef.projectId && candidate.environmentId === projectRef.environmentId,
   );
   const projectGroupingSettings = selectProjectGroupingSettings(getClientSettings());
   const logicalProjectKey = project
@@ -198,9 +197,9 @@ export function cleanupUnusedEmptySplitDraft(target: WorkspaceSplitTarget | null
   const draftId = target.draftId;
   const session = store.draftThreadsByThreadKey[draftId];
   if (!session || session.promotedTo != null) return;
-  const isMappedDefault = Object.values(store.logicalProjectDraftThreadKeyByLogicalProjectKey).includes(
-    draftId,
-  );
+  const isMappedDefault = Object.values(
+    store.logicalProjectDraftThreadKeyByLogicalProjectKey,
+  ).includes(draftId);
   if (isMappedDefault) return;
   if (composerDraftHasUserContent(store.draftsByThreadKey[draftId])) return;
   store.clearDraftThread(draftId);

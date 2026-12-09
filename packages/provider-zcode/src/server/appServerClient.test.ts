@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@n1code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -8,10 +8,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 
-import {
-  makeZcodeAppServerClient,
-  resolveZcodeLaunchTarget,
-} from "./appServerClient.ts";
+import { makeZcodeAppServerClient, resolveZcodeLaunchTarget } from "./appServerClient.ts";
 import { computeZcodeBuiltinRevision, makeZcodeWorkspaceRef } from "./protocol.ts";
 
 const MOCK_APP_SERVER_SCRIPT = `#!/usr/bin/env node
@@ -306,176 +303,183 @@ const makeFakeZcodeBundle = Effect.fn("test.makeFakeZcodeBundle")(function* () {
 });
 
 describe("ZcodeAppServerClient (real Node child mock app-server)", () => {
-  it.effect("resolves .cjs bundle target, builtin config env overrides, and Electron fallback", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const { root, scriptPath, builtinPath, electronPath } = yield* makeFakeZcodeBundle();
+  it.effect(
+    "resolves .cjs bundle target, builtin config env overrides, and Electron fallback",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, scriptPath, builtinPath, electronPath } = yield* makeFakeZcodeBundle();
 
-      // With host node on PATH:
-      const targetWithNode = yield* resolveZcodeLaunchTarget(
-        { binaryPath: scriptPath },
-        { ...process.env },
-        root,
-      );
-      assert.deepEqual(targetWithNode.prefixArgs, [scriptPath]);
-      assert.equal(targetWithNode.builtinConfigPath, builtinPath);
-      assert.equal(targetWithNode.envOverrides["ZCODE_BUILTIN_PROVIDER_CONFIG_FILE"], builtinPath);
-      assert.equal(
-        targetWithNode.envOverrides["ZCODE_BUILTIN_PROVIDER_BUNDLED_CONFIG_FILE"],
-        builtinPath,
-      );
-      assert.equal(
-        targetWithNode.envOverrides["ZCODE_PERSONAL_PROVIDER_CONFIG_FILE"],
-        path.join(root, ".zcode", "v2", "provider_config.json"),
-      );
+        // With host node on PATH:
+        const targetWithNode = yield* resolveZcodeLaunchTarget(
+          { binaryPath: scriptPath },
+          { ...process.env },
+          root,
+        );
+        assert.deepEqual(targetWithNode.prefixArgs, [scriptPath]);
+        assert.equal(targetWithNode.builtinConfigPath, builtinPath);
+        assert.equal(
+          targetWithNode.envOverrides["ZCODE_BUILTIN_PROVIDER_CONFIG_FILE"],
+          builtinPath,
+        );
+        assert.equal(
+          targetWithNode.envOverrides["ZCODE_BUILTIN_PROVIDER_BUNDLED_CONFIG_FILE"],
+          builtinPath,
+        );
+        assert.equal(
+          targetWithNode.envOverrides["ZCODE_PERSONAL_PROVIDER_CONFIG_FILE"],
+          path.join(root, ".zcode", "v2", "provider_config.json"),
+        );
 
-      // Without node on PATH -> falls back to bundled Electron with ELECTRON_RUN_AS_NODE=1:
-      const targetElectron = yield* resolveZcodeLaunchTarget(
-        { binaryPath: scriptPath },
-        { PATH: "" },
-        root,
-      );
-      assert.equal(targetElectron.command, electronPath);
-      assert.equal(targetElectron.envOverrides["ELECTRON_RUN_AS_NODE"], "1");
+        // Without node on PATH -> falls back to bundled Electron with ELECTRON_RUN_AS_NODE=1:
+        const targetElectron = yield* resolveZcodeLaunchTarget(
+          { binaryPath: scriptPath },
+          { PATH: "" },
+          root,
+        );
+        assert.equal(targetElectron.command, electronPath);
+        assert.equal(targetElectron.envOverrides["ELECTRON_RUN_AS_NODE"], "1");
 
-      // When Desktop `app.asar` exists alongside `glm/zcode.cjs`, prefer bundled Electron even
-      // with host node on PATH and attach the ESM `@napi-rs/keyring` resolve hook:
-      const fs = yield* FileSystem.FileSystem;
-      const appAsarPath = path.join(root, "ZCode.app", "Contents", "Resources", "app.asar");
-      yield* fs.writeFileString(appAsarPath, "mock-asar");
-      const targetAsarElectron = yield* resolveZcodeLaunchTarget(
-        { binaryPath: scriptPath },
-        { ...process.env },
-        root,
-      );
-      assert.equal(targetAsarElectron.command, electronPath);
-      assert.equal(targetAsarElectron.envOverrides["ELECTRON_RUN_AS_NODE"], "1");
-      assert.equal(targetAsarElectron.prefixArgs[0], "--import");
-      assert.equal(
-        decodeURIComponent(targetAsarElectron.prefixArgs[1] ?? "").includes("@napi-rs/keyring"),
-        true,
-      );
-      assert.equal(targetAsarElectron.prefixArgs[2], scriptPath);
-      assert.equal(
-        targetAsarElectron.envOverrides["NODE_PATH"]?.includes(
-          path.join(appAsarPath, "node_modules"),
-        ),
-        true,
-      );
+        // When Desktop `app.asar` exists alongside `glm/zcode.cjs`, prefer bundled Electron even
+        // with host node on PATH and attach the ESM `@napi-rs/keyring` resolve hook:
+        const fs = yield* FileSystem.FileSystem;
+        const appAsarPath = path.join(root, "ZCode.app", "Contents", "Resources", "app.asar");
+        yield* fs.writeFileString(appAsarPath, "mock-asar");
+        const targetAsarElectron = yield* resolveZcodeLaunchTarget(
+          { binaryPath: scriptPath },
+          { ...process.env },
+          root,
+        );
+        assert.equal(targetAsarElectron.command, electronPath);
+        assert.equal(targetAsarElectron.envOverrides["ELECTRON_RUN_AS_NODE"], "1");
+        assert.equal(targetAsarElectron.prefixArgs[0], "--import");
+        assert.equal(
+          decodeURIComponent(targetAsarElectron.prefixArgs[1] ?? "").includes("@napi-rs/keyring"),
+          true,
+        );
+        assert.equal(targetAsarElectron.prefixArgs[2], scriptPath);
+        assert.equal(
+          targetAsarElectron.envOverrides["NODE_PATH"]?.includes(
+            path.join(appAsarPath, "node_modules"),
+          ),
+          true,
+        );
 
-      // On macOS, prefer `ZCode Helper.app` (LSUIElement=1) over `MacOS/ZCode` to avoid Dock icons:
-      const helperDir = path.join(
-        root,
-        "ZCode.app",
-        "Contents",
-        "Frameworks",
-        "ZCode Helper.app",
-        "Contents",
-        "MacOS",
-      );
-      const helperPath = path.join(helperDir, "ZCode Helper");
-      yield* fs.makeDirectory(helperDir, { recursive: true });
-      yield* fs.writeFileString(helperPath, "#!/bin/sh\nexit 0\n");
-      yield* fs.chmod(helperPath, 0o755);
-      const targetHelperElectron = yield* resolveZcodeLaunchTarget(
-        { binaryPath: scriptPath },
-        { ...process.env },
-        root,
-      );
-      const platform = yield* HostProcess.Platform;
-      if (platform === "darwin") {
-        assert.equal(targetHelperElectron.command, helperPath);
-        assert.equal(targetHelperElectron.envOverrides["ELECTRON_RUN_AS_NODE"], "1");
-        assert.equal(targetHelperElectron.prefixArgs[0], "--import");
-      }
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+        // On macOS, prefer `ZCode Helper.app` (LSUIElement=1) over `MacOS/ZCode` to avoid Dock icons:
+        const helperDir = path.join(
+          root,
+          "ZCode.app",
+          "Contents",
+          "Frameworks",
+          "ZCode Helper.app",
+          "Contents",
+          "MacOS",
+        );
+        const helperPath = path.join(helperDir, "ZCode Helper");
+        yield* fs.makeDirectory(helperDir, { recursive: true });
+        yield* fs.writeFileString(helperPath, "#!/bin/sh\nexit 0\n");
+        yield* fs.chmod(helperPath, 0o755);
+        const targetHelperElectron = yield* resolveZcodeLaunchTarget(
+          { binaryPath: scriptPath },
+          { ...process.env },
+          root,
+        );
+        const platform = yield* HostProcess.Platform;
+        if (platform === "darwin") {
+          assert.equal(targetHelperElectron.command, helperPath);
+          assert.equal(targetHelperElectron.envOverrides["ELECTRON_RUN_AS_NODE"], "1");
+          assert.equal(targetHelperElectron.prefixArgs[0], "--import");
+        }
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.live("performs strict no-jsonrpc handshake, pushes account revision, handles reverse requests, and exits 0 on stdin EOF", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const { root, scriptPath, builtinPath } = yield* makeFakeZcodeBundle();
+  it.live(
+    "performs strict no-jsonrpc handshake, pushes account revision, handles reverse requests, and exits 0 on stdin EOF",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, scriptPath, builtinPath } = yield* makeFakeZcodeBundle();
 
-      const client = yield* makeZcodeAppServerClient({
-        settings: { binaryPath: scriptPath, launchArgs: "" },
-        env: { ...process.env, BIGMODEL_API_KEY: "test-bm-key" },
-        cwd: root,
-        homeDirectory: root,
-        handlers: {
-          onPermissionRequest: (req) =>
-            Effect.succeed({
-              decision: req.toolName === "Bash" ? "allow" : "deny",
-            }),
-          onUserInputRequest: () =>
-            Effect.succeed({
-              action: "accept",
-              content: { answers: { Confirm: "yes" } },
-            }),
-        },
-      });
+        const client = yield* makeZcodeAppServerClient({
+          settings: { binaryPath: scriptPath, launchArgs: "" },
+          env: { ...process.env, BIGMODEL_API_KEY: "test-bm-key" },
+          cwd: root,
+          homeDirectory: root,
+          handlers: {
+            onPermissionRequest: (req) =>
+              Effect.succeed({
+                decision: req.toolName === "Bash" ? "allow" : "deny",
+              }),
+            onUserInputRequest: () =>
+              Effect.succeed({
+                action: "accept",
+                content: { answers: { Confirm: "yes" } },
+              }),
+          },
+        });
 
-      assert.equal(client.capabilities.independentPlanState, true);
-      assert.equal(
-        client.authContext.basedOnZCodeBuiltinRevision,
-        computeZcodeBuiltinRevision(47, path.resolve(builtinPath)),
-      );
+        assert.equal(client.capabilities.independentPlanState, true);
+        assert.equal(
+          client.authContext.basedOnZCodeBuiltinRevision,
+          computeZcodeBuiltinRevision(47, path.resolve(builtinPath)),
+        );
 
-      const workspace = makeZcodeWorkspaceRef(root);
-      const presentation = yield* client.readWorkspacePresentation(workspace);
-      assert.equal(presentation.slashCommands[0]?.name, "deploy");
+        const workspace = makeZcodeWorkspaceRef(root);
+        const presentation = yield* client.readWorkspacePresentation(workspace);
+        assert.equal(presentation.slashCommands[0]?.name, "deploy");
 
-      const snap = yield* client.createSession({ workspace, persistence: "deferred" });
-      assert.equal(snap.session.sessionId, "sess-1");
-      assert.equal(snap.settings.model.available[0]?.ref.modelId, "GLM-5.4");
+        const snap = yield* client.createSession({ workspace, persistence: "deferred" });
+        assert.equal(snap.session.sessionId, "sess-1");
+        assert.equal(snap.settings.model.available[0]?.ref.modelId, "GLM-5.4");
 
-      const sessionQueue = yield* client.registerSessionQueue(snap.session.sessionId);
-      const sub = yield* client.subscribeSession({
-        sessionId: snap.session.sessionId,
-        deliveryKind: "desktop-continuous",
-      });
-      assert.equal(sub.sessionId, "sess-1");
+        const sessionQueue = yield* client.registerSessionQueue(snap.session.sessionId);
+        const sub = yield* client.subscribeSession({
+          sessionId: snap.session.sessionId,
+          deliveryKind: "desktop-continuous",
+        });
+        assert.equal(sub.sessionId, "sess-1");
 
-      // Send prompt that triggers permission, userInput, and runtimeHeaders reverse requests.
-      const sendRes = yield* client.sendSessionMessage({
-        sessionId: snap.session.sessionId,
-        content: "ask_all",
-      });
-      assert.equal(sendRes.accepted, true);
+        // Send prompt that triggers permission, userInput, and runtimeHeaders reverse requests.
+        const sendRes = yield* client.sendSessionMessage({
+          sessionId: snap.session.sessionId,
+          content: "ask_all",
+        });
+        assert.equal(sendRes.accepted, true);
 
-      const notif = yield* Queue.take(sessionQueue);
-      assert.equal(notif.method, "session/event");
-      const params = notif.params as { readonly payload?: { readonly response?: string } };
-      const parsed = JSON.parse(params.payload?.response ?? "{}") as {
-        readonly perm?: { readonly decision?: string };
-        readonly input?: { readonly action?: string };
-        readonly headersApplied?: boolean;
-        readonly hasApiKey?: boolean;
-        readonly accountRev?: string;
-      };
-      assert.equal(parsed.perm?.decision, "allow");
-      assert.equal(parsed.input?.action, "accept");
-      assert.equal(parsed.headersApplied, true);
-      assert.equal(parsed.hasApiKey, true);
-      assert.equal(parsed.accountRev, computeZcodeBuiltinRevision(47, path.resolve(builtinPath)));
+        const notif = yield* Queue.take(sessionQueue);
+        assert.equal(notif.method, "session/event");
+        const params = notif.params as { readonly payload?: { readonly response?: string } };
+        const parsed = JSON.parse(params.payload?.response ?? "{}") as {
+          readonly perm?: { readonly decision?: string };
+          readonly input?: { readonly action?: string };
+          readonly headersApplied?: boolean;
+          readonly hasApiKey?: boolean;
+          readonly accountRev?: string;
+        };
+        assert.equal(parsed.perm?.decision, "allow");
+        assert.equal(parsed.input?.action, "accept");
+        assert.equal(parsed.headersApplied, true);
+        assert.equal(parsed.hasApiKey, true);
+        assert.equal(parsed.accountRev, computeZcodeBuiltinRevision(47, path.resolve(builtinPath)));
 
-      // Generate text in-process.
-      const gen = yield* client.generateText({
-        workspace,
-        selection: {
-          providerId: "account:bigmodel-individual-coding-plan",
-          modelId: "GLM-5.3-Flash",
-          options: { reasoningLevel: "max" },
-        },
-        prompt: "title",
-        querySource: "n1-text-generation",
-      });
-      assert.include(gen.text, "Mock generated title");
+        // Generate text in-process.
+        const gen = yield* client.generateText({
+          workspace,
+          selection: {
+            providerId: "account:bigmodel-individual-coding-plan",
+            modelId: "GLM-5.3-Flash",
+            options: { reasoningLevel: "max" },
+          },
+          prompt: "title",
+          querySource: "n1-text-generation",
+        });
+        assert.include(gen.text, "Mock generated title");
 
-      yield* client.closeSession(snap.session.sessionId, "deferred");
-      yield* client.shutdown();
-      const exitCode = yield* client.exited;
-      assert.equal(exitCode, 0);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+        yield* client.closeSession(snap.session.sessionId, "deferred");
+        yield* client.shutdown();
+        const exitCode = yield* client.exited;
+        assert.equal(exitCode, 0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.live("surfaces RPC errors, request timeouts, and abrupt process crashes cleanly", () =>

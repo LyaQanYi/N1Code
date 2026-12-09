@@ -7,7 +7,7 @@ import type {
   OpenNewWindowOptions,
   OpenNewWindowResult,
   PaneTransferResult,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import { msg } from "gt-react";
 
 import { isWebUrl } from "./browser/webUrl";

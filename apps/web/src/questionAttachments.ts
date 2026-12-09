@@ -1,18 +1,18 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
+import { scopedThreadKey, scopeThreadRef } from "@n1code/client-runtime/environment";
+import type { PendingUserInputDraftAnswer } from "@n1code/client-runtime/state/pending-user-input";
 import {
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
   resolvedQuestionDraftKeys,
   userInputDraftKey,
-} from "@t3tools/client-runtime/state/thread-requests";
+} from "@n1code/client-runtime/state/thread-requests";
 import type {
   EnvironmentId,
   RuntimeRequestId,
   ScopedThreadRef,
   ThreadContextRecord,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import { create } from "zustand";
 import { type ComposerThreadTarget, DraftId, useComposerDraftStore } from "./composerDraftStore";
 import {

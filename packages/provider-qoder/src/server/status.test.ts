@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@n1code/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -403,74 +403,77 @@ describe("Qoder provider status probe", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("uses CN PAT auth payload directly and falls back to --list-models if daemon fails", () =>
-    Effect.gen(function* () {
-      let seenAuth: unknown;
-      let sawStatusCommand = false;
-      const seenCommands: string[] = [];
+  it.effect(
+    "uses CN PAT auth payload directly and falls back to --list-models if daemon fails",
+    () =>
+      Effect.gen(function* () {
+        let seenAuth: unknown;
+        let sawStatusCommand = false;
+        const seenCommands: string[] = [];
 
-      const spawner = ChildProcessSpawner.make((command) => {
-        if (!ChildProcess.isStandardCommand(command)) return Effect.die("Expected standard command");
-        seenCommands.push(command.command);
-        const args = command.args;
-        if (args.includes("--version")) {
-          return Effect.succeed(processHandle({ stdout: "1.1.106\n" }));
-        }
-        if (args.includes("status")) {
-          sawStatusCommand = true;
-          return Effect.succeed(processHandle({ stdout: JSON.stringify({ logged_in: false }) }));
-        }
-        if (args.includes("--sdk")) {
-          return makeFakeDaemonHandle({
-            onAuth: (auth) => {
-              seenAuth = auth;
-            },
-          });
-        }
-        return Effect.die(`Unexpected command: ${args.join(" ")}`);
-      });
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command))
+            return Effect.die("Expected standard command");
+          seenCommands.push(command.command);
+          const args = command.args;
+          if (args.includes("--version")) {
+            return Effect.succeed(processHandle({ stdout: "1.1.106\n" }));
+          }
+          if (args.includes("status")) {
+            sawStatusCommand = true;
+            return Effect.succeed(processHandle({ stdout: JSON.stringify({ logged_in: false }) }));
+          }
+          if (args.includes("--sdk")) {
+            return makeFakeDaemonHandle({
+              onAuth: (auth) => {
+                seenAuth = auth;
+              },
+            });
+          }
+          return Effect.die(`Unexpected command: ${args.join(" ")}`);
+        });
 
-      const cnPatSnapshot = yield* checkQoderProviderStatus(
-        CN_SETTINGS,
-        { QODERCN_PERSONAL_ACCESS_TOKEN: "cn-secret-token" },
-        "/tmp",
-      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-      assert.equal(cnPatSnapshot.status, "ready");
-      assert.equal(cnPatSnapshot.auth.type, "accessToken");
-      assert.isFalse(sawStatusCommand);
-      assert.deepEqual(seenAuth, { type: "accessToken", accessToken: "cn-secret-token" });
-      assert.isTrue(seenCommands.every((cmd) => cmd.includes("qoderclicn")));
+        const cnPatSnapshot = yield* checkQoderProviderStatus(
+          CN_SETTINGS,
+          { QODERCN_PERSONAL_ACCESS_TOKEN: "cn-secret-token" },
+          "/tmp",
+        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        assert.equal(cnPatSnapshot.status, "ready");
+        assert.equal(cnPatSnapshot.auth.type, "accessToken");
+        assert.isFalse(sawStatusCommand);
+        assert.deepEqual(seenAuth, { type: "accessToken", accessToken: "cn-secret-token" });
+        assert.isTrue(seenCommands.every((cmd) => cmd.includes("qoderclicn")));
 
-      // Now test daemon failure -> --list-models fallback.
-      const fallbackSpawner = ChildProcessSpawner.make((command) => {
-        const args = ChildProcess.isStandardCommand(command) ? command.args : [];
-        if (args.includes("--version")) {
-          return Effect.succeed(processHandle({ stdout: "1.1.106\n" }));
-        }
-        if (args.includes("status")) {
-          return Effect.succeed(
-            processHandle({ stdout: JSON.stringify({ logged_in: true, username: "Lya" }) }),
-          );
-        }
-        if (args.includes("--sdk")) {
-          return Effect.succeed(processHandle({ stderr: "daemon unavailable", exitCode: 1 }));
-        }
-        if (args.includes("--list-models")) {
-          return Effect.succeed(processHandle({ stdout: "MODEL\nAuto\nUltimate\nFast\n" }));
-        }
-        return Effect.die(`Unexpected command: ${args.join(" ")}`);
-      });
+        // Now test daemon failure -> --list-models fallback.
+        const fallbackSpawner = ChildProcessSpawner.make((command) => {
+          const args = ChildProcess.isStandardCommand(command) ? command.args : [];
+          if (args.includes("--version")) {
+            return Effect.succeed(processHandle({ stdout: "1.1.106\n" }));
+          }
+          if (args.includes("status")) {
+            return Effect.succeed(
+              processHandle({ stdout: JSON.stringify({ logged_in: true, username: "Lya" }) }),
+            );
+          }
+          if (args.includes("--sdk")) {
+            return Effect.succeed(processHandle({ stderr: "daemon unavailable", exitCode: 1 }));
+          }
+          if (args.includes("--list-models")) {
+            return Effect.succeed(processHandle({ stdout: "MODEL\nAuto\nUltimate\nFast\n" }));
+          }
+          return Effect.die(`Unexpected command: ${args.join(" ")}`);
+        });
 
-      const fallbackSnapshot = yield* checkQoderProviderStatus(BASE_SETTINGS, {}, "/tmp").pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fallbackSpawner),
-      );
-      assert.equal(fallbackSnapshot.status, "ready");
-      assert.equal(fallbackSnapshot.auth.status, "authenticated");
-      assert.deepEqual(
-        fallbackSnapshot.models.map((m) => m.slug),
-        ["auto", "ultimate", "fast"],
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
+        const fallbackSnapshot = yield* checkQoderProviderStatus(BASE_SETTINGS, {}, "/tmp").pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fallbackSpawner),
+        );
+        assert.equal(fallbackSnapshot.status, "ready");
+        assert.equal(fallbackSnapshot.auth.status, "authenticated");
+        assert.deepEqual(
+          fallbackSnapshot.models.map((m) => m.slug),
+          ["auto", "ultimate", "fast"],
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
 
@@ -481,7 +484,8 @@ describe("makeQoderTextGeneration", () => {
       let nextReply = JSON.stringify({ title: "Fix daemon close session" });
 
       const spawner = ChildProcessSpawner.make((command) => {
-        if (!ChildProcess.isStandardCommand(command)) return Effect.die("Expected standard command");
+        if (!ChildProcess.isStandardCommand(command))
+          return Effect.die("Expected standard command");
         capturedArgs.push(command.args.map((arg) => (typeof arg === "string" ? arg : String(arg))));
         return Effect.succeed(
           processHandle({

@@ -1,11 +1,11 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand } from "@n1code/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   buildRemoteOpenUrl,
   type EditorId,
   type EnvironmentId,
   type OpenNewWindowOptions,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 
@@ -20,11 +20,7 @@ import { toastManager } from "../components/ui/toast";
 import { editorLabelForPlatform } from "../editorLabels";
 import { m, type MessageResolver } from "../i18n/messages";
 import { readLocalApi } from "../localApi";
-import {
-  openRemoteEditorUrl,
-  readRemoteCapableEditors,
-  readRemoteOpenState,
-} from "../remoteOpen";
+import { openRemoteEditorUrl, readRemoteCapableEditors, readRemoteOpenState } from "../remoteOpen";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
 import { readEnvironmentScope } from "../state/session";

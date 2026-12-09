@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+import { formatAttachmentSize } from "@n1code/client-runtime/state/attachments";
+import { filePreviewDelimiter, parseDelimitedPreview } from "@n1code/shared/delimitedPreview";
 import {
   decodeFilePreviewText,
   FILE_TEXT_PREVIEW_MAX_BYTES,
   filePreviewKind,
-} from "@t3tools/shared/filePreview";
+} from "@n1code/shared/filePreview";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";

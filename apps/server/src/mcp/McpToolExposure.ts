@@ -1,4 +1,4 @@
-import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
+import type { McpToolExposureMode } from "@n1code/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
@@ -50,7 +50,7 @@ export class McpToolExposure extends Context.Service<
       mode?: McpToolExposureMode,
     ) => boolean;
   }
->()("t3/mcp/McpToolExposure") {}
+>()("n1code/mcp/McpToolExposure") {}
 
 const score = (
   tool: Pick<SearchableTool, "name" | "description">,

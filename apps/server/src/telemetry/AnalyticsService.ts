@@ -23,7 +23,7 @@ export class AnalyticsService extends Context.Service<
       observedBy: "server" | "client",
     ) => Effect.Effect<void>;
   }
->()("t3/telemetry/AnalyticsService") {}
+>()("n1code/telemetry/AnalyticsService") {}
 
 /** @public */
 export const make = Effect.succeed(

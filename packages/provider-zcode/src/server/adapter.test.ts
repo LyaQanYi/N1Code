@@ -12,12 +12,12 @@ import {
   ThreadId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
-} from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+} from "@n1code/contracts";
+import * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@n1code/provider-core/server/ProviderAdapter";
+import * as TestProviderHost from "@n1code/provider-testing/TestProviderHost";
+import { writeFakeCli } from "@n1code/provider-testing/fakeCli";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -917,70 +917,83 @@ const makeHarness = Effect.fnUntraced(function* (opts?: {
 });
 
 describe("ZcodeAdapterV2", () => {
-  it.live("streams reasoning & assistant text deltas without duplication, tracks usage, and reads snapshot", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
-      yield* h.runtime.startTurn(
-        makeTurnInput({
-          appThread: h.appThread,
-          providerThread: h.providerThread,
-          ordinal: 1,
-          text: "SCENARIO_STREAM",
-        }),
-      );
+  it.live(
+    "streams reasoning & assistant text deltas without duplication, tracks usage, and reads snapshot",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.runtime.startTurn(
+          makeTurnInput({
+            appThread: h.appThread,
+            providerThread: h.providerThread,
+            ordinal: 1,
+            text: "SCENARIO_STREAM",
+          }),
+        );
 
-      const terminal = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
-          event.type === "turn.terminal",
-      );
-      assert.strictEqual(terminal.status, "completed");
+        const terminal = yield* h.waitForEvent(
+          (
+            event,
+          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+            event.type === "turn.terminal",
+        );
+        assert.strictEqual(terminal.status, "completed");
 
-      const reasoningItems = h.collected.filter(
-        (
-          event,
-        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }> =>
-          event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
-      );
-      assert.isTrue(reasoningItems.length >= 2);
-      const finalReasoning = reasoningItems.at(-1)?.turnItem;
-      assert.strictEqual(finalReasoning?.type, "reasoning");
-      if (finalReasoning?.type === "reasoning") {
-        assert.strictEqual(finalReasoning.text, "Think 1. Think 2.");
-        assert.strictEqual(finalReasoning.streaming, false);
-      }
+        const reasoningItems = h.collected.filter(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "turn_item.updated" }
+          > => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+        );
+        assert.isTrue(reasoningItems.length >= 2);
+        const finalReasoning = reasoningItems.at(-1)?.turnItem;
+        assert.strictEqual(finalReasoning?.type, "reasoning");
+        if (finalReasoning?.type === "reasoning") {
+          assert.strictEqual(finalReasoning.text, "Think 1. Think 2.");
+          assert.strictEqual(finalReasoning.streaming, false);
+        }
 
-      const assistantItems = h.collected.filter(
-        (
-          event,
-        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }> =>
-          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
-      );
-      assert.isTrue(assistantItems.length >= 2);
-      const finalAssistant = assistantItems.at(-1)?.turnItem;
-      assert.strictEqual(finalAssistant?.type, "assistant_message");
-      if (finalAssistant?.type === "assistant_message") {
-        assert.strictEqual(finalAssistant.text, "Hello ZCode!");
-        assert.strictEqual(finalAssistant.streaming, false);
-      }
+        const assistantItems = h.collected.filter(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "turn_item.updated" }
+          > => event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+        );
+        assert.isTrue(assistantItems.length >= 2);
+        const finalAssistant = assistantItems.at(-1)?.turnItem;
+        assert.strictEqual(finalAssistant?.type, "assistant_message");
+        if (finalAssistant?.type === "assistant_message") {
+          assert.strictEqual(finalAssistant.text, "Hello ZCode!");
+          assert.strictEqual(finalAssistant.streaming, false);
+        }
 
-      const turnUsageEvent = h.collected.findLast(
-        (
-          event,
-        ): event is Extract<
-          ProviderAdapter.ProviderAdapterV2Event,
-          { type: "provider_turn.updated" }
-        > => event.type === "provider_turn.updated" && event.providerTurn.tokenUsage !== undefined,
-      );
-      assert.isDefined(turnUsageEvent);
-      assert.strictEqual(turnUsageEvent?.providerTurn.tokenUsage?.inputTokens, 160);
-      assert.strictEqual(turnUsageEvent?.providerTurn.tokenUsage?.outputTokens, 30);
-      assert.strictEqual(turnUsageEvent?.providerTurn.tokenUsage?.reasoningOutputTokens, 12);
-      assert.strictEqual(turnUsageEvent?.providerTurn.tokenUsage?.maxTokens, 1_000_000);
+        const turnUsageEvent = h.collected.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "provider_turn.updated" }
+          > =>
+            event.type === "provider_turn.updated" && event.providerTurn.tokenUsage !== undefined,
+        );
+        assert.isDefined(turnUsageEvent);
+        assert.strictEqual(turnUsageEvent?.providerTurn.tokenUsage?.inputTokens, 160);
+        assert.strictEqual(turnUsageEvent?.providerTurn.tokenUsage?.outputTokens, 30);
+        assert.strictEqual(turnUsageEvent?.providerTurn.tokenUsage?.reasoningOutputTokens, 12);
+        assert.strictEqual(turnUsageEvent?.providerTurn.tokenUsage?.maxTokens, 1_000_000);
 
-      const snapshot = yield* h.runtime.readThreadSnapshot({ providerThread: h.providerThread });
-      assert.isTrue(snapshot.messages.some((m) => m.role === "user" && m.text === "SCENARIO_STREAM"));
-      assert.isTrue(snapshot.messages.some((m) => m.role === "assistant" && m.text === "Hello ZCode!"));
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+        const snapshot = yield* h.runtime.readThreadSnapshot({ providerThread: h.providerThread });
+        assert.isTrue(
+          snapshot.messages.some((m) => m.role === "user" && m.text === "SCENARIO_STREAM"),
+        );
+        assert.isTrue(
+          snapshot.messages.some((m) => m.role === "assistant" && m.text === "Hello ZCode!"),
+        );
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.live("projects Bash streaming progress, Edit diff, Read, MCP tool cards, and TodoWrite", () =>
@@ -996,7 +1009,9 @@ describe("ZcodeAdapterV2", () => {
       );
 
       const terminal = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+        (
+          event,
+        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
           event.type === "turn.terminal",
       );
       assert.strictEqual(terminal.status, "completed");
@@ -1054,7 +1069,9 @@ describe("ZcodeAdapterV2", () => {
       }
 
       const todoPlan = h.collected.find(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "plan.updated" }> =>
+        (
+          event,
+        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "plan.updated" }> =>
           event.type === "plan.updated" && event.plan.kind === "todo_list",
       );
       assert.isDefined(todoPlan);
@@ -1066,81 +1083,97 @@ describe("ZcodeAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.live("handles interaction/requestPermission allowAlways (preserving permissionUpdates) and deny with feedback", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
+  it.live(
+    "handles interaction/requestPermission allowAlways (preserving permissionUpdates) and deny with feedback",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
 
-      // 1. Allow Edit always
-      yield* h.runtime.startTurn(
-        makeTurnInput({
-          appThread: h.appThread,
-          providerThread: h.providerThread,
-          ordinal: 1,
-          text: "SCENARIO_PERMISSION_ALLOW",
-        }),
-      );
-      const allowReq = yield* h.waitForEvent(
-        (
-          event,
-        ): event is Extract<
-          ProviderAdapter.ProviderAdapterV2Event,
-          { type: "runtime_request.updated" }
-        > => event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
-      );
-      assert.strictEqual(allowReq.runtimeRequest.kind, "file-change");
+        // 1. Allow Edit always
+        yield* h.runtime.startTurn(
+          makeTurnInput({
+            appThread: h.appThread,
+            providerThread: h.providerThread,
+            ordinal: 1,
+            text: "SCENARIO_PERMISSION_ALLOW",
+          }),
+        );
+        const allowReq = yield* h.waitForEvent(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "runtime_request.updated" }
+          > =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+        );
+        assert.strictEqual(allowReq.runtimeRequest.kind, "file-change");
 
-      yield* h.runtime.respondToRuntimeRequest({
-        requestId: allowReq.runtimeRequest.id,
-        decision: "acceptAlways",
-      });
+        yield* h.runtime.respondToRuntimeRequest({
+          requestId: allowReq.runtimeRequest.id,
+          decision: "acceptAlways",
+        });
 
-      const term1 = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
-          event.type === "turn.terminal",
-      );
-      assert.strictEqual(term1.status, "completed");
-      const msg1 = h.collected.findLast(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "message.updated" }> =>
-          event.type === "message.updated",
-      );
-      assert.strictEqual(msg1?.message.text, "Perm:allow:rules=1");
+        const term1 = yield* h.waitForEvent(
+          (
+            event,
+          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+            event.type === "turn.terminal",
+        );
+        assert.strictEqual(term1.status, "completed");
+        const msg1 = h.collected.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "message.updated" }
+          > => event.type === "message.updated",
+        );
+        assert.strictEqual(msg1?.message.text, "Perm:allow:rules=1");
 
-      // 2. Deny Bash with feedback
-      yield* h.runtime.startTurn(
-        makeTurnInput({
-          appThread: h.appThread,
-          providerThread: h.providerThread,
-          ordinal: 2,
-          text: "SCENARIO_PERMISSION_DENY",
-        }),
-      );
-      const denyReq = yield* h.waitForEvent(
-        (
-          event,
-        ): event is Extract<
-          ProviderAdapter.ProviderAdapterV2Event,
-          { type: "runtime_request.updated" }
-        > => event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
-      );
-      assert.strictEqual(denyReq.runtimeRequest.kind, "command");
+        // 2. Deny Bash with feedback
+        yield* h.runtime.startTurn(
+          makeTurnInput({
+            appThread: h.appThread,
+            providerThread: h.providerThread,
+            ordinal: 2,
+            text: "SCENARIO_PERMISSION_DENY",
+          }),
+        );
+        const denyReq = yield* h.waitForEvent(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "runtime_request.updated" }
+          > =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+        );
+        assert.strictEqual(denyReq.runtimeRequest.kind, "command");
 
-      yield* h.runtime.respondToRuntimeRequest({
-        requestId: denyReq.runtimeRequest.id,
-        decision: "decline",
-        feedback: "Too risky",
-      });
+        yield* h.runtime.respondToRuntimeRequest({
+          requestId: denyReq.runtimeRequest.id,
+          decision: "decline",
+          feedback: "Too risky",
+        });
 
-      const term2 = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
-          event.type === "turn.terminal",
-      );
-      assert.strictEqual(term2.status, "completed");
-      const msg2 = h.collected.findLast(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "message.updated" }> =>
-          event.type === "message.updated",
-      );
-      assert.strictEqual(msg2?.message.text, "Perm:deny:Too risky");
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+        const term2 = yield* h.waitForEvent(
+          (
+            event,
+          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+            event.type === "turn.terminal",
+        );
+        assert.strictEqual(term2.status, "completed");
+        const msg2 = h.collected.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "message.updated" }
+          > => event.type === "message.updated",
+        );
+        assert.strictEqual(msg2?.message.text, "Perm:deny:Too risky");
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.live("handles interaction/requestUserInput for AskUserQuestion and plan_approval", () =>
@@ -1183,7 +1216,9 @@ describe("ZcodeAdapterV2", () => {
       );
 
       const planEvent = h.collected.findLast(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "plan.updated" }> =>
+        (
+          event,
+        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "plan.updated" }> =>
           event.type === "plan.updated" && event.plan.kind === "proposed_plan",
       );
       assert.isDefined(planEvent);
@@ -1197,143 +1232,169 @@ describe("ZcodeAdapterV2", () => {
       });
 
       const terminal = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+        (
+          event,
+        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
           event.type === "turn.terminal",
       );
       assert.strictEqual(terminal.status, "completed");
       const finalMsg = h.collected.findLast(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "message.updated" }> =>
+        (
+          event,
+        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "message.updated" }> =>
           event.type === "message.updated",
       );
       assert.strictEqual(finalMsg?.message.text, "Runtime=Node.js;Plan=accept");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.live("syncs live setModel (with required reasoningLevel), setThoughtLevel, setMode (plan/edit/yolo), compact, and fork", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
+  it.live(
+    "syncs live setModel (with required reasoningLevel), setThoughtLevel, setMode (plan/edit/yolo), compact, and fork",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
 
-      // Turn 1: switches model to GLM-5.3-Flash + reasoningEffort high + auto-accept-edits + plan mode
-      yield* h.runtime.startTurn(
-        makeTurnInput({
-          appThread: h.appThread,
+        // Turn 1: switches model to GLM-5.3-Flash + reasoningEffort high + auto-accept-edits + plan mode
+        yield* h.runtime.startTurn(
+          makeTurnInput({
+            appThread: h.appThread,
+            providerThread: h.providerThread,
+            ordinal: 1,
+            text: "SCENARIO_ECHO_STATE",
+            model: "GLM-5.3-Flash",
+            options: [{ id: "reasoningEffort", value: "high" }],
+            runtimeMode: "auto-accept-edits",
+            interactionMode: "plan",
+          }),
+        );
+        const term1 = yield* h.waitForEvent(
+          (
+            event,
+          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+            event.type === "turn.terminal",
+        );
+        assert.strictEqual(term1.status, "completed");
+
+        const msg1 = h.collected.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "message.updated" }
+          > => event.type === "message.updated",
+        );
+        const state1 = JSON.parse(msg1!.message.text) as {
+          readonly subscribed: boolean;
+          readonly mode: string;
+          readonly planEnabled: boolean;
+          readonly model: {
+            readonly modelId: string;
+            readonly options?: { readonly reasoningLevel?: string };
+          };
+          readonly thoughtLevel: string;
+          readonly controls: ReadonlyArray<Record<string, unknown>>;
+        };
+        assert.isTrue(state1.subscribed);
+        assert.strictEqual(state1.model.modelId, "GLM-5.3-Flash");
+        assert.strictEqual(state1.model.options?.reasoningLevel, "high");
+        assert.strictEqual(state1.mode, "edit");
+        assert.isTrue(state1.planEnabled);
+
+        // Turn 2: same model, changes only thought level to "low" and exits plan mode back to "edit"
+        yield* h.runtime.startTurn(
+          makeTurnInput({
+            appThread: h.appThread,
+            providerThread: h.providerThread,
+            ordinal: 2,
+            text: "SCENARIO_ECHO_STATE",
+            model: "GLM-5.3-Flash",
+            options: [{ id: "reasoningEffort", value: "low" }],
+            runtimeMode: "auto-accept-edits",
+            interactionMode: "default",
+          }),
+        );
+        const term2 = yield* h.waitForEvent(
+          (
+            event,
+          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+            event.type === "turn.terminal",
+        );
+        assert.strictEqual(term2.status, "completed");
+        const msg2 = h.collected.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "message.updated" }
+          > => event.type === "message.updated",
+        );
+        const state2 = JSON.parse(msg2!.message.text) as {
+          readonly mode: string;
+          readonly planEnabled: boolean;
+          readonly thoughtLevel: string;
+          readonly controls: ReadonlyArray<Record<string, unknown>>;
+        };
+        assert.strictEqual(state2.thoughtLevel, "low");
+        assert.strictEqual(state2.mode, "edit");
+        assert.isFalse(state2.planEnabled);
+        assert.isTrue(
+          state2.controls.some(
+            (c) => c["method"] === "session/setThoughtLevel" && c["thoughtLevel"] === "low",
+          ),
+        );
+
+        // Compact thread
+        yield* h.runtime.compactThread!(
+          makeTurnInput({
+            appThread: h.appThread,
+            providerThread: h.providerThread,
+            ordinal: 3,
+            text: "/compact keep recent context",
+            model: "GLM-5.3-Flash",
+            options: [{ id: "reasoningEffort", value: "low" }],
+            runtimeMode: "auto-accept-edits",
+          }),
+        );
+        const compactTerm = yield* h.waitForEvent(
+          (
+            event,
+          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+            event.type === "turn.terminal",
+        );
+        assert.strictEqual(compactTerm.status, "completed");
+        const compactionItem = h.collected.find(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "turn_item.updated" }
+          > =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "compaction" &&
+            event.turnItem.status === "completed",
+        );
+        assert.isDefined(compactionItem);
+
+        // Fork thread & verify resume/unload
+        const forked = yield* h.runtime.forkThread({
+          sourceProviderThread: h.providerThread,
+          targetThreadId: ThreadId.make("thread-zcode-fork"),
+        });
+        assert.notStrictEqual(
+          forked.nativeThreadRef?.nativeId,
+          h.providerThread.nativeThreadRef?.nativeId,
+        );
+        assert.strictEqual(forked.forkedFrom?.providerThreadId, h.providerThread.id);
+
+        yield* h.runtime.unloadThread!({ providerThread: forked, awaitClosed: true });
+        const resumed = yield* h.runtime.resumeThread({
           providerThread: h.providerThread,
-          ordinal: 1,
-          text: "SCENARIO_ECHO_STATE",
-          model: "GLM-5.3-Flash",
-          options: [{ id: "reasoningEffort", value: "high" }],
-          runtimeMode: "auto-accept-edits",
-          interactionMode: "plan",
-        }),
-      );
-      const term1 = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
-          event.type === "turn.terminal",
-      );
-      assert.strictEqual(term1.status, "completed");
-
-      const msg1 = h.collected.findLast(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "message.updated" }> =>
-          event.type === "message.updated",
-      );
-      const state1 = JSON.parse(msg1!.message.text) as {
-        readonly subscribed: boolean;
-        readonly mode: string;
-        readonly planEnabled: boolean;
-        readonly model: { readonly modelId: string; readonly options?: { readonly reasoningLevel?: string } };
-        readonly thoughtLevel: string;
-        readonly controls: ReadonlyArray<Record<string, unknown>>;
-      };
-      assert.isTrue(state1.subscribed);
-      assert.strictEqual(state1.model.modelId, "GLM-5.3-Flash");
-      assert.strictEqual(state1.model.options?.reasoningLevel, "high");
-      assert.strictEqual(state1.mode, "edit");
-      assert.isTrue(state1.planEnabled);
-
-      // Turn 2: same model, changes only thought level to "low" and exits plan mode back to "edit"
-      yield* h.runtime.startTurn(
-        makeTurnInput({
-          appThread: h.appThread,
-          providerThread: h.providerThread,
-          ordinal: 2,
-          text: "SCENARIO_ECHO_STATE",
-          model: "GLM-5.3-Flash",
-          options: [{ id: "reasoningEffort", value: "low" }],
-          runtimeMode: "auto-accept-edits",
-          interactionMode: "default",
-        }),
-      );
-      const term2 = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
-          event.type === "turn.terminal",
-      );
-      assert.strictEqual(term2.status, "completed");
-      const msg2 = h.collected.findLast(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "message.updated" }> =>
-          event.type === "message.updated",
-      );
-      const state2 = JSON.parse(msg2!.message.text) as {
-        readonly mode: string;
-        readonly planEnabled: boolean;
-        readonly thoughtLevel: string;
-        readonly controls: ReadonlyArray<Record<string, unknown>>;
-      };
-      assert.strictEqual(state2.thoughtLevel, "low");
-      assert.strictEqual(state2.mode, "edit");
-      assert.isFalse(state2.planEnabled);
-      assert.isTrue(
-        state2.controls.some(
-          (c) => c["method"] === "session/setThoughtLevel" && c["thoughtLevel"] === "low",
-        ),
-      );
-
-      // Compact thread
-      yield* h.runtime.compactThread!(
-        makeTurnInput({
-          appThread: h.appThread,
-          providerThread: h.providerThread,
-          ordinal: 3,
-          text: "/compact keep recent context",
-          model: "GLM-5.3-Flash",
-          options: [{ id: "reasoningEffort", value: "low" }],
-          runtimeMode: "auto-accept-edits",
-        }),
-      );
-      const compactTerm = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
-          event.type === "turn.terminal",
-      );
-      assert.strictEqual(compactTerm.status, "completed");
-      const compactionItem = h.collected.find(
-        (
-          event,
-        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }> =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.type === "compaction" &&
-          event.turnItem.status === "completed",
-      );
-      assert.isDefined(compactionItem);
-
-      // Fork thread & verify resume/unload
-      const forked = yield* h.runtime.forkThread({
-        sourceProviderThread: h.providerThread,
-        targetThreadId: ThreadId.make("thread-zcode-fork"),
-      });
-      assert.notStrictEqual(
-        forked.nativeThreadRef?.nativeId,
-        h.providerThread.nativeThreadRef?.nativeId,
-      );
-      assert.strictEqual(forked.forkedFrom?.providerThreadId, h.providerThread.id);
-
-      yield* h.runtime.unloadThread!({ providerThread: forked, awaitClosed: true });
-      const resumed = yield* h.runtime.resumeThread({
-        providerThread: h.providerThread,
-      });
-      assert.strictEqual(
-        resumed.nativeThreadRef?.nativeId,
-        h.providerThread.nativeThreadRef?.nativeId,
-      );
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+        });
+        assert.strictEqual(
+          resumed.nativeThreadRef?.nativeId,
+          h.providerThread.nativeThreadRef?.nativeId,
+        );
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.live("supports interruptTurn via session/stop and reports steerTurn unsupported", () =>
@@ -1357,7 +1418,9 @@ describe("ZcodeAdapterV2", () => {
         > => event.type === "provider_turn.updated" && event.providerTurn.status === "running",
       );
       yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "message.updated" }> =>
+        (
+          event,
+        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "message.updated" }> =>
           event.type === "message.updated" && event.message.text === "Working...",
       );
 
@@ -1388,7 +1451,9 @@ describe("ZcodeAdapterV2", () => {
         providerTurnId: startedTurn.providerTurn.id,
       });
       const interruptedTerminal = yield* h.waitForEvent(
-        (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+        (
+          event,
+        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
           event.type === "turn.terminal",
       );
       assert.strictEqual(interruptedTerminal.status, "interrupted");

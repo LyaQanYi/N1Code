@@ -1,11 +1,11 @@
-import type { UsageTokenTotals } from "@t3tools/contracts";
+import type { UsageTokenTotals } from "@n1code/contracts";
 import {
   isModelCostUnknown,
   type CategoryCost,
   type ModelTotals,
   type SpeedCost,
-} from "@t3tools/shared/usageMerge";
-import { formatDateTimeShort, formatHourShort } from "@t3tools/shared/usageFormat";
+} from "@n1code/shared/usageMerge";
+import { formatDateTimeShort, formatHourShort } from "@n1code/shared/usageFormat";
 
 import { msg } from "gt-react";
 

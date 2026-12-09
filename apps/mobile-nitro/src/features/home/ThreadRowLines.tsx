@@ -1,11 +1,11 @@
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { ThreadRowProviderInstance } from "@t3tools/client-runtime/state/thread-provider-instance";
+import type { EnvironmentProject } from "@n1code/client-runtime/state/shell";
+import type { ThreadRowProviderInstance } from "@n1code/client-runtime/state/thread-provider-instance";
 import {
   resolveSidebarRowLines,
   type SidebarRowLayout,
   type SidebarRowToken,
-} from "@t3tools/client-runtime/thread-row-layout";
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+} from "@n1code/client-runtime/thread-row-layout";
+import type { EnvironmentId, EnvironmentMachineKind } from "@n1code/contracts";
 import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
 

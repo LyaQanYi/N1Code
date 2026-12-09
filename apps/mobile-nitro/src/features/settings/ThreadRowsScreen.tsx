@@ -16,8 +16,8 @@ import {
   type SidebarRowLayout,
   type SidebarRowLine,
   type SidebarRowToken,
-} from "@t3tools/client-runtime/thread-row-layout";
-import { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
+} from "@n1code/client-runtime/thread-row-layout";
+import { EnvironmentId, ProviderDriverKind } from "@n1code/contracts";
 import { msg } from "gt-i18n";
 import { Fragment } from "react";
 import { Text, View } from "nitro-ui-renderer";

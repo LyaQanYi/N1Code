@@ -1,29 +1,33 @@
-import { ProviderSetupError, type ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import {
+  ProviderSetupError,
+  type ProviderDriverKind,
+  type ServerProvider,
+} from "@n1code/contracts";
 import type {
   ProviderContinuationIdentity,
   ProviderDriver,
   ProviderInstance,
-} from "@t3tools/provider-core/server/driver";
-import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
+} from "@n1code/provider-core/server/driver";
+import { ProviderDriverError } from "@n1code/provider-core/server/errors";
+import { mergeProviderInstanceEnvironment } from "@n1code/provider-core/server/instanceEnvironment";
+import { withInstanceIdentity } from "@n1code/provider-core/server/instanceIdentity";
 import {
   makeCachedProviderMaintenanceResolution,
   makePackageManagedProviderMaintenanceResolver,
   resolveProviderMaintenanceCapabilitiesEffect,
   type ProviderMaintenanceCapabilitiesResolver,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+} from "@n1code/provider-core/server/maintenanceResolver";
+import { makeManagedServerProvider } from "@n1code/provider-core/server/managedProvider";
+import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
+import * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
+import * as ProviderHost from "@n1code/provider-core/server/ProviderHost";
+import * as ProviderLatestVersions from "@n1code/provider-core/server/ProviderLatestVersions";
 import {
   haveProviderSnapshotSettingsChanged,
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
-} from "@t3tools/provider-core/server/snapshotSettings";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@n1code/provider-core/server/snapshotSettings";
+import * as HostProcess from "@n1code/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -39,11 +43,7 @@ import {
   resolveQoderConfigDir,
   type QoderEdition,
 } from "../settings.ts";
-import {
-  makeQoderAdapterV2,
-  QODER_PROVIDER,
-  type QoderAdapterV2DriverEnv,
-} from "./adapter.ts";
+import { makeQoderAdapterV2, QODER_PROVIDER, type QoderAdapterV2DriverEnv } from "./adapter.ts";
 import { makeQoderAuth } from "./auth.ts";
 import {
   checkQoderProviderStatus,
@@ -206,7 +206,12 @@ export const QoderDriver: ProviderDriver<QoderSettings, QoderDriverEnv> = {
       .pipe(
         Effect.ignore,
         Effect.andThen(
-          checkQoderProviderStatus(effectiveConfig, processEnvironment, probeCwd, host.compatibility),
+          checkQoderProviderStatus(
+            effectiveConfig,
+            processEnvironment,
+            probeCwd,
+            host.compatibility,
+          ),
         ),
         Effect.map(stampSnapshot),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

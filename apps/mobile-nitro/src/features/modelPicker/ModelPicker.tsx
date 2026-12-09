@@ -1,6 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { rankModelPickerSearch } from "@n1code/client-runtime/model-search";
+import { runAtomCommand } from "@n1code/client-runtime/state/runtime";
 import {
   DEFAULT_SERVER_SETTINGS,
   managedRuntimeModeDenial,
@@ -10,10 +10,10 @@ import {
   type ProviderOptionDescriptor,
   type RuntimeMode,
   type ThreadId,
-} from "@t3tools/contracts";
-import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
-import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
-import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
+} from "@n1code/contracts";
+import { getProviderOptionCurrentValue } from "@n1code/shared/model";
+import { themeColorWithAlpha } from "@n1code/shared/mobileTheme";
+import { resolveModelPreferences } from "@n1code/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";

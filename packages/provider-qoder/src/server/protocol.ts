@@ -6,14 +6,14 @@ import {
   type ServerProviderSlashCommand,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
-} from "@t3tools/contracts";
-import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotProbe";
-import { clampPercent, makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
-import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+} from "@n1code/contracts";
+import { COMPACT_SLASH_COMMAND } from "@n1code/provider-core/server/snapshotProbe";
+import { clampPercent, makeUsageLimits } from "@n1code/provider-core/server/usageLimits";
+import { tokenizeCliArgs } from "@n1code/shared/cliArgs";
 import {
   MAX_TOOL_OUTPUT_IMAGES,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
-} from "@t3tools/shared/toolOutput";
+} from "@n1code/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -897,8 +897,9 @@ function parseQoderModelInfoEntry(entry: unknown): QoderModelInfo | undefined {
   const isVl = qoderRecordBoolean(entry, "isVl");
   const maxInputTokens = qoderRecordNumber(entry, "maxInputTokens");
   const rawWindows = qoderRecordArray(entry, "availableContextWindows");
-  const availableContextWindows = rawWindows
-    ?.filter((item): item is number => Predicate.isNumber(item) && Number.isFinite(item) && item > 0);
+  const availableContextWindows = rawWindows?.filter(
+    (item): item is number => Predicate.isNumber(item) && Number.isFinite(item) && item > 0,
+  );
   const defaultContextWindow = qoderRecordNumber(entry, "defaultContextWindow");
   const rawEfforts = qoderRecordArray(entry, "efforts");
   const efforts = rawEfforts
@@ -938,8 +939,7 @@ export function parseQoderModelsArray(rawModels: unknown): ReadonlyArray<QoderMo
 }
 
 export function parseSessionInitializeResponse(data: unknown): QoderSessionInitializeResult {
-  const record: QoderRecord =
-    Predicate.isObject(data) && !Array.isArray(data) ? data : {};
+  const record: QoderRecord = Predicate.isObject(data) && !Array.isArray(data) ? data : {};
   const models = parseQoderModelsArray(record["models"]);
 
   const commands: QoderSessionInitializeCommand[] = [];

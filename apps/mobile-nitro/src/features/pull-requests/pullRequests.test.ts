@@ -7,7 +7,7 @@ import {
   type PullRequestListEntry,
   type PullRequestListResult,
   SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@n1code/contracts";
 import { mFallback } from "gt-i18n";
 
 import {

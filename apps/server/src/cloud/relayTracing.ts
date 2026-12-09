@@ -1,11 +1,11 @@
 // N1 Code: Local-only, zero-telemetry build.
 // Relay client tracing is permanently disabled.
-import type { ManagedPolicySummary } from "@t3tools/contracts";
+import type { ManagedPolicySummary } from "@n1code/contracts";
 import {
   nodeProcessRuntimeAttributes,
   processServiceInstanceId,
-} from "@t3tools/shared/observability";
-import * as RelayTracing from "@t3tools/shared/relayTracing";
+} from "@n1code/shared/observability";
+import * as RelayTracing from "@n1code/shared/relayTracing";
 
 export const allowedFor = (
   _env: Readonly<Record<string, string | undefined>>,

@@ -1,7 +1,7 @@
-import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
+import { signalProcessGroup } from "@n1code/provider-core/server/processGroup";
+import * as HostProcess from "@n1code/shared/HostProcess";
+import { resolveSpawnCommand } from "@n1code/shared/shell";
+import { windowsSystem32Path } from "@n1code/shared/windowsSystem";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -325,11 +325,7 @@ export const resolveZcodeLaunchTarget = Effect.fn("ZcodeAppServer.resolveLaunchT
     // (`login`, `logout`, `app-server`) succeeds without system-node ASAR errors.
     if (appAsarPath !== undefined && electronPath !== undefined) {
       command = electronPath;
-      prefixArgs = [
-        "--import",
-        buildAsarKeyringImportHook(appAsarPath, path),
-        effectiveBinaryPath,
-      ];
+      prefixArgs = ["--import", buildAsarKeyringImportHook(appAsarPath, path), effectiveBinaryPath];
       envOverrides["ELECTRON_RUN_AS_NODE"] = "1";
     } else {
       const nodeNames = isWindows ? ["node.exe", "node"] : ["node"];
@@ -539,8 +535,7 @@ export const readZcodeLocalAuthContext = Effect.fn("ZcodeAppServer.readLocalAuth
     const providerRules = zcodeRecordArray(rulesObj, "providerRules") ?? [];
     const manualProviders: ZcodeManualProviderInfo[] = [];
     for (const rawRule of providerRules) {
-      const ruleObj =
-        Predicate.isObject(rawRule) && !Array.isArray(rawRule) ? rawRule : undefined;
+      const ruleObj = Predicate.isObject(rawRule) && !Array.isArray(rawRule) ? rawRule : undefined;
       if (ruleObj === undefined) continue;
       const providerId = zcodeRecordNonEmptyString(ruleObj, "providerId");
       if (providerId === undefined) continue;
@@ -665,7 +660,10 @@ export interface ZcodeAppServerClient {
   readonly listSessions: (
     params?: ZcodeSessionListParams,
     timeoutMs?: number,
-  ) => Effect.Effect<ReadonlyArray<ZcodeSessionSummary>, ZcodeAppServerError | ZcodeAppServerTimeoutError>;
+  ) => Effect.Effect<
+    ReadonlyArray<ZcodeSessionSummary>,
+    ZcodeAppServerError | ZcodeAppServerTimeoutError
+  >;
   readonly readSession: (
     params: ZcodeSessionReadParams,
     timeoutMs?: number,
@@ -1370,9 +1368,7 @@ export const makeZcodeAppServerClient = Effect.fn("ZcodeAppServer.makeClient")(f
   const shouldPushAccountConfig =
     options.syncAccountConfig !== false &&
     authContext.basedOnZCodeBuiltinRevision !== undefined &&
-    (authContext.hasBigModelEnvKey ||
-      authContext.hasZaiEnvKey ||
-      authContext.hasOAuthCredentials);
+    (authContext.hasBigModelEnvKey || authContext.hasZaiEnvKey || authContext.hasOAuthCredentials);
 
   if (shouldPushAccountConfig && authContext.basedOnZCodeBuiltinRevision !== undefined) {
     const nowMs = yield* Clock.currentTimeMillis;
@@ -1439,9 +1435,7 @@ export const makeZcodeAppServerClient = Effect.fn("ZcodeAppServer.makeClient")(f
         Effect.map((raw): ZcodeSessionSubscribeResult => {
           const obj = Predicate.isObject(raw) && !Array.isArray(raw) ? raw : {};
           const rawEvents = zcodeRecordArray(obj, "events") ?? [];
-          const events = rawEvents
-            .map(parseZcodeSessionEvent)
-            .filter(Predicate.isNotUndefined);
+          const events = rawEvents.map(parseZcodeSessionEvent).filter(Predicate.isNotUndefined);
           const snapshot =
             obj["snapshot"] !== undefined ? parseZcodeSessionSnapshot(obj["snapshot"]) : undefined;
           return {
@@ -1470,14 +1464,12 @@ export const makeZcodeAppServerClient = Effect.fn("ZcodeAppServer.makeClient")(f
         Effect.flatMap((raw) => {
           const obj = Predicate.isObject(raw) && !Array.isArray(raw) ? raw : undefined;
           return requireSnapshot("session/fork", obj?.["snapshot"]).pipe(
-            Effect.map(
-              (snapshot): ZcodeSessionForkResult => ({
-                forkedSessionId:
-                  zcodeRecordNonEmptyString(obj, "forkedSessionId") ?? snapshot.session.sessionId,
-                response: zcodeRecordString(obj, "response") ?? "",
-                snapshot,
-              }),
-            ),
+            Effect.map((snapshot): ZcodeSessionForkResult => ({
+              forkedSessionId:
+                zcodeRecordNonEmptyString(obj, "forkedSessionId") ?? snapshot.session.sessionId,
+              response: zcodeRecordString(obj, "response") ?? "",
+              snapshot,
+            })),
           );
         }),
       ),

@@ -4,9 +4,9 @@ import {
   type ServerProviderSkill,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
-} from "@t3tools/contracts";
-import { clampPercent, makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
-import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+} from "@n1code/contracts";
+import { clampPercent, makeUsageLimits } from "@n1code/provider-core/server/usageLimits";
+import { tokenizeCliArgs } from "@n1code/shared/cliArgs";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -188,11 +188,7 @@ const RESERVED_KIMI_WEB_ARGUMENTS = new Set([
   "--dangerous-bypass-auth",
 ]);
 
-const KIMI_WEB_ARGUMENTS_WITH_VALUES = new Set([
-  "--log-level",
-  "--web-title",
-  "--allowed-host",
-]);
+const KIMI_WEB_ARGUMENTS_WITH_VALUES = new Set(["--log-level", "--web-title", "--allowed-host"]);
 
 const KIMI_WEB_ARGUMENTS_WITHOUT_VALUES = new Set([
   "--insecure-no-tls",
@@ -418,7 +414,9 @@ export interface KimiAuthInfo {
   readonly managed_provider: KimiManagedProviderAuth | null;
 }
 
-function parseManagedProviderStatus(raw: string | undefined): KimiManagedProviderAuthStatus | undefined {
+function parseManagedProviderStatus(
+  raw: string | undefined,
+): KimiManagedProviderAuthStatus | undefined {
   switch (raw) {
     case "authenticated":
     case "expired":
@@ -726,7 +724,12 @@ export function parseKimiModelItem(raw: unknown): KimiModelItem | undefined {
   const provider = kimiRecordNonEmptyString(raw, "provider");
   const model = kimiRecordNonEmptyString(raw, "model");
   const maxContextSize = kimiRecordNumber(raw, "max_context_size");
-  if (provider === undefined || model === undefined || maxContextSize === undefined || maxContextSize < 1) {
+  if (
+    provider === undefined ||
+    model === undefined ||
+    maxContextSize === undefined ||
+    maxContextSize < 1
+  ) {
     return undefined;
   }
   const displayName = kimiRecordNonEmptyString(raw, "display_name");
@@ -1058,7 +1061,12 @@ export function parseKimiSession(raw: unknown): KimiSession | undefined {
   const workspaceId = kimiRecordNonEmptyString(raw, "workspace_id");
   const title = kimiRecordString(raw, "title");
   const activity = parseSessionActivity(kimiRecordString(raw, "activity"));
-  if (id === undefined || workspaceId === undefined || title === undefined || activity === undefined) {
+  if (
+    id === undefined ||
+    workspaceId === undefined ||
+    title === undefined ||
+    activity === undefined
+  ) {
     return undefined;
   }
   const workspaceRoot = kimiRecordNonEmptyString(raw, "workspace_root");
@@ -1658,8 +1666,7 @@ export function parseKimiItem(raw: unknown): KimiItem | undefined {
       const title = kimiRecordString(raw, "title") ?? "";
       const body = kimiRecordString(raw, "body") ?? "";
       const severityRaw = kimiRecordString(raw, "severity");
-      const severity =
-        severityRaw === "warning" || severityRaw === "error" ? severityRaw : "info";
+      const severity = severityRaw === "warning" || severityRaw === "error" ? severityRaw : "info";
       const notificationType = kimiRecordString(raw, "notification_type") ?? "";
       const sourceObj = kimiRecordObject(raw, "source");
       const source = {
@@ -2824,9 +2831,7 @@ export type KimiWsServerFrame =
   | KimiWsTaskOutputFrame
   | KimiWsNoticeFrame;
 
-function parseToolCallPatch(
-  raw: KimiRecord,
-): Partial<Omit<KimiToolCallItem, "type" | "item_id">> {
+function parseToolCallPatch(raw: KimiRecord): Partial<Omit<KimiToolCallItem, "type" | "item_id">> {
   const stepIndex = kimiRecordNumber(raw, "step_index");
   const statusRaw = kimiRecordString(raw, "status");
   const status = statusRaw === "running" || statusRaw === "ended" ? statusRaw : undefined;
@@ -3121,7 +3126,8 @@ export function parseKimiWsServerFrame(raw: unknown): KimiWsServerFrame | undefi
       const sessionId = kimiRecordNonEmptyString(raw, "session_id");
       const agentId = kimiRecordNonEmptyString(raw, "agent_id");
       const turnId = kimiRecordNonEmptyString(raw, "turn_id");
-      if (sessionId === undefined || agentId === undefined || turnId === undefined) return undefined;
+      if (sessionId === undefined || agentId === undefined || turnId === undefined)
+        return undefined;
       const step = parseKimiTurnStep(kimiRecordField(raw, "step"));
       const retry = parseKimiTurnRetry(kimiRecordField(raw, "retry"));
       return {
@@ -3353,7 +3359,10 @@ export function parseKimiStreamJsonOutput(stdout: string): KimiStreamJsonResult 
       } else if (type === "session.resume_hint") {
         sessionId = kimiRecordNonEmptyString(record, "session_id") ?? sessionId;
       } else if (type === "error") {
-        error = kimiRecordNonEmptyString(record, "message") ?? kimiRecordNonEmptyString(record, "content") ?? error;
+        error =
+          kimiRecordNonEmptyString(record, "message") ??
+          kimiRecordNonEmptyString(record, "content") ??
+          error;
       }
       continue;
     }

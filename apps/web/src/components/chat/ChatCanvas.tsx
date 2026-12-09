@@ -10,7 +10,7 @@ import {
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { observeResize } from "../../lib/observeResize";
 import { usePanelAnimationSettings, usePanelTransitionWindow } from "../../panelAnimations";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@n1code/contracts";
 
 function panelWidthTransitions(element: HTMLElement) {
   const panels = element

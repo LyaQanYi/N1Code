@@ -7,12 +7,12 @@ import {
   pullRequestProjectChoices,
   pullRequestViewMatches,
   withoutScratchProjectScope,
-} from "@t3tools/client-runtime/pull-request-list";
+} from "@n1code/client-runtime/pull-request-list";
 import {
   applyPullRequestFilterChange,
   parsePullRequestQuery,
   pullRequestMenuFilters,
-} from "@t3tools/client-runtime/pull-request-query";
+} from "@n1code/client-runtime/pull-request-query";
 import { msg } from "gt-i18n";
 import {
   createContext,
