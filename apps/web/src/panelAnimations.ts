@@ -1,0 +1,126 @@
+import { createContext, useContext, useEffect, useState } from "react";
+import { type PanelAnimationDurationMs } from "@t3tools/contracts/settings";
+
+import { useMediaQuery } from "./hooks/useMediaQuery";
+import { useClientSettings } from "./hooks/useSettings";
+
+const PanelAnimationSuppressionContext = createContext(false);
+
+export const PanelAnimationSuppressionProvider = PanelAnimationSuppressionContext.Provider;
+
+/**
+ * Whether panel animations are held off while `navigationKey`'s route paints. Never while they
+ * are off anyway: the flag is a context value, so each flip renders every reader again.
+ */
+export function usePanelNavigationSuppression(navigationKey: string, animated: boolean): boolean {
+  const [paintedNavigationKey, setPaintedNavigationKey] = useState<string | null>(null);
+  const suppressed = animated && paintedNavigationKey !== navigationKey;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Wait two browser frames so the new route paints before panel animations are re-enabled; cancel the frames on change or unmount.
+  useEffect(() => {
+    if (!suppressed) return;
+    let releaseFrame = 0;
+    const paintFrame = window.requestAnimationFrame(() => {
+      releaseFrame = window.requestAnimationFrame(() => setPaintedNavigationKey(navigationKey));
+    });
+    return () => {
+      window.cancelAnimationFrame(paintFrame);
+      window.cancelAnimationFrame(releaseFrame);
+    };
+  }, [navigationKey, suppressed]);
+
+  return suppressed;
+}
+
+export function usePanelAnimationSettings(): {
+  active: boolean;
+  durationMs: PanelAnimationDurationMs;
+} {
+  const durationMs = useClientSettings((settings) => settings.panelAnimationDurationMs);
+  const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const suppressed = useContext(PanelAnimationSuppressionContext);
+  return { active: durationMs > 0 && !prefersReducedMotion && !suppressed, durationMs };
+}
+
+export function usePanelPresence<T>(
+  open: boolean,
+  value: T | null,
+  animated: boolean,
+  scopeKey: string | null,
+  durationMs: PanelAnimationDurationMs,
+): { present: boolean; value: T | null } {
+  const [present, setPresent] = useState(open);
+  const [retained, setRetained] = useState<{ scopeKey: string | null; value: T | null } | null>(
+    open ? { scopeKey, value } : null,
+  );
+  if (open && (retained?.scopeKey !== scopeKey || retained.value !== value)) {
+    setRetained({ scopeKey, value });
+  }
+
+  if (open && !present) setPresent(true);
+  if (!open && !animated && present) setPresent(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the closing panel mounted for its CSS exit transition, then unmount it; the timer is cleared on reopen or unmount.
+  useEffect(() => {
+    if (open || !animated) return;
+    const timeout = window.setTimeout(() => setPresent(false), durationMs);
+    return () => window.clearTimeout(timeout);
+  }, [animated, durationMs, open]);
+
+  const retainedValue = retained?.scopeKey === scopeKey ? retained.value : null;
+  const visible = open || (animated && present && retained?.scopeKey === scopeKey);
+  return { present: visible, value: open ? value : visible ? retainedValue : null };
+}
+
+/**
+ * Returns true during the CSS transition window after `value` flips within the same `scopeKey`,
+ * so layout insets can animate on discrete panel toggles without lagging continuous resizes.
+ */
+export function usePanelTransitionWindow(
+  value: boolean,
+  animated: boolean,
+  scopeKey: string | null,
+  durationMs: PanelAnimationDurationMs,
+): boolean {
+  const [state, setState] = useState<{
+    readonly scopeKey: string | null;
+    readonly value: boolean;
+    readonly revision: number;
+    readonly active: boolean;
+  }>({
+    scopeKey,
+    value,
+    revision: 0,
+    active: false,
+  });
+
+  if (state.scopeKey !== scopeKey) {
+    setState({ scopeKey, value, revision: state.revision, active: false });
+  } else if (state.value !== value) {
+    setState({
+      scopeKey,
+      value,
+      revision: state.revision + 1,
+      active: animated,
+    });
+  } else if (!animated && state.active) {
+    setState({ ...state, active: false });
+  }
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clear the lane transition flag after the panel animation finishes; reset on re-toggle or unmount.
+  useEffect(() => {
+    if (!state.active) return;
+    const timeout = window.setTimeout(
+      () =>
+        setState((current) =>
+          current.revision === state.revision && current.active
+            ? { ...current, active: false }
+            : current,
+        ),
+      durationMs + 50,
+    );
+    return () => window.clearTimeout(timeout);
+  }, [durationMs, state.active, state.revision]);
+
+  return animated && state.scopeKey === scopeKey && state.active;
+}

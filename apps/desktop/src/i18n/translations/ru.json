@@ -1,0 +1,380 @@
+{
+  "eff08be7c7f81911": "Не удалось запустить N1 Code",
+  "53edac46ca2c6227": "This N1 home is unavailable",
+  "0d4569fb5cff90e0": "Поиск новой версии…",
+  "be924a534cb8ecc5": [
+    "Доступна версия ",
+    [
+      "version"
+    ],
+    ". В ней может быть исправление."
+  ],
+  "72dea87608e4858d": [
+    "Обновить до ",
+    [
+      "version"
+    ]
+  ],
+  "1c657fa96f1bfe31": [
+    "Загрузка ",
+    [
+      "version"
+    ],
+    ". N1 Code перезапустится после завершения загрузки."
+  ],
+  "88c1b74f4bd10fc3": [
+    "Загрузка ",
+    [
+      "version"
+    ],
+    " (",
+    [
+      "percent"
+    ],
+    "%). N1 Code перезапустится после завершения загрузки."
+  ],
+  "bf2b26aeee1552f1": [
+    "Версия ",
+    [
+      "version"
+    ],
+    " корректно запускалась на этом компьютере. Скачайте и установите её, чтобы вернуться."
+  ],
+  "518893f91e445430": [
+    "Скачать ",
+    [
+      "version"
+    ]
+  ],
+  "60372d4553a730fd": "Скачайте другую версию со страницы релизов.",
+  "c53bda742e62e95f": "Открыть релизы",
+  "ac40ff0e839440b8": "Управляемая политика вашей организации не дала запустить N1 Code. Отправьте сведения ниже вашему ИТ-администратору.",
+  "7e46d23ca2dc6847": "N1 Code не удалось запустить",
+  "2a1bb6d6e945a5e9": "Копировать подробности",
+  "36376190a4b2e0fa": "Выйти",
+  "8ac85f6f6b935f15": "Сервер ничего не вывел.",
+  "e3656a5d5199a912": [
+    "Версия ",
+    [
+      "version"
+    ],
+    ". N1 Code повторит попытку в фоне. Логи: ",
+    [
+      "logDir"
+    ]
+  ],
+  "4f12f349194f1c68": "Бэкенд WSL по-прежнему недоступен",
+  "6a397c015d841ac1": "N1 Code использует бэкенд Windows при этом запуске и повторит попытку с WSL при следующем запуске приложения.",
+  "1d2cdba7f33a334f": "Не удалось запустить бэкенд WSL",
+  "b721e7fe3cafe2f8": "Переключение на бэкенд Windows, чтобы N1 Code мог открыться. Снова включите бэкенд WSL в Настройки > Общий доступ, когда дистрибутив WSL будет исправлен.",
+  "a9ebd99715e86eeb": "Another N1 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's N1 home to each command. Then reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server.",
+  "064d560705fcf551": [
+    "The N1 Code background service is using this N1 home (PID ",
+    [
+      "pid"
+    ],
+    ", port ",
+    [
+      "port"
+    ],
+    ", version ",
+    [
+      "version"
+    ],
+    "). Stop it with `t3 service uninstall`, passing `--base-dir` with this N1 home, and reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server."
+  ],
+  "e45972fbdfec9cc8": [
+    "The N1 Code background service is using this N1 home (PID ",
+    [
+      "pid"
+    ],
+    ", port ",
+    [
+      "port"
+    ],
+    "). Stop it with `t3 service uninstall`, passing `--base-dir` with this N1 home, and reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server."
+  ],
+  "05776a567a4cd658": [
+    "Another N1 Code server (for example `t3 serve`, or one started over SSH) is using this N1 home (PID ",
+    [
+      "pid"
+    ],
+    ", port ",
+    [
+      "port"
+    ],
+    ", version ",
+    [
+      "version"
+    ],
+    "). If a N1 Code app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server."
+  ],
+  "6f1096c10cd308e1": [
+    "Another N1 Code server (for example `t3 serve`, or one started over SSH) is using this N1 home (PID ",
+    [
+      "pid"
+    ],
+    ", port ",
+    [
+      "port"
+    ],
+    "). If a N1 Code app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server."
+  ],
+  "90ccaf218f2b1927": "Настроить запись экрана",
+  "bec9cd92b8557fb9": "Настроить универсальный доступ",
+  "b4083a48aa3b4572": "Настроить полный доступ к диску",
+  "399c67c8d01fcfa7": "Закрыть помощник разрешений",
+  "0d5ea8cd1183ce09": "↑ Перетащите N1 Code в список выше",
+  "305dd2d524604a86": "Перетащите N1 Code в Системные настройки или нажмите, чтобы показать в Finder",
+  "8930286b4c6e67d8": "Этот сертификат выдан недоверенным центром.",
+  "fafa28a9a0c86ad8": "Этот сертификат выдан не для этого адреса.",
+  "534feb3050ddeb82": "Срок действия этого сертификата истёк или ещё не начался.",
+  "b5c3a0e2519a5be0": [
+    [
+      "origin"
+    ],
+    " хочет использовать камеру и микрофон"
+  ],
+  "b1ae3d5ae4066f18": [
+    [
+      "origin"
+    ],
+    " хочет использовать микрофон"
+  ],
+  "fae6dfa023d0a4a4": [
+    [
+      "origin"
+    ],
+    " хочет использовать камеру"
+  ],
+  "ec607d94708975f8": "macOS запретила N1 Code использовать камеру и микрофон",
+  "2f82b4bc393d163a": "macOS запретила N1 Code использовать микрофон",
+  "0175203decc1d1fb": "macOS запретила N1 Code использовать камеру",
+  "c345d00924a92be1": "Открыть",
+  "744985ab3a0d1e4e": "Отмена",
+  "7fbe6d61df6b59b8": [
+    "Открыть эту ссылку ",
+    [
+      "protocol"
+    ],
+    "?"
+  ],
+  "e2bde7802b0fb8b2": [
+    "Страница в браузере хочет открыть другое приложение:\n\n",
+    [
+      "url"
+    ]
+  ],
+  "c4e4ae0b8fe1b147": "Доверять и запомнить",
+  "1c99bdb4ea717497": [
+    "У ",
+    [
+      "host"
+    ],
+    " недоверенный сертификат"
+  ],
+  "cf80c5ce72c27154": [
+    "Кому выдан: ",
+    [
+      "name"
+    ]
+  ],
+  "b6276c40af82225c": [
+    "Кем выдан: ",
+    [
+      "name"
+    ]
+  ],
+  "d6aea91e5a2a33c0": [
+    "Действителен: ",
+    [
+      "start"
+    ],
+    " – ",
+    [
+      "end"
+    ]
+  ],
+  "b6885e2f5a4dda1a": [
+    "Отпечаток: ",
+    [
+      "fingerprint"
+    ]
+  ],
+  "adb80c5e0028772a": "Доверяйте, только если знаете, что этот сертификат принадлежит сайту. Очистка cookie этого профиля браузера сбросит доверие.",
+  "08b5d738539b7463": [
+    "Не удалось доверять сертификату для ",
+    [
+      "host"
+    ]
+  ],
+  "fdd888b4a6ae583f": "N1 Code не удалось сохранить это разрешение, поэтому страница остаётся заблокированной. Убедитесь, что диск не заполнен, а папка данных доступна для записи, и повторите попытку.",
+  "68efd8afc5acda41": "Разрешить",
+  "b99b41c2bbd45a69": "Блокировать",
+  "50f30c68d9047924": [
+    [
+      "origin"
+    ],
+    " запрашивает ваше местоположение"
+  ],
+  "d2531b5fc19c58b3": [
+    [
+      "origin"
+    ],
+    " хочет видеть текст и изображения, скопированные в буфер обмена"
+  ],
+  "e65bbe9fcd576a10": "OK",
+  "1533958dc9fe50f9": "Разрешите доступ для N1 Code в разделе Системные настройки › Конфиденциальность и безопасность, затем перезапустите N1 Code.",
+  "2605288cfd106cc8": [
+    "Предпросмотр · ",
+    [
+      "title"
+    ]
+  ],
+  "5fc83e63e028cfed": "Предпросмотр в браузере",
+  "9a977b37cce7d9ea": "Безымянный ключ доступа",
+  "8cfcc2b2943aae3e": "Выберите ключ доступа",
+  "936b24e87270b744": "Nightly",
+  "e0b83984bb26f730": "Стабильный",
+  "401d077e95c45668": "У вас последняя версия!",
+  "6209c0287e5723e1": [
+    "N1 Code ",
+    [
+      "version"
+    ],
+    " — новейшая доступная версия."
+  ],
+  "bc180ba81f137d59": "Доступно обновление",
+  "86291315de306905": "Доступна новая версия N1 Code.",
+  "a0428db09e1b3e29": [
+    "Доступна версия N1 Code ",
+    [
+      "version"
+    ],
+    "."
+  ],
+  "ff9a67e28234c4d4": [
+    "У вас N1 Code ",
+    [
+      "version"
+    ],
+    "."
+  ],
+  "716c7a6c7bba40ad": "Скачать",
+  "e821adbeb7085e2f": "Позже",
+  "6b1b0f96f8c91702": "Загрузка обновления",
+  "96ce877e69f145c1": "Новая версия N1 Code уже загружается.",
+  "a96e7975c378d595": [
+    "N1 Code ",
+    [
+      "version"
+    ],
+    " уже загружается."
+  ],
+  "e53efea34895f488": "Обновление готово",
+  "72feee575080d2e5": "Новая версия N1 Code готова к установке.",
+  "c11e8bb2cbcce622": [
+    "N1 Code ",
+    [
+      "version"
+    ],
+    " готов к установке."
+  ],
+  "da5c16008c4f0cf2": "N1 Code перезапустится для установки. Все выполняющиеся задачи будут прерваны.",
+  "2a756fa33474e953": "Перезапустить",
+  "ff98238d55935e08": "Ошибка проверки обновлений",
+  "fd5639b545281ae6": "Не удалось проверить обновления.",
+  "e370358afa225f8f": [
+    "Эта сборка ",
+    [
+      "build"
+    ],
+    " не может сама обновиться с канала «",
+    [
+      "saved"
+    ],
+    "». Верните канал обновлений на «",
+    [
+      "build"
+    ],
+    "» или нажмите «Ревью» рядом с «Канал обновлений», чтобы повторить переход на «",
+    [
+      "saved"
+    ],
+    "»."
+  ],
+  "1f5f812f6dfbddce": "Произошла неизвестная ошибка. Повторите попытку позже.",
+  "21f3082feec7a4a3": "Обновления недоступны",
+  "f50c240922fc42a6": "Автоматические обновления сейчас недоступны.",
+  "461d2709ee66419a": [
+    "О приложении ",
+    [
+      "appName"
+    ]
+  ],
+  "7899be6b2ab267c9": "Проверить обновления...",
+  "87111169e6f002e4": "Настройки...",
+  "4a68edd86ac8138e": "Службы",
+  "ea5807311cde5ccb": [
+    "Скрыть ",
+    [
+      "appName"
+    ]
+  ],
+  "ed6261c81e85b1be": "Скрыть остальные",
+  "683ee862a8f20cb3": "Показать все",
+  "3b81d07d6c446645": [
+    "Выйти из ",
+    [
+      "appName"
+    ]
+  ],
+  "ffed56920be4ec6e": "Close Pane",
+  "2fc9e196cf9b50a6": "Закрыть окно",
+  "4da5f886c744e4cb": "New Session on the Right",
+  "3657ff283cb73c84": "New Session Below",
+  "9ac25262ea53a555": "Focus Next Split View",
+  "43412a84252e50b8": "Focus Previous Split View",
+  "ef132007ea654ca8": "Move Split View Left",
+  "08c3298c23b4c453": "Move Split View Right",
+  "1474fe87e0be0490": "Move Split View Up",
+  "5ff2ebffb7bd32c4": "Move Split View Down",
+  "c3f48ffac11ef9c8": "Close Split View",
+  "0d91c5bf1f88e860": "Файл",
+  "08ae76170be186e2": "New Window",
+  "e0475c1e40e72822": "Выход",
+  "f0a4283faf8a9b3e": "Завершить",
+  "77e5b4caff8b68af": "Правка",
+  "cb7c384358c99ef5": "Отменить",
+  "8b7c108f4c450ea9": "Повторить",
+  "6b66a40eb1b6de36": "Вырезать",
+  "f1c4123bdda8f587": "Копировать",
+  "0b59c01867047580": "Вставить",
+  "875c75f97723efa8": "Вставить как текст",
+  "2d865f0f73e3358d": "Удалить",
+  "063d52948fe3de2b": "Выбрать все",
+  "48b3cd9af32266c7": "Речь",
+  "1314a9133a4e95ce": "Начать чтение",
+  "bfea98a52f6d0ffa": "Остановить чтение",
+  "4590a513415c6cef": "Вид",
+  "327b3a7e0e42643a": "Split View",
+  "cc423ba542c74378": "Перезагрузить",
+  "f3ff0e3448460f67": "Принудительная перезагрузка",
+  "27887a295c8c4ffa": "Инструменты разработчика",
+  "3f9808d216329e7f": "Фактический размер",
+  "02adc8412a6aa3bf": "Увеличить",
+  "5cba23e34a00dd4f": "Уменьшить",
+  "f2a4757041c347dd": "Полноэкранный режим",
+  "9729883c44cfa502": "Окно",
+  "8a377dbaf8e3aa33": "Свернуть",
+  "e70c04e71faf3b55": "Масштаб",
+  "9256f16c26bc1e91": "Reset Window Position",
+  "212f81a832f97856": "Все окна на передний план",
+  "b6cdad5a66a21f36": "Справка",
+  "45e4a6de6b15817b": "Нет вариантов",
+  "65f3b974446a77d7": "Копировать ссылку",
+  "699e785bd8e7ccee": "Копировать адрес электронной почты",
+  "7b82ecc522028dbb": "Копировать изображение",
+  "a99041bf11de0677": "Конфигурация десктопа",
+  "4188ef53a7b02ef1": "Изображения"
+}
