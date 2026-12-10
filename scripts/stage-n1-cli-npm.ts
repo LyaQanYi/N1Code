@@ -122,7 +122,25 @@ const stageN1CliNpm = Effect.fn("stageN1CliNpm")(function* (input: {
 
   yield* fs.remove(resolvedOutputDir, { recursive: true, force: true });
   yield* fs.makeDirectory(resolvedOutputDir, { recursive: true });
-  yield* fs.copy(serverDistDir, path.join(resolvedOutputDir, "dist"));
+  const stagedDistDir = path.join(resolvedOutputDir, "dist");
+  yield* fs.copy(serverDistDir, stagedDistDir);
+
+  // Strip .map sourcemaps from the published CLI package to cut tarball size ~50%.
+  const pendingDirs: Array<string> = [stagedDistDir];
+  while (pendingDirs.length > 0) {
+    const dir = pendingDirs.pop()!;
+    const entries = yield* fs.readDirectory(dir);
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry);
+      const stat = yield* fs.stat(fullPath);
+      if (stat.type === "Directory") {
+        pendingDirs.push(fullPath);
+      } else if (entry.endsWith(".map")) {
+        yield* fs.remove(fullPath, { force: true });
+      }
+    }
+  }
+
   yield* fs.copyFile(path.join(repoRoot, "README.md"), path.join(resolvedOutputDir, "README.md"));
   yield* fs.copyFile(path.join(repoRoot, "LICENSE"), path.join(resolvedOutputDir, "LICENSE"));
   const encodedPkg = yield* encodePackageJson(stagedPkg);

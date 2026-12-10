@@ -1566,9 +1566,18 @@ const stageClerkPasskeyNativeBinaries = Effect.fn("stageClerkPasskeyNativeBinari
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const packageEntryPath = yield* fs.realPath(
-    path.join(stageAppDir, "node_modules", "@clerk", "electron-passkeys", "index.js"),
+  const clerkEntryCandidate = path.join(
+    stageAppDir,
+    "node_modules",
+    "@clerk",
+    "electron-passkeys",
+    "index.js",
   );
+  // Pure-local N1 Code builds omit Clerk passkey dependencies entirely.
+  if (!(yield* fs.exists(clerkEntryCandidate))) {
+    return;
+  }
+  const packageEntryPath = yield* fs.realPath(clerkEntryCandidate);
   const packageDir = path.dirname(packageEntryPath);
   const packageRequire = NodeModule.createRequire(packageEntryPath);
 
