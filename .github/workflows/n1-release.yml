@@ -1,0 +1,339 @@
+name: N1 Code Release
+
+# On-demand release workflow for N1 Code (LyaQanYi/N1Code).
+# Intentionally manual-only (workflow_dispatch) so releases are triggered explicitly
+# by maintainers or an agent when requested—never on a schedule.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release semver version without leading 'v' (e.g. 0.1.0 or 0.1.1)"
+        required: true
+        type: string
+      publish_github_release:
+        description: "Build macOS (arm64), Linux (x64), and Windows (x64) installers and publish a GitHub Release"
+        required: false
+        default: true
+        type: boolean
+      publish_npm:
+        description: "Publish @n1-code/cli to npmjs.org (requires npm Trusted Publisher or NPM_TOKEN secret)"
+        required: false
+        default: false
+        type: boolean
+      draft:
+        description: "Create the GitHub Release as a draft"
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: "Mark as prerelease (default true; set false only when explicitly publishing a latest/stable release)"
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: n1-release-${{ inputs.version }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate release invariants
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - name: Validate version input
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          ver="${INPUT_VERSION#v}"
+          if [[ ! "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid semver version: '$INPUT_VERSION' (expected e.g. 0.1.0)" >&2
+            exit 1
+          fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "tag=v$ver" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Check rebrand idempotency
+        run: node scripts/rebrand-n1.ts --check
+
+      - name: Check brand icons & i18n
+        run: |
+          vp run icons:check
+          vp run i18n:check
+
+      - name: Enforce zero-telemetry & fork invariants
+        run: |
+          vp test run \
+            apps/server/src/telemetry/ZeroTelemetry.test.ts \
+            apps/server/src/git/WorktreeCollectMergeService.test.ts \
+            apps/server/src/mcp/SoloOrchestrateGating.test.ts
+
+  build_mac_arm64:
+    name: Build macOS (arm64)
+    needs: validate
+    if: inputs.publish_github_release
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@n1code/desktop... --filter=@n1-code/cli... --filter=@n1code/scripts...
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Align release package versions
+        run: node scripts/update-release-package-versions.ts "${{ needs.validate.outputs.version }}"
+
+      - name: Build desktop & server bundles
+        run: vp run build:desktop
+
+      - name: Package macOS ARM64 DMG & ZIP
+        run: |
+          vp run dist:desktop:artifact \
+            --platform mac \
+            --target dmg \
+            --arch arm64 \
+            --build-version "${{ needs.validate.outputs.version }}" \
+            --skip-build
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-mac-arm64
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.blockmap
+          if-no-files-found: error
+          retention-days: 7
+
+  build_linux_x64:
+    name: Build Linux (x64)
+    needs: validate
+    if: inputs.publish_github_release
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            libsecret-1-dev \
+            pkg-config \
+            imagemagick \
+            libgtk-3-0t64 \
+            libnss3 \
+            libasound2t64 \
+            libgbm1
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@n1code/desktop... --filter=@n1-code/cli... --filter=@n1code/scripts...
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Align release package versions
+        run: node scripts/update-release-package-versions.ts "${{ needs.validate.outputs.version }}"
+
+      - name: Build desktop & server bundles
+        run: vp run build:desktop
+
+      - name: Package Linux x64 AppImage & deb
+        run: |
+          vp run dist:desktop:artifact \
+            --platform linux \
+            --target AppImage \
+            --arch x64 \
+            --build-version "${{ needs.validate.outputs.version }}" \
+            --skip-build
+          vp run dist:desktop:artifact \
+            --platform linux \
+            --target deb \
+            --arch x64 \
+            --build-version "${{ needs.validate.outputs.version }}" \
+            --skip-build
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-linux-x64
+          path: |
+            release/*.AppImage
+            release/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  build_win_x64:
+    name: Build Windows (x64)
+    needs: validate
+    if: inputs.publish_github_release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@n1code/desktop... --filter=@n1-code/cli... --filter=@n1code/scripts...
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Align release package versions
+        shell: bash
+        run: node scripts/update-release-package-versions.ts "${{ needs.validate.outputs.version }}"
+
+      - name: Build desktop & server bundles
+        shell: bash
+        run: vp run build:desktop
+
+      - name: Package Windows x64 NSIS installer
+        shell: bash
+        run: |
+          vp run dist:desktop:artifact \
+            --platform win \
+            --target nsis \
+            --arch x64 \
+            --build-version "${{ needs.validate.outputs.version }}" \
+            --skip-build
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-win-x64
+          path: |
+            release/*.exe
+            release/*.blockmap
+          if-no-files-found: error
+          retention-days: 7
+
+  publish_github_release:
+    name: Publish GitHub Release
+    needs: [validate, build_mac_arm64, build_linux_x64, build_win_x64]
+    if: inputs.publish_github_release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download all desktop artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          IS_DRAFT: ${{ inputs.draft }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber --repo "${{ github.repository }}"
+          else
+            args=(
+              release create "$TAG"
+              release-assets/*
+              --repo "${{ github.repository }}"
+              --target "${{ github.sha }}"
+              --title "N1 Code $TAG"
+              --generate-notes
+            )
+            if [[ "$IS_DRAFT" == "true" ]]; then
+              args+=(--draft)
+            fi
+            if [[ "$IS_PRERELEASE" == "true" ]]; then
+              args+=(--prerelease)
+            else
+              args+=(--latest)
+            fi
+            gh "${args[@]}"
+          fi
+
+  publish_npm:
+    name: Publish @n1-code/cli to npm
+    needs: validate
+    if: inputs.publish_npm
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@n1-code/cli... --filter=@n1code/scripts...
+
+      - name: Align release package versions
+        run: node scripts/update-release-package-versions.ts "${{ needs.validate.outputs.version }}"
+
+      - name: Build @n1-code/cli bundle
+        run: vp run --filter @n1-code/cli build
+
+      - name: Stage clean npm package
+        run: node scripts/stage-n1-cli-npm.ts --output-dir .npm-stage --version "${{ needs.validate.outputs.version }}"
+
+      - name: Publish @n1-code/cli
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          cd .npm-stage
+          DIST_TAG="latest"
+          if [[ "$IS_PRERELEASE" == "true" ]]; then
+            DIST_TAG="next"
+          fi
+          if [[ -n "${NODE_AUTH_TOKEN:-}" ]]; then
+            npm config set //registry.npmjs.org/:_authToken "$NODE_AUTH_TOKEN"
+            npm publish --access public --tag "$DIST_TAG"
+          else
+            # Uses npm Trusted Publishing (OIDC) when configured on npmjs.org for this workflow.
+            npm publish --access public --tag "$DIST_TAG" --provenance
+          fi

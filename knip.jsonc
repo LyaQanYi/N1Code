@@ -45,6 +45,7 @@
         "scenarios/*.ts",
         "setup-worktree.ts",
         "sign-macos.ts",
+        "stage-n1-cli-npm.ts",
         "prepare-server-compile-cache.cjs",
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",
@@ -68,7 +69,15 @@
         "graphql.config.ts",
       ],
       // The generated operations export every selection's class.
-      "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
+      // Retained upstream OTLP/relay modules stay gated off in pure-local mode to minimize
+      // upstream sync conflicts (see docs/operations/fork-sync.md).
+      "ignore": ["src/observability/OtlpExportFailures.ts"],
+      "ignoreIssues": {
+        "**/*.graphql.ts": ["exports", "types", "namespaceMembers"],
+        "src/cloud/publicConfig.ts": ["exports", "nsExports"],
+        "src/config.ts": ["exports", "nsExports"],
+        "src/observability/Metrics.ts": ["exports", "nsExports"],
+      },
       // Keep the transitive Effect runtime pinned for standalone npm installs.
       // The Vite+ web build prerequisite.
       // Native and disk-loaded provider packages stay external to the bundle; the
@@ -102,6 +111,15 @@
       // The injected runtime resolves Playwright by string; release tooling runs
       // electron-builder from this workspace, outside its package scripts.
       "ignoreDependencies": ["playwright-core", "electron-builder"],
+      // Retained upstream remote-update / protocol / window helpers kept intact for clean
+      // upstream release merges (see docs/operations/fork-sync.md).
+      "ignoreIssues": {
+        "src/electron/ElectronProtocol.ts": ["exports", "nsExports"],
+        "src/updates/remoteUpdateFlow.ts": ["exports", "nsExports"],
+        "src/window/DesktopWindow.ts": ["exports", "nsExports"],
+        "src/window/PaneTransferCoordinator.ts": ["exports", "nsExports"],
+        "src/window/TearOffHalo.ts": ["exports", "nsExports"],
+      },
     },
     "apps/web": {
       // Worktree setup (scripts/setup-worktree.ts) runs this directly, and evidence
@@ -110,7 +128,51 @@
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.
-      "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
+      // Retained upstream cloud/Clerk/update/settings modules remain gated off in pure-local
+      // builds to minimize upstream sync conflicts (see docs/operations/fork-sync.md).
+      "ignore": [
+        "src/components/clerk/RemoveT3ConnectEnvironmentDialog.tsx",
+        "src/components/settings/MobileAppSettingsRow.tsx",
+        "src/components/settings/RenameEnvironmentDialog.tsx",
+        "src/components/settings/RevokeConnectDeviceDialog.tsx",
+        "src/components/settings/SessionPermissions.tsx",
+        "src/components/settings/UpdateTrackSwitchDialog.tsx",
+        "src/state/auth.ts",
+        "src/state/desktopNetworkAccess.ts",
+        "src/state/desktopSshHosts.ts",
+        "src/state/desktopWslState.ts",
+      ],
+      "ignoreIssues": {
+        "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"],
+        "src/branding.ts": ["exports", "nsExports"],
+        "src/components/EnvironmentMachineIcon.tsx": ["exports", "nsExports"],
+        "src/components/Icons.tsx": ["exports", "nsExports"],
+        "src/components/ManagedPolicy.tsx": ["exports", "nsExports"],
+        "src/components/ServerUpdateAction.tsx": ["exports", "nsExports"],
+        "src/components/cloud/TunnelUsage.tsx": ["exports", "nsExports"],
+        "src/components/desktopUpdate.logic.ts": ["exports", "nsExports"],
+        "src/components/settings/ConnectionDiagnosisDetails.tsx": ["exports", "nsExports"],
+        "src/components/settings/EnvironmentRow.tsx": ["exports", "nsExports"],
+        "src/components/settings/LinkMachineSelect.tsx": ["exports", "nsExports"],
+        "src/components/settings/updateTrackSwitch.logic.ts": ["exports", "nsExports"],
+        "src/components/sidebar/SidebarUpdatePill.tsx": ["exports", "nsExports"],
+        "src/components/sidebar/updateEverything.logic.ts": ["exports", "nsExports"],
+        "src/components/sidebar/useUpdateEverything.ts": ["exports", "nsExports"],
+        "src/components/threadActionMenu.logic.ts": ["exports", "nsExports"],
+        "src/environments/primary/index.ts": ["exports", "nsExports"],
+        "src/hostedPairing.ts": ["exports", "nsExports"],
+        "src/keybindings.ts": ["exports", "nsExports"],
+        "src/lib/paneTransfer.ts": ["exports", "nsExports"],
+        "src/lib/workspaceOpenIn.ts": ["exports", "nsExports"],
+        "src/lib/workspaceSplitDrag.ts": ["exports", "nsExports"],
+        "src/observability/clientTracer.ts": ["exports", "nsExports"],
+        "src/orchestrationPreferences.ts": ["exports", "nsExports"],
+        "src/questionAttachments.ts": ["exports", "nsExports"],
+        "src/state/linkedThreadView.ts": ["exports", "nsExports"],
+        "src/state/npmRelease.ts": ["exports", "nsExports"],
+        "src/timestampFormat.ts": ["exports", "nsExports"],
+        "src/workspaceSplitLayout.ts": ["exports", "nsExports"],
+      },
     },
     "apps/docs": {
       // The blume CLI loads its config by file name.
@@ -170,6 +232,29 @@
     "packages/*": {
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
+    },
+    "packages/client-runtime": {
+      "includeEntryExports": true,
+      // Retained upstream cloud/linking helpers kept intact for upstream sync merges.
+      "ignoreIssues": {
+        "src/connection/presentation.ts": ["exports", "nsExports"],
+        "src/linkBatch.ts": ["exports", "nsExports"],
+      },
+    },
+    "packages/contracts": {
+      "includeEntryExports": true,
+      // Retained upstream contract helpers kept intact for upstream sync merges.
+      "ignoreIssues": {
+        "src/environment.ts": ["exports", "nsExports"],
+      },
+    },
+    "packages/shared": {
+      "includeEntryExports": true,
+      // Retained upstream OTLP/release helpers kept gated off in pure-local mode.
+      "ignoreIssues": {
+        "src/otelEnvironment.ts": ["exports", "nsExports"],
+        "src/releaseResource.ts": ["exports", "nsExports"],
+      },
     },
     "packages/effect-acp": {
       "includeEntryExports": true,

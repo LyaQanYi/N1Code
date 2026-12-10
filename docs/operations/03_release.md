@@ -4,35 +4,83 @@ N1 Code distributes desktop builds through **GitHub Releases** (`https://github.
 
 Unlike upstream T3 Code, N1 Code does **not** deploy a hosted web app, cloud relay, desktop auto-update feed, or mobile App Store / Google Play listings.
 
-## Distribution channels
+## Automated on-demand release workflow (`n1-release.yml`)
 
-- **Desktop builds (GitHub Releases):** Package platform installers using the workspace scripts (`pnpm build:desktop`, `pnpm dist:desktop:dmg:arm64`, `pnpm dist:desktop:linux`, `pnpm dist:desktop:win`) and smoke-test with `pnpm release:smoke`.
-  - Confirm app name is **N1 Code**, app/bundle ID is `com.n1code.*`, icons are N1 brand assets (`pnpm icons:check`), and first launch writes only to `~/.n1` (never `~/.t3`).
-- **CLI / server npm package (`@n1-code/cli`):** Published from `apps/server` (`"name": "@n1-code/cli"`, `"publishConfig": { "access": "public" }`, `"bin": { "n1": "./dist/bin.mjs" }`).
-  - Users install via `npm i -g @n1-code/cli` or run once with `npx @n1-code/cli`. **Never** document `npx n1` (`n1` is an unrelated package on npm).
-  - Do not publish placeholder/empty packages to npm—publish only real, verified release builds.
-- **Mobile apps:** Self-built from source (`apps/mobile`, `apps/mobile-nitro`). Not published to Apple App Store or Google Play.
+N1 Code ships its own manual-only GitHub Actions workflow at [`.github/workflows/n1-release.yml`](../../.github/workflows/n1-release.yml) running on standard GitHub-hosted runners (`macos-15`, `ubuntu-24.04`, `windows-latest`). Upstream's Blacksmith-based `release.yml` is intentionally left untouched (and auto-skipped on `LyaQanYi/N1Code`) to keep upstream merges conflict-free.
+
+### Triggering a release (maintainer or agent)
+
+1. Confirm the target semver version with the maintainer (without leading `v`, e.g. `0.1.1`) and align workspace manifests:
+   ```bash
+   node scripts/update-release-package-versions.ts <version>
+   ```
+2. Run pre-release verification gates locally:
+   ```bash
+   pnpm install
+   node scripts/rebrand-n1.ts --check
+   vp run knip:check
+   vp run i18n:check
+   pnpm icons:check
+   vp test run \
+     apps/server/src/telemetry/ZeroTelemetry.test.ts \
+     apps/server/src/git/WorktreeCollectMergeService.test.ts \
+     apps/server/src/mcp/SoloOrchestrateGating.test.ts
+   ```
+3. Commit and push `main` to `origin` (`LyaQanYi/N1Code`).
+4. Dispatch the workflow (**default to Pre-release unless the maintainer explicitly asks for `latest`**):
+   ```bash
+   gh workflow run n1-release.yml --repo LyaQanYi/N1Code \
+     -f version=<version> \
+     -f publish_github_release=true \
+     -f publish_npm=false \
+     -f draft=false \
+     -f prerelease=true
+   ```
+   - `prerelease=true` (default): marks the GitHub Release as a **Pre-release** (not `Latest`) and publishes npm under dist-tag `next`. Pass `-f prerelease=false` **only** when the maintainer explicitly requests a `latest` / stable release.
+   - `publish_github_release=true`: validates fork invariants, builds unsigned installers for **macOS ARM64** (`.dmg`, `.zip`), **Linux x64** (`.AppImage`, `.deb`), and **Windows x64** (NSIS `.exe`), generates `SHA256SUMS.txt`, and creates/updates GitHub Release `v<version>`. Requires no extra secrets (uses `GITHUB_TOKEN`).
+   - `publish_npm=true`: builds `@n1-code/cli`, stages a clean public package via `scripts/stage-n1-cli-npm.ts`, and runs `npm publish --access public --tag <next|latest>`. Configure **npm Trusted Publishing** for `LyaQanYi/N1Code` + `.github/workflows/n1-release.yml` on npmjs.org (recommended, uses OIDC `--provenance` with no static token), or add an `NPM_TOKEN` repository secret.
+5. Watch the run until completion:
+   ```bash
+   gh run list --workflow n1-release.yml --repo LyaQanYi/N1Code --limit 1
+   gh run watch <run-id> --repo LyaQanYi/N1Code
+   ```
+
+## Local builds & manual npm publishing
+
+### Desktop installers
+
+Package platform installers locally (`release/`):
+
+```bash
+pnpm build:desktop
+pnpm dist:desktop:dmg:arm64   # macOS ARM64
+pnpm dist:desktop:linux       # Linux x64 AppImage
+pnpm dist:desktop:win:x64     # Windows x64 NSIS
+pnpm release:smoke
+```
+
+Confirm app name is **N1 Code**, app/bundle ID is `com.n1code.*`, icons are N1 brand assets (`pnpm icons:check`), and first launch writes only to `~/.n1` (never `~/.t3`).
+
+### CLI / server npm package (`@n1-code/cli`)
+
+Because `apps/server/package.json` contains internal `workspace:*` and `catalog:` specifiers used during monorepo development, **never** run `npm publish` directly inside `apps/server`. Always stage a clean package first with [`scripts/stage-n1-cli-npm.ts`](../../scripts/stage-n1-cli-npm.ts), which copies `apps/server/dist`, `README.md`, `LICENSE`, and keeps only the resolved public external runtime dependencies from `scripts/lib/cli-external-packages.ts`:
+
+```bash
+vp run --filter @n1-code/cli build
+node scripts/stage-n1-cli-npm.ts --output-dir .npm-stage --version <version>
+cd .npm-stage && npm publish --dry-run
+npm publish --access public
+cd .. && rm -rf .npm-stage
+```
+
+Users install via `npm i -g @n1-code/cli` or run once with `npx @n1-code/cli`. **Never** document `npx n1` (`n1` is an unrelated package on npm).
+
+### Mobile apps
+
+Self-built from source (`apps/mobile`, `apps/mobile-nitro`). Not published to Apple App Store or Google Play.
 
 ## Critical release invariants
 
 - **Zero telemetry & pure-local lock:** `vp test run apps/server/src/telemetry/ZeroTelemetry.test.ts` must pass before every release. Remote desktop auto-updates stay hard-disabled (`DesktopUpdatePolicy` locked to `mode: "off"`, zero runtime `electron-updater` imports).
-- **Standalone CLI archives & Node pin:** `engines.node` in root `package.json` must stay exact when building standalone Node SEA archives.
 - **Smoke fixture:** `scripts/fixtures/desktop-launch` is intentionally an old SQLite snapshot to verify forward migrations on packaged builds—never regenerate it on schema changes.
-- **Windows payload topology:** Windows packages the bundled server and its unpacked native modules in `resources/server.asar` (+ `server.asar.unpacked`) and embeds the matching-architecture Linux CLI archive as `resources/wsl-runtime.tar.gz` + SHA-256 sidecar (passed via `--wsl-runtime`). `scripts/build-desktop-artifact.ts` enforces structural, native-load, and WSL archive checks at build time.
 - **Trademark & license compliance:** Keep `Copyright (c) 2026 T3 Tools Inc.` verbatim in `LICENSE` alongside N1 Code maintainers, preserve `third-party-licenses/`, and ensure zero user-facing T3 branding remains (`node scripts/rebrand-n1.ts --check` reports 0 pending replacements).
-
-## Pre-release checklist
-
-1. Run validation gates:
-   ```bash
-   pnpm install
-   node scripts/rebrand-n1.ts --check
-   vp run check:changed
-   vp run i18n:check
-   pnpm icons:check
-   vp test run apps/server/src/telemetry/ZeroTelemetry.test.ts
-   vp test run apps/server/src/git/WorktreeCollectMergeService.test.ts apps/server/src/mcp/SoloOrchestrateGating.test.ts
-   ```
-2. Build and smoke-test the desktop artifact (`pnpm build:desktop`, platform `dist:desktop:*`, `pnpm release:smoke`).
-3. Verify CLI startup (`node apps/server/dist/bin.mjs --help`), `~/.n1` isolation, and `n1.json` / `t3.json` fallback resolution.
-4. Upload verified installers to [GitHub Releases](https://github.com/LyaQanYi/N1Code/releases) and publish `@n1-code/cli` to npm (`npm publish --access public` from `apps/server` after `npm login` / trusted publishing setup).

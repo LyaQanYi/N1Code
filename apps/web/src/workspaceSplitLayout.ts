@@ -202,9 +202,6 @@ export function getSplitTargetKey(target: WorkspaceSplitTarget): string {
     : `draft:${target.draftId}`;
 }
 
-/** Backward-compatible alias for `getSplitTargetKey`. */
-export const splitTargetKey = getSplitTargetKey;
-
 export function isDraftSplitTarget(target: WorkspaceSplitTarget): boolean {
   return target.kind === "draft";
 }

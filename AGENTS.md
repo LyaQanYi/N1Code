@@ -10,6 +10,8 @@ You can think of N1 Code as an open-source, pure-local "bring-your-own-subscript
 
 N1 Code shares all its source code under the MIT License (preserving upstream copyright attribution and following [TRADEMARK.md](TRADEMARK.md) by replacing all user-facing branding). PostHog analytics, external OTLP exporters, Relay cloud tracing, Clerk cloud auth, and remote desktop auto-updates are removed or hard-disabled at compile time and runtime—enforced by `apps/server/src/telemetry/ZeroTelemetry.test.ts`. Do not reintroduce telemetry, cloud auth bridges, or auto-updater imports.
 
+Dormant upstream cloud/relay/OTLP source modules are intentionally retained behind those gates (and narrowly exempted in `knip.jsonc`) to keep upstream release merges low-conflict—do not mass-delete them as "dead-code cleanup" unless explicitly asked. See [Retained gated upstream modules & `knip.jsonc` policy](docs/operations/fork-sync.md#retained-gated-upstream-modules--knipjsonc-policy).
+
 ### 2. Performance without compromise
 
 Keep N1 Code fast and lean. Audit changes for performance regressions—excessive WebSocket payloads, GPU-pegging CSS animations, heavy list renders, and unnecessary background work. Make sure all changes are considerate of performance impact.
@@ -110,6 +112,27 @@ Most code changes do not need an internal documentation change. Agents can read 
 - Do not commit implementation plans, research notes, or agent scratch files (keep temporary material outside the worktree or under gitignored `.plans/`).
 - Track active maintainer work and external proposals in this repository's GitHub Issues and Pull Requests. A merged PR is the implementation record.
 
+## Releasing N1 Code (on-demand)
+
+Only trigger a release when the user explicitly requests one. **Default to Pre-release (`-f prerelease=true`) unless the user explicitly asks to publish `latest` / stable (`-f prerelease=false`).** N1 Code releases run through the manual-only workflow [`.github/workflows/n1-release.yml`](.github/workflows/n1-release.yml) on standard GitHub-hosted runners (never edit or trigger upstream's Blacksmith-based `release.yml`).
+
+Standard agent release flow (full details in [03_release.md](docs/operations/03_release.md)):
+
+1. Align versions with `node scripts/update-release-package-versions.ts <version>` (semver without leading `v`, e.g. `0.1.1`) and run pre-release checks (`node scripts/rebrand-n1.ts --check`, `vp run knip:check`, `vp run i18n:check`, `pnpm icons:check`, `vp test run apps/server/src/telemetry/ZeroTelemetry.test.ts`).
+2. Commit and push `main` to `origin` (`LyaQanYi/N1Code`) once the user confirms.
+3. Trigger the GitHub Actions release workflow (defaulting to Pre-release unless `latest` is explicitly requested):
+   ```bash
+   gh workflow run n1-release.yml --repo LyaQanYi/N1Code \
+     -f version=<version> \
+     -f publish_github_release=true \
+     -f publish_npm=false \
+     -f draft=false \
+     -f prerelease=true
+   ```
+   - Pass `-f prerelease=false` **only** when the user explicitly asks for a `latest` / stable release (otherwise GitHub Release is marked Pre-release and npm publishes under dist-tag `next` instead of `latest`).
+   - Set `-f publish_npm=true` only when the user wants `@n1-code/cli` published from CI (requires npm Trusted Publisher for `n1-release.yml` or an `NPM_TOKEN` repo secret); otherwise stage locally with `node scripts/stage-n1-cli-npm.ts`.
+4. Track the run (`gh run list --workflow n1-release.yml --repo LyaQanYi/N1Code --limit 1` / `gh run watch`) and report the GitHub Release URL and npm status once complete.
+
 ## Where code lives
 
 Internal workspace packages use the `@n1code/*` scope. The CLI/server package is published as `@n1-code/cli` and exposes the `n1` command.
@@ -143,6 +166,7 @@ Read the matching doc before changing code in that area; code review enforces th
 | Writing & reviewing tests                  | [15_testing.md](docs/internals/15_testing.md)                                                                                                                                                     |
 | Wire budgets, server metrics & perf        | [16_performance-regressions.md](docs/internals/16_performance-regressions.md)                                                                                                                     |
 | Repo & package scripts                     | [17_scripts.md](docs/internals/17_scripts.md)                                                                                                                                                     |
+| Release workflow & npm publishing          | [03_release.md](docs/operations/03_release.md)                                                                                                                                                    |
 | Upstream fork sync & rebrand replay        | [fork-sync.md](docs/operations/fork-sync.md)                                                                                                                                                      |
 
 ## Taste
