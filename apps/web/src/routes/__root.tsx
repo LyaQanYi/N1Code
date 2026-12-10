@@ -11,7 +11,7 @@ import {
 } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
@@ -20,14 +20,11 @@ import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
 import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
 import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
-import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutApprovalDialogHost";
 import { DevReplayHost } from "../components/DevReplayHost";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
-import { ConnectOnboardingDialog } from "../components/cloud/ConnectOnboardingDialog";
-import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstallDialog";
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
 import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
 import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
@@ -55,11 +52,31 @@ import { GUEST_PAGE_PATH } from "../guestPage";
 import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
+import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { useAtomValue } from "@effect/atom-react";
 import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
 import { readProject } from "../state/entities";
 
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
+
+// Lazy behind hasCloudPublicConfig(): these hosts statically import @clerk/react, and a static
+// import here would pull Clerk into the root entry chunk even in pure-local builds that never
+// render them. Upstream component files stay untouched for fork sync.
+const UseInAnotherAppDialogHost = lazy(() =>
+  import("../components/mcp/UseInAnotherAppDialog").then((module) => ({
+    default: module.UseInAnotherAppDialogHost,
+  })),
+);
+const ConnectOnboardingDialog = lazy(() =>
+  import("../components/cloud/ConnectOnboardingDialog").then((module) => ({
+    default: module.ConnectOnboardingDialog,
+  })),
+);
+const RelayClientInstallDialog = lazy(() =>
+  import("../components/cloud/RelayClientInstallDialog").then((module) => ({
+    default: module.RelayClientInstallDialog,
+  })),
+);
 
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
@@ -188,8 +205,12 @@ function RootRouteBranch() {
         </>
       ) : null}
       {isElectron ? <RunningThreadKeepAlive /> : null}
-      <RelayClientInstallDialog />
-      <ConnectOnboardingDialog />
+      {hasCloudPublicConfig() ? (
+        <Suspense fallback={null}>
+          <RelayClientInstallDialog />
+          <ConnectOnboardingDialog />
+        </Suspense>
+      ) : null}
       <SshPasswordPromptDialog />
       <ReopenClosedViewShortcut />
       <ConfirmDialogHost />
@@ -200,7 +221,11 @@ function RootRouteBranch() {
       <ThreadWorkspaceDialogHost />
       <ProjectCloneToastCoordinator />
       <AddProjectToMachineDialogHost />
-      <UseInAnotherAppDialogHost />
+      {hasCloudPublicConfig() ? (
+        <Suspense fallback={null}>
+          <UseInAnotherAppDialogHost />
+        </Suspense>
+      ) : null}
       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
     </>
   );

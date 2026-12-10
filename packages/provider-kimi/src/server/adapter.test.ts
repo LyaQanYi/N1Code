@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CheckpointId,
+  McpServerName,
   MessageId,
   NodeId,
   ProjectId,
@@ -35,7 +36,12 @@ import * as Stream from "effect/Stream";
 import { WebSocketServer, type WebSocket } from "ws";
 
 import { KimiSettings } from "../settings.ts";
-import { KIMI_PROVIDER, kimiN1McpServerName, makeKimiAdapterV2 } from "./adapter.ts";
+import {
+  KIMI_PROVIDER,
+  kimiN1McpServerName,
+  kimiUserMcpServerName,
+  makeKimiAdapterV2,
+} from "./adapter.ts";
 import { kimiContinuationIdentity } from "./driver.ts";
 import {
   buildKimiApprovalResponsePayload,
@@ -85,6 +91,7 @@ interface MockKapServer {
   readonly receivedPongs: { count: number };
   readonly sessions: Map<string, MockSessionRecord>;
   readonly mcpServers: Map<string, Record<string, unknown>>;
+  readonly setFailMcpUpsert: (fail: boolean) => void;
   readonly broadcastToSession: (sessionId: string, frame: Record<string, unknown>) => void;
   readonly close: () => Promise<void>;
 }
@@ -118,6 +125,7 @@ async function startMockKapServer(workspaceCwd: string): Promise<MockKapServer> 
   const receivedPongs = { count: 0 };
   const sessions = new Map<string, MockSessionRecord>();
   const mcpServers = new Map<string, Record<string, unknown>>();
+  let failMcpUpsert = false;
   const subscribers = new Map<string, Set<WebSocket>>();
   let sessionSeq = 0;
   let turnSeq = 0;
@@ -302,6 +310,11 @@ async function startMockKapServer(workspaceCwd: string): Promise<MockKapServer> 
     }
 
     if (method === "POST" && pathname === "/api/v1/mcp/servers") {
+      if (failMcpUpsert) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(makeEnvelope(null, 50001, "Transient MCP upsert error"));
+        return;
+      }
       const body = (parsedBody ?? {}) as Record<string, unknown>;
       const name = typeof body.name === "string" ? body.name : "";
       const { name: _ignored, ...config } = body;
@@ -315,6 +328,11 @@ async function startMockKapServer(workspaceCwd: string): Promise<MockKapServer> 
     if (mcpMatch) {
       const name = decodeURIComponent(mcpMatch[1]!);
       if (method === "PUT") {
+        if (failMcpUpsert) {
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(makeEnvelope(null, 50001, "Transient MCP upsert error"));
+          return;
+        }
         mcpServers.set(name, (parsedBody ?? {}) as Record<string, unknown>);
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(makeEnvelope(mcpServerListPayload()));
@@ -1365,6 +1383,9 @@ async function startMockKapServer(workspaceCwd: string): Promise<MockKapServer> 
     receivedPongs,
     sessions,
     mcpServers,
+    setFailMcpUpsert: (fail) => {
+      failMcpUpsert = fail;
+    },
     broadcastToSession,
     close: async () => {
       for (const client of wss.clients) {
@@ -2533,5 +2554,218 @@ describe("KimiAdapterV2 & KimiDriver", () => {
         yield* Scope.close(scopeB, Exit.void);
         assert.isUndefined(mock.mcpServers.get(expectedNameB));
       }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "re-injects orchestration instructions after transient MCP sync failure and after /compact",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const workspaceCwd = yield* fs.makeTempDirectoryScoped({ prefix: "kimi-mcp-recover-" });
+        const mock = yield* Effect.acquireRelease(
+          Effect.promise(() => startMockKapServer(workspaceCwd)),
+          (srv) => Effect.promise(() => srv.close()),
+        );
+        // Simulate transient MCP registration failure on ensureThread and turn 1.
+        mock.setFailMcpUpsert(true);
+
+        const settings = yield* decodeKimiSettings({
+          enabled: true,
+          serverUrl: mock.origin,
+          serverToken: mock.token,
+        });
+        const adapter = yield* makeKimiAdapterV2({
+          instanceId: INSTANCE_ID,
+          settings,
+          environment: {},
+        });
+
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const threadId = ThreadId.make("thread-kimi-mcp-recovery");
+        yield* mcpSessions.set({
+          environmentId: "env-local" as never,
+          threadId,
+          providerSessionId: "prov-sess-recover",
+          providerInstanceId: INSTANCE_ID,
+          endpoint: "http://127.0.0.1:4321/mcp/recover",
+          authorizationHeader: "Bearer token-recover",
+          browserToolsAvailable: false,
+        });
+
+        const now = yield* DateTime.now;
+        const appThread = { ...makeTestAppThread(now), id: threadId };
+        const selection = { instanceId: INSTANCE_ID, model: "kimi-code/k3.1-pro" };
+        const runtimePolicy = {
+          cwd: workspaceCwd,
+          runtimeMode: "auto" as const,
+          interactionMode: "default" as const,
+        };
+
+        const session = yield* adapter.openSession({
+          providerSessionId: ProviderSessionId.make("prov-sess-recover"),
+          threadId,
+          modelSelection: selection,
+          runtimePolicy,
+        });
+        const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* session.events.pipe(
+          Stream.runForEach((event) => Queue.offer(eventQueue, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection: selection,
+          runtimePolicy,
+        });
+
+        const turnInput = (runOrdinal: number, text: string) => ({
+          ...makeTurnInput({
+            appThread,
+            providerThread,
+            runOrdinal,
+            text,
+            cwd: workspaceCwd,
+          }),
+          threadId,
+        });
+
+        // Turn 1: MCP sync still failing -> runtime instructions sent, orchestration prompt omitted.
+        yield* session.startTurn(turnInput(1, "First turn while MCP is down"));
+        yield* collectUntil(eventQueue, (e) => e.type === "turn.terminal");
+
+        const promptRequests = () =>
+          mock.requests.filter((req) => req.method === "POST" && req.path.endsWith("/prompts"));
+        const turn1Prompt = extractPromptText(
+          (promptRequests()[0]?.body as { content?: unknown } | undefined)?.content,
+        );
+        assert.include(turn1Prompt, "<runtime_info>");
+        assert.notInclude(turn1Prompt, "## N1 Code orchestration");
+
+        // Turn 2: MCP recovers -> orchestration prompt must now be injected even though runtime instructions were already sent.
+        mock.setFailMcpUpsert(false);
+        yield* session.startTurn(turnInput(2, "Second turn after MCP recovers"));
+        yield* collectUntil(eventQueue, (e) => e.type === "turn.terminal");
+
+        const turn2Prompt = extractPromptText(
+          (promptRequests()[1]?.body as { content?: unknown } | undefined)?.content,
+        );
+        assert.notInclude(turn2Prompt, "<runtime_info>");
+        assert.include(turn2Prompt, "## N1 Code orchestration");
+
+        // Turn 3: Steady state -> neither runtime nor orchestration instructions duplicated.
+        yield* session.startTurn(turnInput(3, "Third turn steady state"));
+        yield* collectUntil(eventQueue, (e) => e.type === "turn.terminal");
+        const turn3Prompt = extractPromptText(
+          (promptRequests()[2]?.body as { content?: unknown } | undefined)?.content,
+        );
+        assert.notInclude(turn3Prompt, "<runtime_info>");
+        assert.notInclude(turn3Prompt, "## N1 Code orchestration");
+
+        // Run /compact -> resets instruction flags so the next turn re-injects both.
+        yield* session.compactThread!(turnInput(4, "/compact keep essential state"));
+        yield* collectUntil(eventQueue, (e) => e.type === "turn.terminal");
+
+        // Turn 5 (post-compact): both runtime and orchestration instructions are re-injected.
+        yield* session.startTurn(turnInput(5, "Post-compact turn"));
+        yield* collectUntil(eventQueue, (e) => e.type === "turn.terminal");
+        const postCompactPrompt = extractPromptText(
+          (promptRequests()[3]?.body as { content?: unknown } | undefined)?.content,
+        );
+        assert.include(postCompactPrompt, "<runtime_info>");
+        assert.include(postCompactPrompt, "## N1 Code orchestration");
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "assigns distinct Kimi MCP server names to colliding user server names like my_db and my-db",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const workspaceCwd = yield* fs.makeTempDirectoryScoped({ prefix: "kimi-mcp-collision-" });
+        const mock = yield* Effect.acquireRelease(
+          Effect.promise(() => startMockKapServer(workspaceCwd)),
+          (srv) => Effect.promise(() => srv.close()),
+        );
+
+        const settings = yield* decodeKimiSettings({
+          enabled: true,
+          serverUrl: mock.origin,
+          serverToken: mock.token,
+        });
+        const adapter = yield* makeKimiAdapterV2({
+          instanceId: INSTANCE_ID,
+          settings,
+          environment: {},
+        });
+
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const threadId = ThreadId.make("thread-kimi-user-mcp-collision");
+        const threadServerName = kimiN1McpServerName(threadId);
+        const underscoreKey = kimiUserMcpServerName(threadServerName, "my_db");
+        const hyphenKey = kimiUserMcpServerName(threadServerName, "my-db");
+        assert.notStrictEqual(underscoreKey, hyphenKey);
+
+        yield* mcpSessions.set({
+          environmentId: "env-local" as never,
+          threadId,
+          providerSessionId: "prov-sess-collision",
+          providerInstanceId: INSTANCE_ID,
+          endpoint: "http://127.0.0.1:4321/mcp/collision",
+          authorizationHeader: "Bearer token-collision",
+          browserToolsAvailable: false,
+          tools: {
+            servers: [
+              {
+                name: McpServerName.make("my_db"),
+                transport: {
+                  type: "http",
+                  url: "http://127.0.0.1:5001/mcp",
+                  headers: [],
+                },
+              },
+              {
+                name: McpServerName.make("my-db"),
+                transport: {
+                  type: "http",
+                  url: "http://127.0.0.1:5002/mcp",
+                  headers: [],
+                },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "fp-collision-1",
+          },
+        });
+
+        const selection = { instanceId: INSTANCE_ID, model: "kimi-code/k3.1-pro" };
+        const runtimePolicy = {
+          cwd: workspaceCwd,
+          runtimeMode: "auto" as const,
+          interactionMode: "default" as const,
+        };
+
+        const session = yield* adapter.openSession({
+          providerSessionId: ProviderSessionId.make("prov-sess-collision"),
+          threadId,
+          modelSelection: selection,
+          runtimePolicy,
+        });
+        yield* session.ensureThread({
+          threadId,
+          modelSelection: selection,
+          runtimePolicy,
+        });
+
+        assert.deepStrictEqual(mock.mcpServers.get(underscoreKey), {
+          transport: "http",
+          url: "http://127.0.0.1:5001/mcp",
+          enabled: true,
+        });
+        assert.deepStrictEqual(mock.mcpServers.get(hyphenKey), {
+          transport: "http",
+          url: "http://127.0.0.1:5002/mcp",
+          enabled: true,
+        });
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });

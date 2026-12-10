@@ -179,7 +179,7 @@ export const StepProviderCapabilitiesV2 = {
     emitsToolStarted: true,
     emitsToolCompleted: true,
     emitsToolOutput: true,
-    supportsMcpTools: true,
+    supportsMcpTools: false,
     supportsDynamicToolCallbacks: false,
   },
   approvals: {

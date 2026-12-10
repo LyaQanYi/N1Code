@@ -4,19 +4,28 @@ import type {
   GitCollectAndMergeWorktreeResult,
   ThreadId,
 } from "@n1code/contracts";
-import { useGT } from "gt-react";
+import { errorDisplayMessage } from "@n1code/client-runtime/errors";
+import { threadRuntimeIsActive } from "@n1code/client-runtime/state/shell";
+import { squashAtomCommandFailure } from "@n1code/client-runtime/state/runtime";
+import { useGT, useMessages } from "gt-react";
 import {
   AlertTriangleIcon,
   ArrowDownToLineIcon,
   CheckCircle2Icon,
   Loader2Icon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffectEvent, useState } from "react";
 
 import { useOrchestrationPreferences } from "~/orchestrationPreferences";
 import { useQuietThreadShell } from "~/state/entities";
 import { gitEnvironment } from "~/state/git";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { cn } from "~/lib/utils";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+function mergeActionKey(strategy: GitCollectAndMergeStrategy, cleanupWorktree: boolean): string {
+  return `${strategy}:${cleanupWorktree ? "clean" : "keep"}`;
+}
 
 export function WorktreeMergeToParentControl(props: {
   readonly environmentId: EnvironmentId;
@@ -24,6 +33,7 @@ export function WorktreeMergeToParentControl(props: {
   readonly worktreePath: string | null;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [orchestrationPreferences] = useOrchestrationPreferences();
   const shell = useQuietThreadShell({
     environmentId: props.environmentId,
@@ -35,15 +45,30 @@ export function WorktreeMergeToParentControl(props: {
   const [pendingStrategy, setPendingStrategy] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<GitCollectAndMergeWorktreeResult | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+  /** The clean action awaiting its second click, so one stray click cannot delete a worktree. */
+  const [confirmCleanupKey, setConfirmCleanupKey] = useState<string | null>(null);
+  const childRunning = threadRuntimeIsActive(shell?.runtime ?? null);
+
+  // Panes reuse this control across child threads; stale merge output must not bleed across them.
+  const [shownThreadId, setShownThreadId] = useState(props.threadId);
+  if (shownThreadId !== props.threadId) {
+    setShownThreadId(props.threadId);
+    setPendingStrategy(null);
+    setLastResult(null);
+    setErrorText(null);
+    setConfirmCleanupKey(null);
+  }
+  const currentThreadId = useEffectEvent(() => props.threadId);
 
   if (shell?.lineage.relationshipToParent !== "subagent" || props.worktreePath === null) {
     return null;
   }
 
   const runMerge = async (strategy: GitCollectAndMergeStrategy, cleanupWorktree: boolean) => {
-    const label = `${strategy}:${cleanupWorktree ? "clean" : "keep"}`;
-    setPendingStrategy(label);
+    const requestedThreadId = currentThreadId();
+    setPendingStrategy(mergeActionKey(strategy, cleanupWorktree));
     setErrorText(null);
+    setConfirmCleanupKey(null);
     const result = await collectAndMerge({
       environmentId: props.environmentId,
       input: {
@@ -52,12 +77,25 @@ export function WorktreeMergeToParentControl(props: {
         cleanupWorktree,
       },
     });
+    if (currentThreadId() !== requestedThreadId) return;
     setPendingStrategy(null);
     if (result._tag === "Success") {
       setLastResult(result.value);
     } else {
-      setErrorText(gt`Could not merge worktree branch into parent.`);
+      setErrorText(
+        errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+          gt`Could not merge worktree branch into parent.`,
+      );
     }
+  };
+
+  const handleMergeClick = (strategy: GitCollectAndMergeStrategy, cleanupWorktree: boolean) => {
+    const actionKey = mergeActionKey(strategy, cleanupWorktree);
+    if (cleanupWorktree && confirmCleanupKey !== actionKey) {
+      setConfirmCleanupKey(actionKey);
+      return;
+    }
+    void runMerge(strategy, cleanupWorktree);
   };
 
   const preferredStrategy = orchestrationPreferences.defaultMergeStrategy;
@@ -72,13 +110,53 @@ export function WorktreeMergeToParentControl(props: {
         : preferredCleanup
           ? gt`Squash & Clean`
           : gt`Squash Merge`;
-  const primaryKey = `${preferredStrategy}:${preferredCleanup ? "clean" : "keep"}`;
+  const primaryKey = mergeActionKey(preferredStrategy, preferredCleanup);
 
+  // A diff without cleanup only reads; every other action rewrites the parent or deletes the branch.
+  const runningLocked = (strategy: GitCollectAndMergeStrategy, cleanupWorktree: boolean) =>
+    childRunning && (strategy !== "diff_only" || cleanupWorktree);
+  const confirmCleanRequested = confirmCleanupKey !== null;
+  const cleanTooltipLabel = (actionKey: string) =>
+    confirmCleanupKey === actionKey
+      ? gt`Click again to remove this child's worktree and branch.`
+      : gt`Asks for a second click: this removes the child's worktree and branch.`;
   const isResultError = lastResult !== null && lastResult.errorCode !== null;
   const isResultSuccess =
     lastResult !== null &&
     lastResult.errorCode === null &&
     (lastResult.merged || lastResult.strategy === "diff_only");
+
+  const mergeButtonClassName = (actionKey: string, destructive: boolean) =>
+    cn(
+      "inline-flex h-6 items-center gap-1 rounded border px-2 font-medium transition-colors disabled:opacity-50",
+      destructive || confirmCleanupKey === actionKey
+        ? "border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/20"
+        : "border-border/70 bg-background text-foreground hover:bg-accent",
+    );
+
+  const primaryButton = (() => {
+    const locked = runningLocked(preferredStrategy, preferredCleanup);
+    const button = (
+      <button
+        type="button"
+        disabled={pendingStrategy !== null || locked}
+        onClick={() => handleMergeClick(preferredStrategy, preferredCleanup)}
+        className={mergeButtonClassName(primaryKey, false)}
+      >
+        {pendingStrategy === primaryKey ? (
+          <Loader2Icon className="size-3 animate-spin" />
+        ) : confirmCleanupKey === primaryKey ? (
+          <AlertTriangleIcon className="size-3" />
+        ) : null}
+        {primaryLabel}
+      </button>
+    );
+    return preferredCleanup ? (
+      <SharedTooltipTrigger render={button} label={cleanTooltipLabel(primaryKey)} side="top" />
+    ) : (
+      button
+    );
+  })();
 
   return (
     <div
@@ -98,20 +176,12 @@ export function WorktreeMergeToParentControl(props: {
       </div>
 
       <div className="flex flex-wrap gap-1.5">
-        <button
-          type="button"
-          disabled={pendingStrategy !== null}
-          onClick={() => void runMerge(preferredStrategy, preferredCleanup)}
-          className="inline-flex h-6 items-center gap-1 rounded border border-primary/40 bg-primary/10 px-2 font-medium text-primary transition-colors hover:bg-primary/20 disabled:opacity-50"
-        >
-          {pendingStrategy === primaryKey ? <Loader2Icon className="size-3 animate-spin" /> : null}
-          {primaryLabel}
-        </button>
+        {primaryButton}
         {preferredStrategy !== "squash" || preferredCleanup ? (
           <button
             type="button"
-            disabled={pendingStrategy !== null}
-            onClick={() => void runMerge("squash", false)}
+            disabled={pendingStrategy !== null || childRunning}
+            onClick={() => handleMergeClick("squash", false)}
             className="inline-flex h-6 items-center gap-1 rounded border border-border/70 bg-background px-2 font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
           >
             {pendingStrategy === "squash:keep" ? (
@@ -123,8 +193,8 @@ export function WorktreeMergeToParentControl(props: {
         {preferredStrategy !== "merge" || preferredCleanup ? (
           <button
             type="button"
-            disabled={pendingStrategy !== null}
-            onClick={() => void runMerge("merge", false)}
+            disabled={pendingStrategy !== null || childRunning}
+            onClick={() => handleMergeClick("merge", false)}
             className="inline-flex h-6 items-center gap-1 rounded border border-border/70 bg-background px-2 font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
           >
             {pendingStrategy === "merge:keep" ? (
@@ -134,19 +204,38 @@ export function WorktreeMergeToParentControl(props: {
           </button>
         ) : null}
         {preferredStrategy !== "squash" || !preferredCleanup ? (
-          <button
-            type="button"
-            disabled={pendingStrategy !== null}
-            onClick={() => void runMerge("squash", true)}
-            className="inline-flex h-6 items-center gap-1 rounded border border-border/70 bg-background px-2 font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
-          >
-            {pendingStrategy === "squash:clean" ? (
-              <Loader2Icon className="size-3 animate-spin" />
-            ) : null}
-            {gt`Squash & Clean`}
-          </button>
+          <SharedTooltipTrigger
+            render={
+              <button
+                type="button"
+                disabled={pendingStrategy !== null || childRunning}
+                onClick={() => handleMergeClick("squash", true)}
+                className={mergeButtonClassName("squash:clean", true)}
+              >
+                {pendingStrategy === "squash:clean" ? (
+                  <Loader2Icon className="size-3 animate-spin" />
+                ) : confirmCleanupKey === "squash:clean" ? (
+                  <AlertTriangleIcon className="size-3" />
+                ) : null}
+                {gt`Squash & Clean`}
+              </button>
+            }
+            label={cleanTooltipLabel("squash:clean")}
+            side="top"
+          />
         ) : null}
       </div>
+
+      {childRunning ? (
+        <p className="text-2xs text-muted-foreground">
+          {gt`This thread is still running. Merging unlocks when its run finishes.`}
+        </p>
+      ) : null}
+      {confirmCleanRequested ? (
+        <p className="rounded bg-destructive/10 p-1.5 text-destructive">
+          {gt`Cleaning deletes this child's worktree and its branch. Click the highlighted button again to confirm.`}
+        </p>
+      ) : null}
 
       {errorText ? (
         <div className="flex items-start gap-1.5 rounded bg-destructive/10 p-1.5 text-destructive">

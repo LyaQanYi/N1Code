@@ -150,3 +150,74 @@ describe("Zero telemetry guardrails", () => {
     expect(violations).toEqual([]);
   });
 });
+
+describe("N1 Code fork invariants", () => {
+  it("keeps desktop, server, and worktree defaults aligned on ~/.n1 and n1 identity", async () => {
+    const [desktopStatePaths, desktopCliShim, bootService, devHome] = await Promise.all([
+      NodeFSP.readFile(
+        NodePath.join(REPO_ROOT, "apps/desktop/src/app/DesktopStatePaths.ts"),
+        "utf8",
+      ),
+      NodeFSP.readFile(NodePath.join(REPO_ROOT, "apps/desktop/src/app/DesktopCliShim.ts"), "utf8"),
+      NodeFSP.readFile(NodePath.join(REPO_ROOT, "apps/server/src/cloud/bootService.ts"), "utf8"),
+      NodeFSP.readFile(NodePath.join(REPO_ROOT, "packages/shared/src/devHome.ts"), "utf8"),
+    ]);
+
+    expect(devHome).toContain('export const DEFAULT_BASE_DIR_NAME = ".n1"');
+    expect(devHome).not.toMatch(/path\.join\([^)]*["']\.t3["']\)/);
+
+    expect(desktopStatePaths).toContain("DEFAULT_BASE_DIR_NAME");
+    expect(desktopStatePaths).not.toMatch(/joinPath\([^)]*["']\.t3["']\)/);
+
+    expect(desktopCliShim).toContain('"n1.cmd" : "n1"');
+    expect(desktopCliShim).not.toContain('"t3.cmd" : "t3"');
+
+    expect(bootService).toContain('const BOOT_SERVICE_NAME = "n1code"');
+    expect(bootService).toContain('BOOT_SERVICE_LAUNCHD_LABEL = "com.n1code.n1code.service"');
+  });
+
+  it("prevents runtime release/manifest lookups from targeting upstream T3 Code", async () => {
+    const [npmRelease, modelManifest] = await Promise.all([
+      NodeFSP.readFile(NodePath.join(REPO_ROOT, "apps/server/src/cloud/npmRelease.ts"), "utf8"),
+      NodeFSP.readFile(
+        NodePath.join(REPO_ROOT, "apps/server/src/provider/ModelManifest.ts"),
+        "utf8",
+      ),
+    ]);
+
+    expect(npmRelease).toContain('"@n1-code/cli"');
+    expect(npmRelease).not.toContain("registry.npmjs.org/t3/");
+    expect(npmRelease).not.toContain("`t3@${");
+
+    expect(modelManifest).toContain("LyaQanYi/N1Code");
+    expect(modelManifest).not.toContain("pingdotgg/t3code");
+  });
+
+  it("freezes cloud, Clerk, Relay, and OTLP defines in server build config and mobile publicConfig", async () => {
+    const [serverViteConfig, mobilePublicConfig] = await Promise.all([
+      NodeFSP.readFile(NodePath.join(REPO_ROOT, "apps/server/vite.config.ts"), "utf8"),
+      NodeFSP.readFile(
+        NodePath.join(REPO_ROOT, "apps/mobile/src/features/cloud/publicConfig.ts"),
+        "utf8",
+      ),
+    ]);
+
+    for (const key of [
+      "__T3CODE_BUILD_RELAY_URL__",
+      "__T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__",
+      "__T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__",
+      "__T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__",
+      "__T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__",
+      "__T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__",
+    ]) {
+      expect(serverViteConfig).toContain(`${key}: JSON.stringify("")`);
+    }
+
+    expect(mobilePublicConfig).toMatch(
+      /export function hasCloudPublicConfig\(\): boolean \{\s*return false;\s*\}/,
+    );
+    expect(mobilePublicConfig).toMatch(
+      /export function hasTracingPublicConfig\([\s\S]*?\):[\s\S]*?\{\s*return false;\s*\}/,
+    );
+  });
+});

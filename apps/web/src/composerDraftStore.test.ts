@@ -1458,6 +1458,64 @@ describe("composerDraftStore modelSelection", () => {
   });
 });
 
+describe("composerDraftStore orchestration mode", () => {
+  const firstThreadId = ThreadId.make("thread-orchestrate-a");
+  const secondThreadId = ThreadId.make("thread-orchestrate-b");
+
+  beforeEach(() => {
+    resetComposerDraftStore();
+  });
+
+  it("keeps each draft's mode isolated from the other open draft", () => {
+    const store = useComposerDraftStore.getState();
+    const firstRef = scopeThreadRef(TEST_ENVIRONMENT_ID, firstThreadId);
+    const secondRef = scopeThreadRef(TEST_ENVIRONMENT_ID, secondThreadId);
+
+    store.setPrompt(firstRef, "first draft");
+    store.setPrompt(secondRef, "second draft");
+    store.setOrchestrationMode(firstRef, "solo");
+
+    expect(draftFor(firstThreadId, TEST_ENVIRONMENT_ID)?.orchestrationMode).toBe("solo");
+    expect(draftFor(secondThreadId, TEST_ENVIRONMENT_ID)?.orchestrationMode).toBeNull();
+
+    store.setOrchestrationMode(secondRef, "orchestrate");
+    expect(draftFor(firstThreadId, TEST_ENVIRONMENT_ID)?.orchestrationMode).toBe("solo");
+    expect(draftFor(secondThreadId, TEST_ENVIRONMENT_ID)?.orchestrationMode).toBe("orchestrate");
+  });
+
+  it("rejects unknown modes and clears back to null", () => {
+    const store = useComposerDraftStore.getState();
+    const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, firstThreadId);
+    store.setPrompt(threadRef, "draft");
+    store.setOrchestrationMode(threadRef, "solo");
+    // Like setRuntimeMode, an invalid value clears the pick so the global default applies again.
+    store.setOrchestrationMode(
+      threadRef,
+      "hybrid" as unknown as Parameters<typeof store.setOrchestrationMode>[1],
+    );
+    expect(draftFor(firstThreadId, TEST_ENVIRONMENT_ID)?.orchestrationMode).toBeNull();
+    expect(draftFor(firstThreadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("draft");
+
+    store.setOrchestrationMode(threadRef, "solo");
+    store.setOrchestrationMode(threadRef, null);
+    expect(draftFor(firstThreadId, TEST_ENVIRONMENT_ID)?.orchestrationMode).toBeNull();
+    expect(draftFor(firstThreadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("draft");
+  });
+
+  it("persists an orchestration-mode-only draft and hydrates it back", () => {
+    const store = useComposerDraftStore.getState();
+    const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, firstThreadId);
+    store.setOrchestrationMode(threadRef, "solo");
+
+    const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    expect(persisted.draftsByThreadKey[threadKeyFor(firstThreadId, TEST_ENVIRONMENT_ID)]).toEqual({
+      prompt: "",
+      attachments: [],
+      orchestrationMode: "solo",
+    });
+  });
+});
+
 describe("composerDraftStore per-model sticky options", () => {
   const threadId = ThreadId.make("thread-per-model-options");
   const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);

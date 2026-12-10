@@ -43,6 +43,7 @@ it("detects draft edits during upload preparation without treating upload metada
     activeProvider: null,
     runtimeMode: null,
     interactionMode: null,
+    orchestrationMode: null,
   };
   expect(
     composerDraftContentChanged(draft, {

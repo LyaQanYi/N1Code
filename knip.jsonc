@@ -253,6 +253,7 @@
       // Retained upstream OTLP/release helpers kept gated off in pure-local mode.
       "ignoreIssues": {
         "src/otelEnvironment.ts": ["exports", "nsExports"],
+        "src/relayAuth.ts": ["exports", "nsExports"],
         "src/releaseResource.ts": ["exports", "nsExports"],
       },
     },
