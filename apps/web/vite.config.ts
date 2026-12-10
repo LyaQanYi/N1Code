@@ -66,11 +66,11 @@ const bundledDev = bundledDevEnv === "1" || bundledDevEnv === "true";
 const rolldownWatchExclude = [/[\\/]node_modules[\\/]/];
 
 const buildSourcemap: boolean | "hidden" =
-  sourcemapEnv === "0" || sourcemapEnv === "false"
-    ? false
+  sourcemapEnv === "1" || sourcemapEnv === "true"
+    ? true
     : sourcemapEnv === "hidden"
       ? "hidden"
-      : true;
+      : false;
 
 const unitTestProject = {
   extends: true,
@@ -319,6 +319,31 @@ function dropUnreferencedAssetsPlugin(): Plugin {
   };
 }
 
+// @betteroffice/xlsx picks full vs lean WASM via a runtime ternary in `initWasm`, so Vite keeps
+// the unreachable 5.5 MB lean WASM URL in `spreadsheet.worker` and `dropUnreferencedAssetsPlugin`
+// cannot prune it. Rewrite the lean URL to the full binary we always load.
+const XLSX_LEAN_WASM_URL =
+  /new URL\(\s*["']\.\/generated\/xlsx_wasm_lean_bg\.wasm["']\s*,\s*import\.meta\.url\s*\)/g;
+function fullXlsxWasmOnlyPlugin(): Plugin {
+  return {
+    name: "t3code:full-xlsx-wasm-only",
+    transform(code, id) {
+      if (
+        !/[/\\]@betteroffice[/\\]xlsx[/\\]dist[/\\][^/\\]+\.m?js$/.test(id) ||
+        !code.includes("xlsx_wasm_lean_bg.wasm")
+      ) {
+        return;
+      }
+      const rewritten = code.replace(
+        XLSX_LEAN_WASM_URL,
+        'new URL("./generated/xlsx_wasm_bg.wasm", import.meta.url)',
+      );
+      if (rewritten === code) this.warn("found no @betteroffice/xlsx lean WASM URL to rewrite");
+      return { code: rewritten, map: null };
+    },
+  };
+}
+
 // @betteroffice/fonts-cjk lists each CJK face twice: whole (`<Face>.otf.zst`) and as progressive
 // slices (`<Face>/...`), 27 MB each. Our Office previews hand the engines whole faces through
 // `loadBundledFontBytes` and never a sliced provider, so only the whole files are ever fetched.
@@ -403,6 +428,7 @@ export default defineConfig(({ command, mode }) => {
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
       wholeCjkFontsOnlyPlugin(),
+      fullXlsxWasmOnlyPlugin(),
       builtDev
         ? undefined
         : thirdPartyLicensesPlugin({
@@ -424,8 +450,6 @@ export default defineConfig(({ command, mode }) => {
     ],
     optimizeDeps: {
       include: [
-        "@clerk/clerk-js",
-        "@clerk/react/internal",
         "@pierre/diffs",
         "@pierre/diffs/edit",
         "@pierre/diffs/react",
@@ -527,7 +551,7 @@ export default defineConfig(({ command, mode }) => {
         },
       },
     },
-    worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin()] },
+    worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin(), fullXlsxWasmOnlyPlugin()] },
     test: {
       projects: [
         ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),

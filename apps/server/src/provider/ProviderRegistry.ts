@@ -880,7 +880,8 @@ export const layer = Layer.effect(
                 Effect.andThen(Ref.get(liveSubsRef)),
                 Effect.flatMap((instances) =>
                   Effect.forEach(instances.values(), (instance) => refreshOneSource(instance), {
-                    concurrency: "unbounded",
+                    // Each probe spawns the provider's CLI; boot would otherwise start every one at once.
+                    concurrency: 4,
                     discard: true,
                   }),
                 ),
@@ -1439,7 +1440,11 @@ export const layer = Layer.effect(
       const instances = yield* instanceRegistry.listInstances;
       yield* Effect.forEach(
         instances.filter(
-          (instance) => input.instanceId === undefined || input.instanceId === instance.instanceId,
+          (instance) =>
+            // A disabled instance has no live caches worth invalidating, and resolving
+            // its maintenance would only spawn the CLI probes it never runs.
+            instance.enabled &&
+            (input.instanceId === undefined || input.instanceId === instance.instanceId),
         ),
         (instance) =>
           Effect.gen(function* () {

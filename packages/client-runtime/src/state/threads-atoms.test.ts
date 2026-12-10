@@ -1,8 +1,12 @@
 import {
   EnvironmentId,
   EventId,
+  MessageId,
   ORCHESTRATION_V2_WS_METHODS,
+  RunId,
+  ThreadId,
   TurnItemId,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadDetailSnapshot,
@@ -33,8 +37,10 @@ import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
+import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
 import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
+import { THREAD_SNAPSHOT_MAX_IDLE_RETAINED } from "./threadRetention.ts";
 import { createEnvironmentThreadStateAtoms, type EnvironmentThreadState } from "./threads.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 
@@ -66,12 +72,29 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     readonly closed: Deferred.Deferred<void>;
   }>();
   const snapshot = options?.snapshot ?? SNAPSHOT;
+  const snapshotFor = (threadId?: ThreadId): OrchestrationV2ThreadDetailSnapshot =>
+    threadId === undefined || threadId === snapshot.projection.thread.id
+      ? snapshot
+      : {
+          ...snapshot,
+          projection: {
+            ...snapshot.projection,
+            thread: {
+              ...snapshot.projection.thread,
+              id: threadId,
+              title: `Cached ${threadId}`,
+            },
+          },
+        };
   let httpLoads = 0;
   let diskLoads = 0;
   let opened = 0;
   let active = 0;
   const client = {
-    [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly afterSequence?: number }) =>
+    [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: {
+      readonly threadId?: ThreadId;
+      readonly afterSequence?: number;
+    }) =>
       Stream.unwrap(
         Effect.gen(function* () {
           const events = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
@@ -89,7 +112,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
           yield* Queue.offer(subscriptions, { afterSequence: input.afterSequence, events, closed });
           // Like a paging server, a fresh subscribe opens with the bounded snapshot.
           if (input.afterSequence === undefined && options?.socketSnapshot !== false) {
-            yield* Queue.offer(events, { kind: "snapshot", ...snapshot });
+            yield* Queue.offer(events, { kind: "snapshot", ...snapshotFor(input.threadId) });
           }
           return Stream.fromQueue(events);
         }),
@@ -454,4 +477,135 @@ it.effect("keeps snapshot boundaries and completion markers ordered inside a rep
     remount();
     yield* Deferred.await(next.closed);
   }),
+);
+
+it.effect("preserves O(1) array replacement hints across a multi-event streaming batch", () =>
+  Effect.gen(function* () {
+    const firstMessage: OrchestrationV2ConversationMessage = {
+      id: MessageId.make("msg-1"),
+      threadId: THREAD_ID,
+      runId: RunId.make("run-1"),
+      nodeId: null,
+      role: "user",
+      text: "Hello",
+      attachments: [],
+      streaming: false,
+      createdBy: "user",
+      creationSource: "web",
+      createdAt: THREAD.thread.createdAt,
+      updatedAt: THREAD.thread.updatedAt,
+    };
+    const streamingMessage: OrchestrationV2ConversationMessage = {
+      ...firstMessage,
+      id: MessageId.make("msg-2"),
+      role: "assistant",
+      text: "A",
+      streaming: true,
+      createdBy: "agent",
+      creationSource: "provider",
+    };
+    const h = yield* makeHarness({
+      snapshot: {
+        snapshotSequence: 7,
+        projection: {
+          ...THREAD,
+          messages: [firstMessage, streamingMessage],
+        },
+      },
+    });
+    const unmount = h.registry.mount(h.stateAtom);
+    const sub = yield* Queue.take(h.subscriptions);
+    yield* Queue.offer(sub.events, { kind: "synchronized" });
+    yield* observeState(h.registry, h.stateAtom, (value) => value.status === "live");
+    const before = currentThread(h.registry, h.stateAtom);
+
+    const delta = (sequence: number, text: string): OrchestrationV2ThreadStreamItem => ({
+      kind: "event",
+      sequence,
+      event: {
+        id: EventId.make(`msg-delta-${sequence}`),
+        type: "message.updated",
+        threadId: THREAD_ID,
+        runId: RunId.make("run-1"),
+        occurredAt: THREAD.thread.updatedAt,
+        payload: { ...streamingMessage, text },
+      },
+    });
+    yield* Queue.offerAll(sub.events, [delta(8, "AB"), delta(9, "ABC"), delta(10, "ABCD")]);
+    yield* observeState(h.registry, h.stateAtom, (value) => value.sequence === 10);
+    const after = currentThread(h.registry, h.stateAtom);
+
+    expect(after.messages[1]?.text).toBe("ABCD");
+    expect(getProjectionArrayReplacementIndex(before.messages, after.messages)).toBe(1);
+    unmount();
+    yield* Deferred.await(sub.closed);
+  }),
+);
+
+it.effect(
+  "evicts least-recently-used idle thread snapshots past the cap without evicting active threads",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const atomFor = (id: string) =>
+        h.details.stateAtom({ environmentId: TARGET.environmentId, threadId: ThreadId.make(id) });
+
+      // Mount an active thread and keep it subscribed throughout.
+      const activeAtom = atomFor("active-thread");
+      const unmountActive = h.registry.mount(activeAtom);
+      const activeSub = yield* Queue.take(h.subscriptions);
+      yield* Queue.offer(activeSub.events, { kind: "synchronized" });
+      yield* observeState(h.registry, activeAtom, (value) => value.status === "live");
+      const activeBefore = currentThread(h.registry, activeAtom);
+
+      const mountAndUnmount = (id: string) =>
+        Effect.gen(function* () {
+          const atom = atomFor(id);
+          const unmount = h.registry.mount(atom);
+          const sub = yield* Queue.take(h.subscriptions);
+          yield* Queue.offer(sub.events, { kind: "synchronized" });
+          yield* observeState(h.registry, atom, (value) => value.status === "live");
+          unmount();
+          yield* Deferred.await(sub.closed);
+          return sub.afterSequence;
+        });
+
+      // Populate exactly THREAD_SNAPSHOT_MAX_IDLE_RETAINED idle snapshots.
+      for (let index = 0; index < THREAD_SNAPSHOT_MAX_IDLE_RETAINED; index += 1) {
+        expect(yield* mountAndUnmount(`idle-${index}`)).toBeUndefined();
+      }
+
+      // Touch idle-0 so it moves to the most-recently-used position; idle-1 becomes the oldest.
+      const diskLoadsBeforeTouch = h.counts().diskLoads;
+      expect(yield* mountAndUnmount("idle-0")).toBe(SNAPSHOT.snapshotSequence);
+      expect(h.counts().diskLoads).toBe(diskLoadsBeforeTouch);
+
+      // One more idle thread exceeds the cap and must evict idle-1 (oldest idle snapshot).
+      expect(yield* mountAndUnmount(`idle-${THREAD_SNAPSHOT_MAX_IDLE_RETAINED}`)).toBeUndefined();
+
+      // idle-1 was evicted -> remounting must reload from disk/cold subscribe without a resume cursor.
+      const diskLoadsBeforeEvicted = h.counts().diskLoads;
+      const evictedAtom = atomFor("idle-1");
+      const unmountEvicted = h.registry.mount(evictedAtom);
+      const evictedSub = yield* Queue.take(h.subscriptions);
+      expect(evictedSub.afterSequence).toBeUndefined();
+      expect(h.counts().diskLoads).toBe(diskLoadsBeforeEvicted + 1);
+      unmountEvicted();
+      yield* Deferred.await(evictedSub.closed);
+
+      // idle-0 was refreshed -> still retained and warm-resumes without touching disk.
+      const diskLoadsBeforeRetained = h.counts().diskLoads;
+      const retainedAtom = atomFor("idle-0");
+      const unmountRetained = h.registry.mount(retainedAtom);
+      const retainedSub = yield* Queue.take(h.subscriptions);
+      expect(retainedSub.afterSequence).toBe(SNAPSHOT.snapshotSequence);
+      expect(h.counts().diskLoads).toBe(diskLoadsBeforeRetained);
+      unmountRetained();
+      yield* Deferred.await(retainedSub.closed);
+
+      // Active thread was never evicted and keeps its exact snapshot reference.
+      expect(currentThread(h.registry, activeAtom)).toBe(activeBefore);
+      unmountActive();
+      yield* Deferred.await(activeSub.closed);
+    }),
 );

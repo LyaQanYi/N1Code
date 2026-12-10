@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   type ThreadPullRequestLink,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ProviderThread,
@@ -17,7 +18,11 @@ import {
 } from "@n1code/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  applyOrchestrationV2ProjectionEvents,
+  getProjectionArrayReplacementIndex,
+} from "./orchestrationV2Projection.ts";
 
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const threadId = ThreadId.make("thread-reducer");
@@ -801,5 +806,130 @@ describe("provider-thread.updated", () => {
     expect(foreign?.providerThreads.map((thread) => thread.id)).toEqual([
       ProviderThreadId.make("provider-thread-foreign"),
     ]);
+  });
+});
+
+describe("projection array replacement hints", () => {
+  const message = (id: string, text: string): OrchestrationV2ConversationMessage => ({
+    id: MessageId.make(id),
+    threadId,
+    runId,
+    nodeId: null,
+    role: "assistant",
+    text,
+    attachments: [],
+    streaming: true,
+    createdBy: "agent",
+    creationSource: "provider",
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  const messageEvent = (
+    id: string,
+    payload: OrchestrationV2ConversationMessage,
+  ): OrchestrationV2DomainEvent =>
+    ({
+      id,
+      type: "message.updated",
+      threadId,
+      runId,
+      occurredAt: now,
+      payload,
+    }) as OrchestrationV2DomainEvent;
+
+  it("records the replaced index for a single message.updated event", () => {
+    const first = message("msg-1", "first");
+    const second = message("msg-2", "Hel");
+    const projection: OrchestrationV2ThreadProjection = {
+      ...emptyProjection,
+      messages: [first, second],
+    };
+
+    const next = applyOrchestrationV2ProjectionEvent(
+      projection,
+      messageEvent("ev-1", { ...second, text: "Hello" }),
+    );
+
+    expect(next).not.toBeNull();
+    expect(getProjectionArrayReplacementIndex(projection.messages, next!.messages)).toBe(1);
+    expect(next!.messages[0]).toBe(first);
+    expect(next!.messages[1]?.text).toBe("Hello");
+  });
+
+  it("bridges the replaced index across a multi-event batch updating the same streaming message", () => {
+    const first = message("msg-1", "first");
+    const second = message("msg-2", "H");
+    const item = commandItem("item-1", "out-0", 1);
+    const projection: OrchestrationV2ThreadProjection = {
+      ...emptyProjection,
+      runs: [run],
+      messages: [first, second],
+      turnItems: [item],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: item.id,
+          item,
+        },
+      ],
+    };
+
+    const next = applyOrchestrationV2ProjectionEvents(projection, [
+      messageEvent("ev-1", { ...second, text: "He" }),
+      {
+        id: "ev-2",
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: commandItem("item-1", "out-1", 1),
+      } as OrchestrationV2DomainEvent,
+      messageEvent("ev-3", { ...second, text: "Hel" }),
+      messageEvent("ev-4", { ...second, text: "Hello" }),
+      {
+        id: "ev-5",
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: commandItem("item-1", "out-2", 1),
+      } as OrchestrationV2DomainEvent,
+    ]);
+
+    expect(next).not.toBeNull();
+    expect(getProjectionArrayReplacementIndex(projection.messages, next!.messages)).toBe(1);
+    expect(getProjectionArrayReplacementIndex(projection.turnItems, next!.turnItems)).toBe(0);
+    expect(
+      getProjectionArrayReplacementIndex(projection.visibleTurnItems, next!.visibleTurnItems),
+    ).toBe(0);
+    expect(next!.messages[1]?.text).toBe("Hello");
+  });
+
+  it("omits the batch replacement hint when multiple indices or length change", () => {
+    const first = message("msg-1", "a");
+    const second = message("msg-2", "b");
+    const projection: OrchestrationV2ThreadProjection = {
+      ...emptyProjection,
+      messages: [first, second],
+    };
+
+    const multiIndex = applyOrchestrationV2ProjectionEvents(projection, [
+      messageEvent("ev-1", { ...first, text: "a1" }),
+      messageEvent("ev-2", { ...second, text: "b1" }),
+    ]);
+    expect(
+      getProjectionArrayReplacementIndex(projection.messages, multiIndex!.messages),
+    ).toBeUndefined();
+
+    const appended = applyOrchestrationV2ProjectionEvents(projection, [
+      messageEvent("ev-3", { ...second, text: "b1" }),
+      messageEvent("ev-4", message("msg-3", "c")),
+    ]);
+    expect(
+      getProjectionArrayReplacementIndex(projection.messages, appended!.messages),
+    ).toBeUndefined();
   });
 });

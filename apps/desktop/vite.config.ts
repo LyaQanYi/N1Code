@@ -5,15 +5,20 @@ import { defaultInclude, defineConfig } from "vite-plus";
 import { Rolldown } from "vite-plus/pack";
 
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
-import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
-const repoEnv = loadRepoEnv();
 const domTests = ["src/preview/PickPreload.test.ts"];
 
 // Install only bundle externals; the server bundle already carries its dependency tree.
 const isMainProcessExternal = (id: string) =>
   id === "electron" || id.startsWith("electron/") || isDesktopRuntimeExternalDependency(id);
 const shouldLaunchElectronAfterPack = process.env.T3CODE_DESKTOP_DEV === "1";
+const desktopSourcemapEnv = process.env.T3CODE_DESKTOP_SOURCEMAP?.trim().toLowerCase();
+const desktopSourcemap =
+  desktopSourcemapEnv === "0" || desktopSourcemapEnv === "false"
+    ? false
+    : shouldLaunchElectronAfterPack ||
+      desktopSourcemapEnv === "1" ||
+      desktopSourcemapEnv === "true";
 // tsdown runs onSuccess through a shell. dash forks instead of exec'ing the last command, which
 // would leave an `sh` between `vp pack` and the supervisor and hide `vp pack` dying from it.
 const devElectronCommand =
@@ -21,10 +26,14 @@ const devElectronCommand =
   NodeOS.platform() === "win32"
     ? "node scripts/dev-electron.mjs"
     : "exec node scripts/dev-electron.mjs";
+// Pure-local N1 Code builds lock out Clerk, Relay, and OTLP telemetry defines.
 const publicConfigDefine = {
-  __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
-    repoEnv.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
-  ),
+  __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(""),
+  __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: JSON.stringify(""),
+  __T3CODE_BUILD_RELAY_URL__: JSON.stringify(""),
+  __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__: JSON.stringify(""),
+  __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__: JSON.stringify(""),
+  __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__: JSON.stringify(""),
 };
 
 const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;
@@ -92,7 +101,7 @@ export default defineConfig({
       format: "cjs",
       outDir: "dist-electron",
       dts: false,
-      sourcemap: true,
+      sourcemap: desktopSourcemap,
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
       outputOptions: { codeSplitting: false },
@@ -109,7 +118,7 @@ export default defineConfig({
       format: "cjs",
       outDir: "dist-electron",
       dts: false,
-      sourcemap: true,
+      sourcemap: desktopSourcemap,
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
       entry: [
@@ -131,7 +140,7 @@ export default defineConfig({
       format: "cjs",
       outDir: "dist-electron",
       dts: false,
-      sourcemap: true,
+      sourcemap: desktopSourcemap,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/boot.ts", "src/compileCache.ts", "src/serverCompileCache.ts"],
       clean: false,
@@ -143,20 +152,16 @@ export default defineConfig({
       format: "cjs",
       outDir: "dist-electron",
       dts: false,
-      sourcemap: true,
+      sourcemap: desktopSourcemap,
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
       entry: ["src/preload.ts"],
-      deps: {
-        // Sandboxed preloads cannot resolve imports inside ASAR; bundle Clerk's bridge.
-        alwaysBundle: (id) => id === "@clerk/electron" || id.startsWith("@clerk/electron/"),
-      },
     },
     {
       format: "cjs",
       outDir: "dist-electron",
       dts: false,
-      sourcemap: true,
+      sourcemap: desktopSourcemap,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/preview-pick-preload.ts"],
       plugins: [pageWorldFunction()],
@@ -168,7 +173,7 @@ export default defineConfig({
       format: "cjs",
       outDir: "dist-electron",
       dts: false,
-      sourcemap: true,
+      sourcemap: desktopSourcemap,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/preview-pip-preload.ts"],
     },
@@ -177,7 +182,7 @@ export default defineConfig({
       format: "cjs",
       outDir: "dist-electron",
       dts: false,
-      sourcemap: true,
+      sourcemap: desktopSourcemap,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/mac-permission-preload.ts"],
     },

@@ -531,6 +531,25 @@ const ACKNOWLEDGED_THREAD_EVENTS: ReadonlySet<string> = new Set<
   "thread.provider-switched",
 ]);
 
+/**
+ * Events whose projection tables `getThreadShell` never reads, so they can never change any shell
+ * field. Verified against ProjectionStore's shell reads: it joins threads, runs, run attempts, turn
+ * items and their counts, provider threads, sessions, messages, subagents, runtime requests and
+ * plans — never nodes, provider turns, checkpoints or context transfers.
+ */
+const SHELL_TRANSPARENT_THREAD_EVENTS: ReadonlySet<string> = new Set<
+  OrchestrationV2StoredEvent["event"]["type"]
+>([
+  "node.updated",
+  "provider-turn.updated",
+  "checkpoint-scope.created",
+  "checkpoint.captured",
+  "checkpoint.rollback-requested",
+  "context-handoff.updated",
+  "context-transfer.created",
+  "context-transfer.updated",
+]);
+
 /** Focused subagents receive these updates through their thread subscription. */
 export function shouldPublishShellApplicationEvent(
   stored: ApplicationStoredEvent,
@@ -548,15 +567,22 @@ export function shouldPublishShellApplicationEvent(
     // Replay and the live tail overlap; keep known IDs so late events stay filtered.
     return true;
   }
+  // Every message the shell reads is user-authored: its timestamp queries filter
+  // `role = 'user'`, a run's prompt message is always `role: "user"`, and steer
+  // detection requires `createdBy = 'user'`. Assistant streaming deltas trigger a
+  // shell read that re-derives an unchanged shell on every turn-item tick.
+  if (event.type === "message.updated" && event.payload.role !== "user") {
+    return false;
+  }
+  if (SHELL_TRANSPARENT_THREAD_EVENTS.has(event.type)) {
+    return false;
+  }
   if (event.type === "turn-item.updated" && turnItemCanChangeUserWait(event.payload)) {
     return true;
   }
   return !(
     subagentThreadIds.has(event.threadId) &&
-    (event.type === "node.updated" ||
-      event.type === "turn-item.updated" ||
-      event.type === "provider-turn.updated" ||
-      event.type === "message.updated")
+    (event.type === "turn-item.updated" || event.type === "message.updated")
   );
 }
 

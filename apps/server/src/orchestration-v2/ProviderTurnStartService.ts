@@ -24,6 +24,7 @@ import {
   isProviderAvailable,
   parseGoalCommand,
   resolveOrchestrationMode,
+  resolveProjectProviderInstanceEnabled,
   RunId,
   RunAttemptId,
   NodeId,
@@ -476,6 +477,8 @@ export const layer: Layer.Layer<
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+    const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const injectedOrchestrationPreambles = new Map<string, string>();
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -1460,20 +1463,35 @@ export const layer: Layer.Layer<
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
-      const leadOrchestrationPreamble =
-        resolveOrchestrationMode(projection.thread.orchestrationMode) === "orchestrate" &&
+      const orchestrationMode = resolveOrchestrationMode(projection.thread.orchestrationMode);
+      if (orchestrationMode !== "orchestrate") {
+        injectedOrchestrationPreambles.delete(providerSessionId);
+      }
+      const candidateLeadOrchestrationPreamble =
+        orchestrationMode === "orchestrate" &&
         projection.thread.lineage.relationshipToParent === null &&
         !slashCommand &&
         !goalCommand &&
         !isProviderCommand(providerMessage)
           ? yield* (
               Option.isSome(providerRegistry)
-                ? providerRegistry.value.getProviders.pipe(
-                    Effect.map((providers) =>
+                ? Effect.all([
+                    providerRegistry.value.getProviders.pipe(Effect.orElseSucceed(() => [])),
+                    Option.isSome(serverSettings)
+                      ? serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => undefined))
+                      : Effect.undefined,
+                  ]).pipe(
+                    Effect.map(([providers, settings]) =>
                       providers
                         .filter(
                           (provider) =>
                             provider.enabled &&
+                            (settings === undefined ||
+                              resolveProjectProviderInstanceEnabled(
+                                settings,
+                                projection.thread.projectId,
+                                provider.instanceId,
+                              )) &&
                             provider.installed &&
                             isProviderAvailable(provider) &&
                             provider.status !== "error" &&
@@ -1489,7 +1507,6 @@ export const layer: Layer.Layer<
                             : `${provider.instanceId} [${kindTag}]`;
                         }),
                     ),
-                    Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
                   )
                 : Effect.succeed([] as ReadonlyArray<string>)
             ).pipe(
@@ -1511,6 +1528,19 @@ export const layer: Layer.Layer<
               }),
             )
           : undefined;
+      const leadOrchestrationPreamble =
+        candidateLeadOrchestrationPreamble !== undefined &&
+        injectedOrchestrationPreambles.get(providerSessionId) !== candidateLeadOrchestrationPreamble
+          ? candidateLeadOrchestrationPreamble
+          : undefined;
+      if (leadOrchestrationPreamble !== undefined) {
+        injectedOrchestrationPreambles.delete(providerSessionId);
+        injectedOrchestrationPreambles.set(providerSessionId, leadOrchestrationPreamble);
+        if (injectedOrchestrationPreambles.size > 1_024) {
+          const oldest = injectedOrchestrationPreambles.keys().next().value;
+          if (oldest !== undefined) injectedOrchestrationPreambles.delete(oldest);
+        }
+      }
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const baseUserText =
         leadOrchestrationPreamble === undefined

@@ -49,6 +49,7 @@ import { m } from "../i18n/messages.ts";
 const DEFAULT_DESKTOP_BACKEND_PORT = 3773;
 const MAX_TCP_PORT = 65_535;
 const DESKTOP_BACKEND_PORT_PROBE_HOSTS = ["127.0.0.1", "0.0.0.0", "::"] as const;
+const DESKTOP_BACKEND_PORT_SCAN_CONCURRENCY = 4;
 
 const LinuxDesktopSessionConfig = Config.all({
   current: Config.String("XDG_CURRENT_DESKTOP").pipe(Config.option),
@@ -88,6 +89,21 @@ const { logInfo: logBootstrapInfo, logWarning: logBootstrapWarning } =
 const { logInfo: logStartupInfo, logError: logStartupError } =
   DesktopObservability.makeComponentLogger("desktop-startup");
 
+const isDesktopBackendPortAvailable = Effect.fn("isDesktopBackendPortAvailable")(function* (
+  net: NetService.NetServiceShape,
+  port: number,
+) {
+  // Probe bind hosts for the same port serially: `127.0.0.1`, `0.0.0.0`, and
+  // dual-stack `::` share overlapping bind namespaces across OSes, so concurrent
+  // `listen()` calls on the same port self-collide with EADDRINUSE.
+  for (const host of DESKTOP_BACKEND_PORT_PROBE_HOSTS) {
+    if (!(yield* net.canListenOnHost(port, host))) {
+      return false;
+    }
+  }
+  return true;
+});
+
 const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(function* (
   configuredPort: Option.Option<number>,
 ) {
@@ -99,19 +115,37 @@ const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(functio
   }
 
   const net = yield* NetService.NetService;
-  for (let port = DEFAULT_DESKTOP_BACKEND_PORT; port <= MAX_TCP_PORT; port += 1) {
-    let availableOnEveryHost = true;
+  if (yield* isDesktopBackendPortAvailable(net, DEFAULT_DESKTOP_BACKEND_PORT)) {
+    return {
+      port: DEFAULT_DESKTOP_BACKEND_PORT,
+      selectedByScan: true,
+    } as const;
+  }
 
-    for (const host of DESKTOP_BACKEND_PORT_PROBE_HOSTS) {
-      if (!(yield* net.canListenOnHost(port, host))) {
-        availableOnEveryHost = false;
-        break;
-      }
+  // Distinct candidate ports cannot collide with each other, so scan follow-up
+  // windows concurrently and return the lowest available port to preserve order.
+  for (
+    let batchStart = DEFAULT_DESKTOP_BACKEND_PORT + 1;
+    batchStart <= MAX_TCP_PORT;
+    batchStart += DESKTOP_BACKEND_PORT_SCAN_CONCURRENCY
+  ) {
+    const batchEnd = Math.min(MAX_TCP_PORT, batchStart + DESKTOP_BACKEND_PORT_SCAN_CONCURRENCY - 1);
+    const ports: number[] = [];
+    for (let port = batchStart; port <= batchEnd; port += 1) {
+      ports.push(port);
     }
-
-    if (availableOnEveryHost) {
+    const results = yield* Effect.forEach(
+      ports,
+      (port) =>
+        isDesktopBackendPortAvailable(net, port).pipe(
+          Effect.map((available) => ({ port, available })),
+        ),
+      { concurrency: DESKTOP_BACKEND_PORT_SCAN_CONCURRENCY },
+    );
+    const match = results.find((entry) => entry.available);
+    if (match !== undefined) {
       return {
-        port,
+        port: match.port,
         selectedByScan: true,
       } as const;
     }
