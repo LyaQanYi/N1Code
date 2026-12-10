@@ -429,6 +429,7 @@ export function useComposerSend(input: ComposerSendInput) {
     composerRef,
     promptRef,
     runtimeMode,
+    ...(orchestrationMode !== undefined ? { orchestrationMode } : {}),
     startFromOrigin,
     worktreeRepositories,
     resetLocalDispatch,

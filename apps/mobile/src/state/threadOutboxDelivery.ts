@@ -1222,6 +1222,9 @@ export function createThreadOutboxDelivery(): {
         modelSelection: sendSettings.modelSelection,
         runtimeMode: sendSettings.runtimeMode,
         interactionMode: sendSettings.interactionMode,
+        ...(queuedMessage.orchestrationMode !== undefined
+          ? { orchestrationMode: queuedMessage.orchestrationMode }
+          : {}),
         workspaceMode: workspace.workspaceMode,
         branch: workspace.branch,
         worktreePath: workspace.worktreePath,

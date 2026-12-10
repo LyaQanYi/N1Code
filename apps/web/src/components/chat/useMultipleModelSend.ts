@@ -4,6 +4,7 @@ import { m } from "~/i18n/messages";
 import {
   type EnvironmentId,
   type ModelSelection,
+  type OrchestrationMode,
   type RuntimeMode,
   type ThreadId,
 } from "@n1code/contracts";
@@ -54,6 +55,7 @@ interface MultipleModelSendInput {
   readonly composerRef: ComposerHandleRef;
   readonly promptRef: { current: string };
   readonly runtimeMode: RuntimeMode;
+  readonly orchestrationMode?: OrchestrationMode;
   readonly startFromOrigin: boolean;
   readonly worktreeRepositories: ReadonlyArray<{ readonly path: string }> | undefined;
   readonly resetLocalDispatch: ReturnType<typeof useLocalDispatchState>["resetLocalDispatch"];
@@ -75,6 +77,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     composerRef,
     promptRef,
     runtimeMode,
+    orchestrationMode,
     startFromOrigin,
     worktreeRepositories,
     resetLocalDispatch,
@@ -189,6 +192,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                   titleSeed: title,
                   runtimeMode,
                   interactionMode: DEFAULT_INTERACTION_MODE,
+                  ...(orchestrationMode !== undefined ? { orchestrationMode } : {}),
                   bootstrap: {
                     createThread: {
                       projectId: project.id,
@@ -196,6 +200,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                       modelSelection: target.selection,
                       runtimeMode,
                       interactionMode: DEFAULT_INTERACTION_MODE,
+                      ...(orchestrationMode !== undefined ? { orchestrationMode } : {}),
                       branch,
                       worktreePath: null,
                       createdAt: createdAt,

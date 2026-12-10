@@ -25,6 +25,7 @@ import * as TestProviderHost from "@n1code/provider-testing/TestProviderHost";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -34,7 +35,7 @@ import * as Stream from "effect/Stream";
 import { WebSocketServer, type WebSocket } from "ws";
 
 import { KimiSettings } from "../settings.ts";
-import { KIMI_PROVIDER, makeKimiAdapterV2 } from "./adapter.ts";
+import { KIMI_PROVIDER, kimiN1McpServerName, makeKimiAdapterV2 } from "./adapter.ts";
 import { kimiContinuationIdentity } from "./driver.ts";
 import {
   buildKimiApprovalResponsePayload,
@@ -83,6 +84,7 @@ interface MockKapServer {
   readonly wsCommands: Array<Record<string, unknown>>;
   readonly receivedPongs: { count: number };
   readonly sessions: Map<string, MockSessionRecord>;
+  readonly mcpServers: Map<string, Record<string, unknown>>;
   readonly broadcastToSession: (sessionId: string, frame: Record<string, unknown>) => void;
   readonly close: () => Promise<void>;
 }
@@ -115,6 +117,7 @@ async function startMockKapServer(workspaceCwd: string): Promise<MockKapServer> 
   const wsCommands: Array<Record<string, unknown>> = [];
   const receivedPongs = { count: 0 };
   const sessions = new Map<string, MockSessionRecord>();
+  const mcpServers = new Map<string, Record<string, unknown>>();
   const subscribers = new Map<string, Set<WebSocket>>();
   let sessionSeq = 0;
   let turnSeq = 0;
@@ -280,6 +283,49 @@ async function startMockKapServer(workspaceCwd: string): Promise<MockKapServer> 
         }),
       );
       return;
+    }
+
+    const mcpServerListPayload = () => ({
+      items: [...mcpServers.entries()].map(([name, config]) => ({
+        name,
+        config,
+        source: "caller",
+        origin: "mock",
+        mutable: true,
+      })),
+    });
+
+    if (method === "GET" && pathname === "/api/v1/mcp/servers") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(makeEnvelope(mcpServerListPayload()));
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/v1/mcp/servers") {
+      const body = (parsedBody ?? {}) as Record<string, unknown>;
+      const name = typeof body.name === "string" ? body.name : "";
+      const { name: _ignored, ...config } = body;
+      if (name) mcpServers.set(name, config);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(makeEnvelope(mcpServerListPayload()));
+      return;
+    }
+
+    const mcpMatch = /^\/api\/v1\/mcp\/servers\/([^/]+)$/.exec(pathname);
+    if (mcpMatch) {
+      const name = decodeURIComponent(mcpMatch[1]!);
+      if (method === "PUT") {
+        mcpServers.set(name, (parsedBody ?? {}) as Record<string, unknown>);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(makeEnvelope(mcpServerListPayload()));
+        return;
+      }
+      if (method === "DELETE") {
+        mcpServers.delete(name);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(makeEnvelope(mcpServerListPayload()));
+        return;
+      }
     }
 
     if (method === "POST" && pathname === "/api/v1/sessions") {
@@ -1318,6 +1364,7 @@ async function startMockKapServer(workspaceCwd: string): Promise<MockKapServer> 
     wsCommands,
     receivedPongs,
     sessions,
+    mcpServers,
     broadcastToSession,
     close: async () => {
       for (const client of wss.clients) {
@@ -2343,4 +2390,148 @@ describe("KimiAdapterV2 & KimiDriver", () => {
       assert.strictEqual(fetchPres.results?.[0]?.url, "https://kimi.moonshot.cn");
     }
   });
+
+  it.effect(
+    "injects thread-isolated N1 MCP servers with per-thread credentials and cleans up on close",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const workspaceCwd = yield* fs.makeTempDirectoryScoped({ prefix: "kimi-mcp-iso-" });
+        const mock = yield* Effect.acquireRelease(
+          Effect.promise(() => startMockKapServer(workspaceCwd)),
+          (srv) => Effect.promise(() => srv.close()),
+        );
+
+        const settings = yield* decodeKimiSettings({
+          enabled: true,
+          serverUrl: mock.origin,
+          serverToken: mock.token,
+        });
+        const adapter = yield* makeKimiAdapterV2({
+          instanceId: INSTANCE_ID,
+          settings,
+          environment: {},
+        });
+
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const threadA = ThreadId.make("thread-kimi-lead-a");
+        const threadB = ThreadId.make("thread-kimi-lead-b");
+        const expectedNameA = kimiN1McpServerName(threadA);
+        const expectedNameB = kimiN1McpServerName(threadB);
+        assert.notStrictEqual(expectedNameA, expectedNameB);
+        assert.isFalse(expectedNameA.includes("_"));
+        assert.isFalse(expectedNameB.includes("_"));
+
+        yield* mcpSessions.set({
+          environmentId: "env-local" as never,
+          threadId: threadA,
+          providerSessionId: "prov-sess-a",
+          providerInstanceId: INSTANCE_ID,
+          endpoint: "http://127.0.0.1:4321/mcp/thread-a",
+          authorizationHeader: "Bearer token-thread-a",
+          browserToolsAvailable: false,
+        });
+        yield* mcpSessions.set({
+          environmentId: "env-local" as never,
+          threadId: threadB,
+          providerSessionId: "prov-sess-b",
+          providerInstanceId: INSTANCE_ID,
+          endpoint: "http://127.0.0.1:4321/mcp/thread-b",
+          authorizationHeader: "Bearer token-thread-b",
+          browserToolsAvailable: false,
+        });
+
+        const scopeA = yield* Scope.make();
+        const scopeB = yield* Scope.make();
+        const now = yield* DateTime.now;
+        const selection = {
+          instanceId: INSTANCE_ID,
+          model: "kimi-code/k3.1-pro",
+        };
+        const runtimePolicy = {
+          cwd: workspaceCwd,
+          runtimeMode: "auto" as const,
+          interactionMode: "default" as const,
+        };
+
+        const sessionA = yield* adapter
+          .openSession({
+            providerSessionId: ProviderSessionId.make("prov-sess-a"),
+            threadId: threadA,
+            modelSelection: selection,
+            runtimePolicy,
+          })
+          .pipe(Effect.provideService(Scope.Scope, scopeA));
+        const providerThreadA = yield* sessionA.ensureThread({
+          threadId: threadA,
+          modelSelection: selection,
+          runtimePolicy,
+        });
+
+        const sessionB = yield* adapter
+          .openSession({
+            providerSessionId: ProviderSessionId.make("prov-sess-b"),
+            threadId: threadB,
+            modelSelection: selection,
+            runtimePolicy,
+          })
+          .pipe(Effect.provideService(Scope.Scope, scopeB));
+        yield* sessionB.ensureThread({
+          threadId: threadB,
+          modelSelection: selection,
+          runtimePolicy,
+        });
+
+        // Both threads must have distinct registered MCP server entries with isolated credentials.
+        assert.deepStrictEqual(mock.mcpServers.get(expectedNameA), {
+          transport: "http",
+          url: "http://127.0.0.1:4321/mcp/thread-a",
+          headers: { Authorization: "Bearer token-thread-a" },
+          enabled: true,
+        });
+        assert.deepStrictEqual(mock.mcpServers.get(expectedNameB), {
+          transport: "http",
+          url: "http://127.0.0.1:4321/mcp/thread-b",
+          headers: { Authorization: "Bearer token-thread-b" },
+          enabled: true,
+        });
+
+        // Verify startTurn injects N1 orchestration instructions when MCP is active.
+        yield* sessionA.startTurn({
+          threadId: threadA,
+          appThread: { ...makeTestAppThread(now), id: threadA },
+          providerThread: providerThreadA,
+          runId: RunId.make("run-mcp-a"),
+          runOrdinal: 1,
+          attemptId: RunAttemptId.make("attempt-mcp-a"),
+          rootNodeId: NodeId.make("node-mcp-a"),
+          providerTurnOrdinal: 1,
+          modelSelection: selection,
+          runtimePolicy,
+          message: {
+            messageId: MessageId.make("msg-mcp-a"),
+            text: "Coordinate work",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        const promptReq = mock.requests.find(
+          (req) => req.method === "POST" && req.path.endsWith("/prompts"),
+        );
+        const promptText = extractPromptText(
+          (promptReq?.body as { content?: unknown } | undefined)?.content,
+        );
+        assert.include(promptText, "N1 Code");
+
+        // Closing sessionA deletes only threadA's MCP server; threadB stays untouched.
+        yield* Scope.close(scopeA, Exit.void);
+        assert.isUndefined(mock.mcpServers.get(expectedNameA));
+        assert.isDefined(mock.mcpServers.get(expectedNameB));
+
+        // Closing sessionB deletes threadB's MCP server as well.
+        yield* Scope.close(scopeB, Exit.void);
+        assert.isUndefined(mock.mcpServers.get(expectedNameB));
+      }).pipe(Effect.provide(testLayer)),
+  );
 });

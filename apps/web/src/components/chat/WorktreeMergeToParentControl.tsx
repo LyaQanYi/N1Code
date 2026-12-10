@@ -74,6 +74,12 @@ export function WorktreeMergeToParentControl(props: {
           : gt`Squash Merge`;
   const primaryKey = `${preferredStrategy}:${preferredCleanup ? "clean" : "keep"}`;
 
+  const isResultError = lastResult !== null && lastResult.errorCode !== null;
+  const isResultSuccess =
+    lastResult !== null &&
+    lastResult.errorCode === null &&
+    (lastResult.merged || lastResult.strategy === "diff_only");
+
   return (
     <div
       data-n1-worktree-merge-control
@@ -152,22 +158,40 @@ export function WorktreeMergeToParentControl(props: {
       {lastResult ? (
         <div
           className={
-            lastResult.merged
-              ? "flex items-start gap-1.5 rounded bg-primary/10 p-1.5 text-primary"
-              : "flex items-start gap-1.5 rounded bg-destructive/10 p-1.5 text-destructive"
+            isResultError
+              ? "flex flex-col gap-1.5 rounded bg-destructive/10 p-1.5 text-destructive"
+              : isResultSuccess
+                ? "flex flex-col gap-1.5 rounded bg-primary/10 p-1.5 text-primary"
+                : "flex flex-col gap-1.5 rounded bg-muted/60 p-1.5 text-foreground"
           }
         >
-          {lastResult.merged ? (
-            <CheckCircle2Icon className="mt-0.5 size-3.5 shrink-0" />
-          ) : (
-            <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
-          )}
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <p className="break-words">{lastResult.message}</p>
-            {lastResult.conflictFiles.length > 0 ? (
-              <p className="font-mono text-2xs opacity-85">{lastResult.conflictFiles.join(", ")}</p>
-            ) : null}
+          <div className="flex items-start gap-1.5">
+            {isResultError ? (
+              <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
+            ) : (
+              <CheckCircle2Icon className="mt-0.5 size-3.5 shrink-0" />
+            )}
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="break-words">{lastResult.message}</p>
+              {lastResult.changedFiles.length > 0 ? (
+                <p className="font-mono text-2xs opacity-85">
+                  {lastResult.diffTruncated
+                    ? gt`${lastResult.changedFiles.length} file(s) · +${lastResult.insertions} -${lastResult.deletions} (truncated)`
+                    : gt`${lastResult.changedFiles.length} file(s) · +${lastResult.insertions} -${lastResult.deletions}`}
+                </p>
+              ) : null}
+              {lastResult.conflictFiles.length > 0 ? (
+                <p className="font-mono text-2xs opacity-85">
+                  {lastResult.conflictFiles.join(", ")}
+                </p>
+              ) : null}
+            </div>
           </div>
+          {lastResult.diff ? (
+            <pre className="max-h-56 overflow-auto rounded border border-border/60 bg-background/90 p-1.5 font-mono text-2xs whitespace-pre text-foreground">
+              {lastResult.diff}
+            </pre>
+          ) : null}
         </div>
       ) : null}
     </div>

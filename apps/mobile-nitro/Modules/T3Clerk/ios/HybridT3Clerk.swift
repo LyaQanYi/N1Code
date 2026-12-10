@@ -12,6 +12,9 @@ final class HybridT3Clerk: HybridT3ClerkSpec {
 
   func configure(publishableKey: String) throws -> any Promise<Void> {
     return .async { @MainActor in
+      guard !publishableKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        return
+      }
       if !Self.configured {
         Clerk.configure(publishableKey: publishableKey)
         Self.configured = true

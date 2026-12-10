@@ -4,6 +4,7 @@ import {
   type EnvironmentId,
   McpCapabilityUnavailableError,
   type OrchestrationMode,
+  resolveOrchestrationMode,
   OrchestratorMcpFailure,
   PreviewAutomationUnavailableError,
   type ProviderInstanceId,
@@ -275,7 +276,7 @@ export const hiddenInSoloMode = (): boolean => {
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   if (scope === undefined) return true;
   if (scope.thread === undefined) return false;
-  return scope.thread.orchestrationMode !== "solo";
+  return resolveOrchestrationMode(scope.thread.orchestrationMode) === "orchestrate";
 };
 
 /** `McpSchema.EnabledWhen` for tools that act on the thread's forge, hidden where it has none. */

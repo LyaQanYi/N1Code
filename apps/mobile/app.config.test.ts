@@ -35,5 +35,8 @@ it.each([
     expect(config.scheme).toBe(scheme);
     expect(config.ios?.bundleIdentifier).toBe(identifier);
     expect(config.android?.package).toBe(identifier);
+    expect(config.updates?.enabled).toBe(false);
+    expect(config.updates?.url).toBeUndefined();
+    expect(config.ios?.associatedDomains).toBeUndefined();
   },
 );

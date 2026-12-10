@@ -60,7 +60,11 @@ import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@n1code/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@n1code/client-runtime/state/thread-repositories";
 import { visibleThreadPullRequests } from "@n1code/shared/threadPullRequests";
-import { type OrchestrationMode, type UsageLimitSourceSnapshots } from "@n1code/contracts";
+import {
+  resolveOrchestrationMode,
+  type OrchestrationMode,
+  type UsageLimitSourceSnapshots,
+} from "@n1code/contracts";
 import { useOrchestrationPreferences } from "../orchestrationPreferences";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
@@ -3356,8 +3360,9 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
-  const activeOrchestrationMode: OrchestrationMode =
-    serverThread?.orchestrationMode ?? draftOrchestrationMode;
+  const activeOrchestrationMode: OrchestrationMode = serverThread
+    ? resolveOrchestrationMode(serverThread.orchestrationMode)
+    : draftOrchestrationMode;
   const showOrchestrationModeToggle = activeThread?.lineage.relationshipToParent !== "subagent";
   const handleOrchestrationModeChangeStable = useStableCallback((mode: OrchestrationMode) => {
     updateOrchestrationPreferences({ defaultMode: mode });

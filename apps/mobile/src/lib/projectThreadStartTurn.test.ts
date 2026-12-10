@@ -84,4 +84,29 @@ describe("project thread title", () => {
       repositories: [{ path: "/workspace/api" }],
     });
   });
+
+  it("propagates orchestrationMode to both startTurn and bootstrap.createThread", () => {
+    const input = buildProjectThreadStartTurnInput({
+      projectId: ProjectId.make("project"),
+      projectCwd: "/workspace",
+      threadId: "thread-solo",
+      commandId: "command-solo",
+      messageId: "message-solo",
+      createdAt: "2026-09-04T00:00:00Z",
+      text: "Run solo",
+      uploadedAttachments: [],
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6-sol" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      orchestrationMode: "solo",
+      workspaceMode: "local",
+      branch: null,
+      worktreePath: null,
+      startFromOrigin: false,
+      worktreeBranchName: "unused",
+    });
+
+    expect(input.orchestrationMode).toBe("solo");
+    expect(input.bootstrap.createThread.orchestrationMode).toBe("solo");
+  });
 });

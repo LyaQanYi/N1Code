@@ -3,6 +3,7 @@ import { managedRuntimeModeDenial } from "@n1code/client-runtime/contract-labels
 import { deriveThreadTitleSeed } from "@n1code/client-runtime/operations";
 import {
   CommandId,
+  DEFAULT_ORCHESTRATION_MODE,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
@@ -254,6 +255,7 @@ export async function startNewChat(input: {
     modelSelection,
     runtimeMode,
     interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+    orchestrationMode: settings.orchestrationMode ?? DEFAULT_ORCHESTRATION_MODE,
     projectId: project.id,
     projectTitle: project.title,
     projectCwd: project.workspaceRoot,

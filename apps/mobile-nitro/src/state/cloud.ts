@@ -26,7 +26,11 @@ import {
   setPushRegistrationSession,
   unregisterPushDevice,
 } from "../features/notifications/pushRegistration.ts";
-import { CLERK_PUBLISHABLE_KEY, CLERK_RELAY_JWT_TEMPLATE } from "../cloud/config.ts";
+import {
+  CLERK_PUBLISHABLE_KEY,
+  CLERK_RELAY_JWT_TEMPLATE,
+  CLOUD_AUTH_ENABLED,
+} from "../cloud/config.ts";
 import { connectionAtomRuntime, relayAtomRuntime } from "../connection/runtime.ts";
 import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { markStartupPhase } from "../platform/startupTrace.ts";
@@ -137,8 +141,13 @@ function restoreClerkSession(): Promise<void> {
     .finally(() => markStartupPhase("Clerk restore finished"));
 }
 
-/** Configures Clerk and restores a stored session. Call once at app start; later calls share it. */
+/** Configures Clerk and restores a stored session. Disabled in pure-local N1 Code builds. */
 export function startCloudAccount(): Promise<void> {
+  if (!CLOUD_AUTH_ENABLED || !CLERK_PUBLISHABLE_KEY) {
+    deactivate();
+    appAtomRegistry.set(cloudAccountLoadedAtom, true);
+    return Promise.resolve();
+  }
   ensureRetryOnActive();
   started ??= restoreClerkSession()
     .then(() => {
@@ -153,14 +162,15 @@ export function startCloudAccount(): Promise<void> {
 }
 
 /**
- * Presents the T3 Account sheet (Clerk's sign-in, then its profile with `connectPage` as the
- * "T3 Connect" page). Signing out from the profile drops this device's relay state too.
- * `onAccountSignedIn` runs once the sheet closes on an account that signed in while it was open.
+ * Presents the cloud account sheet when configured. No-op in pure-local N1 Code builds.
  */
 export async function presentCloudAccount(
   connectPage: ViewController,
   onAccountSignedIn?: (accountId: string) => void,
 ): Promise<void> {
+  if (!CLOUD_AUTH_ENABLED || !CLERK_PUBLISHABLE_KEY) {
+    return;
+  }
   await startCloudAccount();
   const before = appAtomRegistry.get(cloudAccountAtom)?.userId ?? null;
   nativeClerk().presentAccount(

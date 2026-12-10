@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { cliArchiveTarCommand, newestCliReleaseVersion, parseChecksums } from "./cliRelease.ts";
+import {
+  CLI_RELEASES_PAGE_URL,
+  cliArchiveFileName,
+  cliArchiveTarCommand,
+  cliReleaseDownloadBaseUrl,
+  matchesCliRuntimeVersionOutput,
+  newestCliReleaseVersion,
+  parseChecksums,
+} from "./cliRelease.ts";
 
 describe("cliRelease", () => {
   it("parses sha256sum output including binary-mode markers", () => {
@@ -41,5 +49,17 @@ describe("cliRelease", () => {
     expect(newestCliReleaseVersion(releases, "nightly")).toBe("1.2.4-nightly.20260912.7");
     expect(newestCliReleaseVersion(releases, "stable")).toBe("1.2.3");
     expect(newestCliReleaseVersion([{ tag_name: "v1.2.3" }], "preview")).toBeUndefined();
+  });
+
+  it("uses LyaQanYi/N1Code release URLs, n1 archive names, and rejects upstream t3 runtime identity", () => {
+    expect(CLI_RELEASES_PAGE_URL).toBe("https://github.com/LyaQanYi/N1Code/releases");
+    expect(cliReleaseDownloadBaseUrl("0.1.0")).toBe(
+      "https://github.com/LyaQanYi/N1Code/releases/download/v0.1.0",
+    );
+    expect(cliArchiveFileName("0.1.0", "linux-x64")).toBe("n1-0.1.0-linux-x64.tar.gz");
+    expect(cliArchiveFileName("0.1.0", "win32-x64")).toBe("n1-0.1.0-win32-x64.zip");
+    expect(matchesCliRuntimeVersionOutput("n1 v0.1.0\n", "0.1.0")).toBe(true);
+    expect(matchesCliRuntimeVersionOutput("t3 v0.1.0\n", "0.1.0")).toBe(false);
+    expect(matchesCliRuntimeVersionOutput("n1 v0.1.1\n", "0.1.0")).toBe(false);
   });
 });

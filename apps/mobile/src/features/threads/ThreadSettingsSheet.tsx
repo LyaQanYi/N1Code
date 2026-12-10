@@ -6,7 +6,11 @@ import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native"
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@n1code/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProviderInstanceId,
+  resolveOrchestrationMode,
+} from "@n1code/contracts";
 import {
   modelPreferencesMigrationPatch,
   resolveModelPreferences,
@@ -14,6 +18,7 @@ import {
 import type {
   EnvironmentId,
   ModelSelection,
+  OrchestrationMode,
   ProjectId,
   ProviderOptionDescriptor,
   ProviderOptionSelection,
@@ -95,6 +100,7 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
 import { threadAllowsProviderSwitch } from "../../state/thread-provider-switching";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { threadEnvironment } from "../../state/threads";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useNewTaskFlow } from "./new-task-flow-provider";
@@ -284,7 +290,8 @@ function SwitchRow(props: {
 
 type ThreadSettingsSubmenuPage =
   | { readonly kind: "descriptor"; readonly id: string }
-  | { readonly kind: "runtime" };
+  | { readonly kind: "runtime" }
+  | { readonly kind: "orchestration" };
 
 type ThreadSettingsSessionProps = {
   readonly environmentId: EnvironmentId | null;
@@ -303,6 +310,8 @@ type ThreadSettingsSessionProps = {
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly runtimeMode: RuntimeMode;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  readonly orchestrationMode?: OrchestrationMode;
+  readonly onUpdateOrchestrationMode?: (mode: OrchestrationMode) => void;
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -326,6 +335,8 @@ type ThreadSettingsSessionValue = {
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  readonly orchestrationMode?: OrchestrationMode;
+  readonly onUpdateOrchestrationMode?: (mode: OrchestrationMode) => void;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
   readonly displayedModelSelection: ModelSelection | null;
@@ -660,6 +671,12 @@ function ThreadSettingsSessionProvider(
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
+    ...(props.orchestrationMode !== undefined
+      ? { orchestrationMode: props.orchestrationMode }
+      : {}),
+    ...(props.onUpdateOrchestrationMode !== undefined
+      ? { onUpdateOrchestrationMode: props.onUpdateOrchestrationMode }
+      : {}),
     displayedDescriptors,
     promptTraits,
     displayedModelSelection: pendingModel?.selection ?? props.selectedModel,
@@ -1110,7 +1127,7 @@ function ThreadSettingsOptionsItem(props: {
         })}
         <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
           <DisclosureRow
-            isLast
+            isLast={session.onUpdateOrchestrationMode === undefined}
             label={gt({ context: "agent permission mode setting" })`Runtime`}
             value={(() => {
               const label = session.runtimeModeChoices.find(
@@ -1121,6 +1138,20 @@ function ThreadSettingsOptionsItem(props: {
             onPress={() => props.onOpenSubmenu({ kind: "runtime" })}
           />
         </Animated.View>
+        {session.onUpdateOrchestrationMode !== undefined ? (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <DisclosureRow
+              isLast
+              label={gt({ context: "thread orchestration mode setting" })`Orchestration`}
+              value={
+                resolveOrchestrationMode(session.orchestrationMode) === "solo"
+                  ? gt({ context: "orchestration mode option" })`Solo`
+                  : gt({ context: "orchestration mode option" })`Orchestrate`
+              }
+              onPress={() => props.onOpenSubmenu({ kind: "orchestration" })}
+            />
+          </Animated.View>
+        ) : null}
       </Animated.View>
 
       <Text className="px-5 pb-2 pt-7 text-sm font-t3-medium text-foreground-muted">
@@ -1317,41 +1348,69 @@ function ThreadSettingsChoiceContent(props: {
             },
           })),
         }
-      : activeDescriptor?.type === "select"
+      : props.submenu.kind === "orchestration"
         ? {
-            rows: selectableChoices(activeDescriptor).map((choice) => ({
-              id: choice.id,
+            rows: (
+              [
+                {
+                  mode: "orchestrate" as const,
+                  label: gt({ context: "orchestration mode option" })`Orchestrate`,
+                  description: gt`Lead thread can delegate tasks to subagents and merge worktrees.`,
+                },
+                {
+                  mode: "solo" as const,
+                  label: gt({ context: "orchestration mode option" })`Solo`,
+                  description: gt`Single-agent mode with delegation tools disabled.`,
+                },
+              ] as const
+            ).map((choice) => ({
+              id: choice.mode,
               label: choice.label,
               description: choice.description,
               disabled: false,
-              selected:
-                choice.id ===
-                (session.promptTraits.ultrathinkPromptControlled &&
-                activeDescriptor.id === session.promptTraits.primarySelectDescriptor?.id
-                  ? "ultrathink"
-                  : getProviderOptionCurrentValue(
-                      activeDescriptor,
-                      session.displayedModelSelection,
-                      session.reportedModelSelection,
-                    )),
+              selected: choice.mode === resolveOrchestrationMode(session.orchestrationMode),
               onPress: () => {
                 void Haptics.selectionAsync();
-                if (
-                  session.promptTraits.ultrathinkInBodyText &&
-                  activeDescriptor.id === session.promptTraits.primarySelectDescriptor?.id
-                ) {
-                  Dialog.alert(
-                    gt`Reasoning controlled by prompt`,
-                    gt`Your prompt contains "ultrathink" in the text. Remove it to change this option.`,
-                  );
-                  return;
-                }
-                session.applyOptionChange(activeDescriptor.id, choice.id);
+                session.onUpdateOrchestrationMode?.(choice.mode);
                 props.onSelected();
               },
             })),
           }
-        : null;
+        : activeDescriptor?.type === "select"
+          ? {
+              rows: selectableChoices(activeDescriptor).map((choice) => ({
+                id: choice.id,
+                label: choice.label,
+                description: choice.description,
+                disabled: false,
+                selected:
+                  choice.id ===
+                  (session.promptTraits.ultrathinkPromptControlled &&
+                  activeDescriptor.id === session.promptTraits.primarySelectDescriptor?.id
+                    ? "ultrathink"
+                    : getProviderOptionCurrentValue(
+                        activeDescriptor,
+                        session.displayedModelSelection,
+                        session.reportedModelSelection,
+                      )),
+                onPress: () => {
+                  void Haptics.selectionAsync();
+                  if (
+                    session.promptTraits.ultrathinkInBodyText &&
+                    activeDescriptor.id === session.promptTraits.primarySelectDescriptor?.id
+                  ) {
+                    Dialog.alert(
+                      gt`Reasoning controlled by prompt`,
+                      gt`Your prompt contains "ultrathink" in the text. Remove it to change this option.`,
+                    );
+                    return;
+                  }
+                  session.applyOptionChange(activeDescriptor.id, choice.id);
+                  props.onSelected();
+                },
+              })),
+            }
+          : null;
 
   if (!submenuContent) {
     return <View className="flex-1 bg-sheet" />;
@@ -1503,9 +1562,11 @@ function ThreadSettingsModelsScreen() {
             const title =
               submenu.kind === "runtime"
                 ? gt({ context: "agent permission mode setting" })`Runtime`
-                : (session.displayedDescriptors.find(
-                    (descriptor) => descriptor.type === "select" && descriptor.id === submenu.id,
-                  )?.label ?? gt`Option`);
+                : submenu.kind === "orchestration"
+                  ? gt({ context: "thread orchestration mode setting" })`Orchestration`
+                  : (session.displayedDescriptors.find(
+                      (descriptor) => descriptor.type === "select" && descriptor.id === submenu.id,
+                    )?.label ?? gt`Option`);
             navigation.navigate("ThreadSettingsChoice", { ...submenu, title });
           }}
         />
@@ -1587,6 +1648,9 @@ export function ExistingThreadSettingsRouteScreen({
   const draftSettings = useComposerDraftSettings(draftKey);
   const threadDraftSettings = useComposerDraftSettings(threadKey);
   const prompt = useComposerDraft(draftKey).text;
+  const setThreadOrchestrationMode = useAtomCommand(threadEnvironment.setOrchestrationMode, {
+    label: "orchestration mode",
+  });
 
   if (!selectedThread) {
     return <View className="flex-1 bg-sheet" />;
@@ -1649,6 +1713,26 @@ export function ExistingThreadSettingsRouteScreen({
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
+      {...(selectedThread.lineage.relationshipToParent !== "subagent"
+        ? {
+            orchestrationMode: resolveOrchestrationMode(selectedThread.orchestrationMode),
+            onUpdateOrchestrationMode: (orchestrationMode: OrchestrationMode) => {
+              if (
+                orchestrationMode === resolveOrchestrationMode(selectedThread.orchestrationMode)
+              ) {
+                return;
+              }
+              void setThreadOrchestrationMode({
+                environmentId: selectedThread.environmentId,
+                input: {
+                  threadId: selectedThread.id,
+                  orchestrationMode,
+                  createdAt: new Date().toISOString(),
+                },
+              });
+            },
+          }
+        : {})}
       onClose={() => navigation.goBack()}
     />
   );
@@ -1679,6 +1763,8 @@ export function NewTaskThreadSettingsRouteScreen() {
       onUpdateOptionSelections={flow.setSelectedModelOptions}
       runtimeMode={flow.runtimeMode}
       onUpdateRuntimeMode={flow.setRuntimeMode}
+      orchestrationMode={flow.orchestrationMode}
+      onUpdateOrchestrationMode={flow.setOrchestrationMode}
       onClose={() => navigation.goBack()}
     />
   );

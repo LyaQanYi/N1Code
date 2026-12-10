@@ -180,9 +180,12 @@ describe("WorktreeCollectMergeService", () => {
 
   it.effect("serializes concurrent worktree merges into the same repository", () =>
     Effect.gen(function* () {
-      const { root, repoDir, wtDir: wt1, branchName: b1 } = yield* Effect.promise(() =>
-        createRepoWithWorktree("worker/a"),
-      );
+      const {
+        root,
+        repoDir,
+        wtDir: wt1,
+        branchName: b1,
+      } = yield* Effect.promise(() => createRepoWithWorktree("worker/a"));
       const wt2 = NodePath.join(root, "wt-worker-b");
       git(repoDir, ["worktree", "add", "-b", "worker/b", wt2, "main"]);
 
@@ -216,6 +219,94 @@ describe("WorktreeCollectMergeService", () => {
         yield* Effect.promise(() => NodeFSP.readFile(NodePath.join(repoDir, "b.txt"), "utf8")),
       ).toBe("beta\n");
       expect(git(repoDir, ["status", "--porcelain"])).toBe("");
+    }),
+  );
+
+  it.effect("returns GIT_ERROR and does not clean up when childBranch does not exist", () =>
+    Effect.gen(function* () {
+      const { repoDir, wtDir } = yield* Effect.promise(() => createRepoWithWorktree());
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(NodePath.join(wtDir, "unsaved.txt"), "keep me\n"),
+      );
+
+      const result = yield* collectAndMergeWorktree({
+        parentCwd: repoDir,
+        childWorktreePath: wtDir,
+        childBranch: "worker/nonexistent-branch",
+        strategy: "squash",
+        cleanupWorktree: true,
+      });
+
+      expect(result.merged).toBe(false);
+      expect(result.errorCode).toBe("GIT_ERROR");
+      expect(result.worktreeCleaned).toBe(false);
+      const stillExists = yield* Effect.promise(() =>
+        NodeFSP.readFile(NodePath.join(wtDir, "unsaved.txt"), "utf8"),
+      );
+      expect(stillExists).toBe("keep me\n");
+    }),
+  );
+
+  it.effect("respects repository pre-commit hooks on squash merge instead of bypassing them", () =>
+    Effect.gen(function* () {
+      const { repoDir, wtDir, branchName } = yield* Effect.promise(() => createRepoWithWorktree());
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(NodePath.join(wtDir, "checked.ts"), "export const ok = true;\n"),
+      );
+      git(wtDir, ["add", "-A"]);
+      git(wtDir, ["commit", "-m", "worker commit"]);
+
+      const hookPath = NodePath.join(repoDir, ".git", "hooks", "pre-commit");
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(
+          hookPath,
+          "#!/bin/sh\necho 'pre-commit rejected by test hook' >&2\nexit 1\n",
+          { mode: 0o755 },
+        );
+      });
+
+      const result = yield* collectAndMergeWorktree({
+        parentCwd: repoDir,
+        childWorktreePath: wtDir,
+        childBranch: branchName,
+        strategy: "squash",
+        commitMessage: "feat: checked",
+        cleanupWorktree: true,
+      });
+
+      expect(result.merged).toBe(false);
+      expect(result.errorCode).toBe("GIT_ERROR");
+      expect(result.abortedCleanly).toBe(true);
+      expect(result.worktreeCleaned).toBe(false);
+      expect(result.message).toContain("pre-commit rejected by test hook");
+      expect(git(repoDir, ["status", "--porcelain"])).toBe("");
+    }),
+  );
+
+  it.effect("includes untracked text content and binary notice in diff_only preview", () =>
+    Effect.gen(function* () {
+      const { repoDir, wtDir, branchName } = yield* Effect.promise(() => createRepoWithWorktree());
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(NodePath.join(wtDir, "new-file.ts"), "const a = 1;\nconst b = 2;\n"),
+      );
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(NodePath.join(wtDir, "blob.bin"), Buffer.from([0x00, 0x01, 0x02, 0x03])),
+      );
+
+      const result = yield* collectAndMergeWorktree({
+        parentCwd: repoDir,
+        childWorktreePath: wtDir,
+        childBranch: branchName,
+        strategy: "diff_only",
+      });
+
+      expect(result.merged).toBe(false);
+      expect(result.errorCode).toBeNull();
+      expect(result.changedFiles).toContain("new-file.ts");
+      expect(result.changedFiles).toContain("blob.bin");
+      expect(result.insertions).toBe(2);
+      expect(result.diff).toContain("+const a = 1;");
+      expect(result.diff).toContain("Binary file blob.bin (4 bytes)");
     }),
   );
 });

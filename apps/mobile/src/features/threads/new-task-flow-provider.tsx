@@ -11,12 +11,14 @@ import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 import type {
   EnvironmentId,
   ModelSelection,
+  OrchestrationMode,
   ProviderOptionSelection,
   RuntimeMode,
   ServerProvider,
 } from "@n1code/contracts";
 import {
   CommandId,
+  DEFAULT_ORCHESTRATION_MODE,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   MessageId,
   repositoryGroupingKeyOf,
@@ -179,6 +181,7 @@ type NewTaskFlowContextValue = {
   readonly availableBranches: ReadonlyArray<VcsRef>;
   readonly currentCheckoutBranchName: string | null;
   readonly runtimeMode: RuntimeMode;
+  readonly orchestrationMode: OrchestrationMode;
   readonly expandedProvider: string | null;
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -233,6 +236,7 @@ type NewTaskFlowContextValue = {
   readonly setSubmitting: (value: boolean) => void;
   readonly loadBranches: () => void;
   readonly setRuntimeMode: (value: RuntimeMode) => void;
+  readonly setOrchestrationMode: (value: OrchestrationMode) => void;
   readonly setSelectedModelOptions: (
     value: ReadonlyArray<ProviderOptionSelection> | undefined,
   ) => void;
@@ -465,6 +469,8 @@ export function NewTaskFlowProvider(
     defaultRuntimeMode,
     managedPolicy,
   );
+  const orchestrationMode: OrchestrationMode =
+    selectedProjectDraft.orchestrationMode ?? DEFAULT_ORCHESTRATION_MODE;
 
   // Antigravity keeps unavailable selections so sign-out or a catalog change
   // cannot switch the user's model.
@@ -783,6 +789,12 @@ export function NewTaskFlowProvider(
     }
   };
 
+  const setOrchestrationMode = (value: OrchestrationMode) => {
+    if (selectedProjectDraftKey) {
+      updateComposerDraftSettings(selectedProjectDraftKey, { orchestrationMode: value });
+    }
+  };
+
   const worktreeCreation = (chosen: ReadonlyArray<string> | undefined) => {
     const repositories = resolveWorktreeRepositorySelection({
       choices: worktreeRepositoryChoices,
@@ -841,6 +853,7 @@ export function NewTaskFlowProvider(
         managedPolicy,
       ),
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      orchestrationMode: draft.orchestrationMode ?? DEFAULT_ORCHESTRATION_MODE,
       creation: {
         projectId: selectedProject.id,
         projectTitle: selectedProject.title,
@@ -975,6 +988,7 @@ export function NewTaskFlowProvider(
     availableBranches,
     currentCheckoutBranchName,
     runtimeMode,
+    orchestrationMode,
     expandedProvider,
     environments,
     selectedProject,
@@ -1015,6 +1029,7 @@ export function NewTaskFlowProvider(
     },
     loadBranches,
     setRuntimeMode,
+    setOrchestrationMode,
     setSelectedModelOptions,
     setExpandedProvider: (value: string | null) => updateFlow({ expandedProvider: value }),
   } satisfies NewTaskFlowContextValue;

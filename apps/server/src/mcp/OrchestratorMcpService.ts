@@ -58,6 +58,7 @@ import {
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
   ProviderRequestKind,
+  resolveOrchestrationMode,
   type RuntimeMode,
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
@@ -3064,7 +3065,7 @@ const make = Effect.gen(function* () {
       };
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
-      if (callerScope.thread?.orchestrationMode === "solo") {
+      if (resolveOrchestrationMode(callerScope.thread?.orchestrationMode) === "solo") {
         return yield* failure(
           "invalid_request",
           "Multi-CLI delegation is disabled while this thread is in Solo mode. Switch the thread to Orchestrate mode to delegate tasks.",
@@ -3089,7 +3090,7 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-      if (parent.thread.orchestrationMode === "solo") {
+      if (resolveOrchestrationMode(parent.thread.orchestrationMode) === "solo") {
         return yield* failure(
           "invalid_request",
           "Multi-CLI delegation is disabled while this thread is in Solo mode. Switch the thread to Orchestrate mode to delegate tasks.",
@@ -3510,14 +3511,14 @@ const make = Effect.gen(function* () {
     }),
     createThreads: Effect.fn("OrchestratorMcpService.createThreads")(
       function* (callerScope, input) {
-        if (callerScope.thread?.orchestrationMode === "solo") {
+        if (resolveOrchestrationMode(callerScope.thread?.orchestrationMode) === "solo") {
           return yield* failure(
             "invalid_request",
             "Thread orchestration is disabled while this thread is in Solo mode. Switch the thread to Orchestrate mode to spawn threads.",
           );
         }
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
-        if (parent.thread.orchestrationMode === "solo") {
+        if (resolveOrchestrationMode(parent.thread.orchestrationMode) === "solo") {
           return yield* failure(
             "invalid_request",
             "Thread orchestration is disabled while this thread is in Solo mode. Switch the thread to Orchestrate mode to spawn threads.",
@@ -4188,14 +4189,14 @@ const make = Effect.gen(function* () {
     }),
     collectAndMerge: Effect.fn("OrchestratorMcpService.collectAndMerge")(
       function* (callerScope, input) {
-        if (callerScope.thread?.orchestrationMode === "solo") {
+        if (resolveOrchestrationMode(callerScope.thread?.orchestrationMode) === "solo") {
           return yield* failure(
             "invalid_request",
             "Worktree collection and merge is disabled while this thread is in Solo mode. Switch the thread to Orchestrate mode.",
           );
         }
         const { parent } = yield* loadThreadCaller(callerScope, "collect_and_merge");
-        if (parent.thread.orchestrationMode === "solo") {
+        if (resolveOrchestrationMode(parent.thread.orchestrationMode) === "solo") {
           return yield* failure(
             "invalid_request",
             "Worktree collection and merge is disabled while this thread is in Solo mode. Switch the thread to Orchestrate mode.",
@@ -4229,6 +4230,16 @@ const make = Effect.gen(function* () {
             `Child thread ${input.childThreadId} does not have an isolated Git worktree.`,
           );
         }
+        const resolvedStrategy = input.strategy ?? "diff_only";
+        if (
+          childShell.activeRunId !== null &&
+          (resolvedStrategy !== "diff_only" || input.cleanupWorktree === true)
+        ) {
+          return yield* failure(
+            "invalid_request",
+            `Child thread ${input.childThreadId} still has an active run (${childShell.activeRunId}). Wait for it to finish or interrupt it before merging or cleaning up its worktree.`,
+          );
+        }
         const parentCwd = yield* parentWorkspaceCwd(parent);
         if (parentCwd === undefined) {
           return yield* failure(
@@ -4240,7 +4251,7 @@ const make = Effect.gen(function* () {
           parentCwd,
           childWorktreePath: childShell.worktreePath,
           childBranch: childShell.branch,
-          strategy: input.strategy ?? "diff_only",
+          strategy: resolvedStrategy,
           ...(input.commitMessage === undefined ? {} : { commitMessage: input.commitMessage }),
           ...(input.cleanupWorktree === undefined
             ? {}

@@ -14,7 +14,7 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@n1code/shared/orchestrationV2ThreadError";
-import { threadIssueKeysEqual } from "@n1code/contracts";
+import { resolveOrchestrationMode, threadIssueKeysEqual } from "@n1code/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@n1code/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -4353,9 +4353,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       modelSelection: command.modelSelection,
       runtimeMode: command.runtimeMode,
       interactionMode: command.interactionMode,
-      ...(command.orchestrationMode === undefined
-        ? {}
-        : { orchestrationMode: command.orchestrationMode }),
+      orchestrationMode: resolveOrchestrationMode(command.orchestrationMode),
       branch: command.branch,
       worktreePath: command.worktreePath,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),

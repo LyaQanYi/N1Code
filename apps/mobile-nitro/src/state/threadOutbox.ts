@@ -16,6 +16,7 @@ import {
   MessageId,
   ModelSelection,
   OrchestrationMessageContext,
+  OrchestrationMode,
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -70,6 +71,7 @@ const QueuedNewChat = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  orchestrationMode: Schema.optional(OrchestrationMode),
   projectId: ProjectId,
   projectTitle: Schema.String,
   projectCwd: Schema.String,
@@ -300,6 +302,9 @@ async function deliver(chat: QueuedNewChat) {
           titleSeed: chat.title,
           runtimeMode: chat.runtimeMode,
           interactionMode: chat.interactionMode,
+          ...(chat.orchestrationMode !== undefined
+            ? { orchestrationMode: chat.orchestrationMode }
+            : {}),
           bootstrap: {
             createThread: {
               projectId: chat.projectId,
@@ -307,6 +312,9 @@ async function deliver(chat: QueuedNewChat) {
               modelSelection: chat.modelSelection,
               runtimeMode: chat.runtimeMode,
               interactionMode: chat.interactionMode,
+              ...(chat.orchestrationMode !== undefined
+                ? { orchestrationMode: chat.orchestrationMode }
+                : {}),
               branch: workspace.branch,
               worktreePath: workspace.worktreePath,
               createdAt: chat.createdAt,

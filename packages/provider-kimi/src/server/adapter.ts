@@ -23,6 +23,7 @@ import {
   type ProviderTurnId,
   type RuntimeRequestId,
   type ServerProviderModel,
+  type ThreadId,
 } from "@n1code/contracts";
 import {
   ProviderAdapterDriverCreateError,
@@ -42,6 +43,7 @@ import * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
 import { mergeProviderInstanceEnvironment } from "@n1code/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@n1code/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
+import { t3OrchestrationSystemPrompt } from "@n1code/provider-core/server/orchestrationInstructions";
 import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
 import * as ProviderAdapter from "@n1code/provider-core/server/ProviderAdapter";
 import type * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
@@ -109,6 +111,7 @@ import {
   type KimiAgentState,
   type KimiApprovalInteraction,
   type KimiInteraction,
+  type KimiMcpServerConfig,
   type KimiMessageContentInput,
   type KimiModelItem,
   type KimiPermissionMode,
@@ -131,6 +134,39 @@ import {
 } from "./serverClient.ts";
 
 export const KIMI_PROVIDER = ProviderDriverKind.make("kimi");
+
+/**
+ * Deterministic, URL- and tool-prefix-safe MCP server name isolated to a single N1 thread.
+ * Uses only lowercase alphanumeric characters and hyphens so Kimi MCP tool prefixes
+ * (`mcp__<server>__<tool>` and `<server>/<tool>`) normalize cleanly.
+ */
+export function kimiN1McpServerName(threadId: string): string {
+  const sanitized = threadId
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 20);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5;
+  for (let i = 0; i < threadId.length; i += 1) {
+    const code = threadId.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (code + i + 1), 0x01000193) >>> 0;
+  }
+  const suffix = `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+  return sanitized.length > 0 ? `n1-code-${sanitized}-${suffix}` : `n1-code-${suffix}`;
+}
+
+function kimiMcpServerVariables(
+  entries: ReadonlyArray<{ readonly name: string; readonly value: string }>,
+): Record<string, string> | undefined {
+  if (entries.length === 0) return undefined;
+  const out: Record<string, string> = {};
+  for (const entry of entries) {
+    out[entry.name] = entry.value;
+  }
+  return out;
+}
 
 const DEFAULT_KIMI_SETTINGS = Schema.decodeSync(KimiSettings)({});
 const STREAM_FLUSH_INTERVAL = Duration.millis(50);
@@ -570,8 +606,189 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
       const supportsFileUpload = Option.isSome(metaOpt)
         ? metaOpt.value.capabilities.file_upload
         : false;
+      const supportsMcp = Option.isSome(metaOpt) ? metaOpt.value.capabilities.mcp : true;
       const contextWindowBySlug = buildKimiContextWindowMap(liveModels);
       const isWindows = platform === "win32";
+
+      type RegisteredKimiMcp = {
+        readonly name: string;
+        readonly cwd: string;
+        readonly endpoint: string;
+        readonly authorizationHeader: string;
+      };
+      let registeredN1Mcp: RegisteredKimiMcp | undefined;
+      let registeredUserMcps: Array<{
+        readonly name: string;
+        readonly cwd: string;
+        readonly fingerprint: string;
+      }> = [];
+
+      const deleteKimiMcpServerBestEffort = (name: string, targetCwd: string) =>
+        serverClient.deleteMcpServer(name, targetCwd, options.requestTimeoutMs).pipe(
+          Effect.as(true),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not remove Kimi MCP server.", {
+              server: name,
+              cwd: targetCwd,
+              cause: Cause.pretty(cause),
+            }).pipe(Effect.as(false)),
+          ),
+        );
+
+      yield* Effect.addFinalizer(() =>
+        Effect.gen(function* () {
+          const n1ToDelete = registeredN1Mcp;
+          registeredN1Mcp = undefined;
+          const userToDelete = registeredUserMcps;
+          registeredUserMcps = [];
+          if (n1ToDelete !== undefined) {
+            yield* deleteKimiMcpServerBestEffort(n1ToDelete.name, n1ToDelete.cwd);
+          }
+          for (const entry of userToDelete) {
+            yield* deleteKimiMcpServerBestEffort(entry.name, entry.cwd);
+          }
+        }).pipe(Effect.ignore),
+      ).pipe(Effect.provideService(Scope.Scope, scope));
+
+      const syncMcpServersForThread = Effect.fnUntraced(function* (
+        targetThreadId: ThreadId,
+        targetCwd: string,
+      ) {
+        const liveMcpSession = yield* mcpSessions.read(targetThreadId);
+        const serverName = kimiN1McpServerName(targetThreadId);
+
+        if (liveMcpSession === undefined || !supportsMcp) {
+          if (registeredN1Mcp !== undefined) {
+            yield* deleteKimiMcpServerBestEffort(registeredN1Mcp.name, registeredN1Mcp.cwd);
+            registeredN1Mcp = undefined;
+          }
+          if (registeredUserMcps.length > 0) {
+            for (const entry of registeredUserMcps) {
+              yield* deleteKimiMcpServerBestEffort(entry.name, entry.cwd);
+            }
+            registeredUserMcps = [];
+          }
+          return {
+            mcpAvailable: false,
+            mcpSession: liveMcpSession,
+          };
+        }
+
+        if (
+          registeredN1Mcp !== undefined &&
+          (registeredN1Mcp.name !== serverName || registeredN1Mcp.cwd !== targetCwd)
+        ) {
+          yield* deleteKimiMcpServerBestEffort(registeredN1Mcp.name, registeredN1Mcp.cwd);
+          registeredN1Mcp = undefined;
+        }
+
+        let mcpAvailable = registeredN1Mcp !== undefined;
+        if (
+          registeredN1Mcp === undefined ||
+          registeredN1Mcp.endpoint !== liveMcpSession.endpoint ||
+          registeredN1Mcp.authorizationHeader !== liveMcpSession.authorizationHeader
+        ) {
+          const n1Config: KimiMcpServerConfig = {
+            transport: "http",
+            url: liveMcpSession.endpoint,
+            headers: {
+              Authorization: liveMcpSession.authorizationHeader,
+            },
+            enabled: true,
+          };
+          mcpAvailable = yield* serverClient
+            .upsertMcpServer(serverName, n1Config, targetCwd, options.requestTimeoutMs)
+            .pipe(
+              Effect.as(true),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not register N1 Code MCP server with Kimi.", {
+                  server: serverName,
+                  cwd: targetCwd,
+                  cause: Cause.pretty(cause),
+                }).pipe(Effect.as(false)),
+              ),
+            );
+          if (mcpAvailable) {
+            registeredN1Mcp = {
+              name: serverName,
+              cwd: targetCwd,
+              endpoint: liveMcpSession.endpoint,
+              authorizationHeader: liveMcpSession.authorizationHeader,
+            };
+          }
+        }
+
+        const userServers = liveMcpSession.tools?.servers ?? [];
+        const toolsFingerprint = liveMcpSession.tools?.fingerprint ?? "";
+        const wantedUserNames = new Set(
+          userServers.map(
+            (server) => `${serverName}-u-${server.name.replace(/[^a-zA-Z0-9-]/g, "-")}`,
+          ),
+        );
+        const keptUserMcps: typeof registeredUserMcps = [];
+        for (const existing of registeredUserMcps) {
+          if (existing.cwd === targetCwd && wantedUserNames.has(existing.name)) {
+            keptUserMcps.push(existing);
+          } else {
+            yield* deleteKimiMcpServerBestEffort(existing.name, existing.cwd);
+          }
+        }
+        registeredUserMcps = keptUserMcps;
+
+        for (const server of userServers) {
+          const userServerName = `${serverName}-u-${server.name.replace(/[^a-zA-Z0-9-]/g, "-")}`;
+          const existing = registeredUserMcps.find(
+            (entry) => entry.name === userServerName && entry.cwd === targetCwd,
+          );
+          if (existing !== undefined && existing.fingerprint === toolsFingerprint) {
+            continue;
+          }
+          let userConfig: KimiMcpServerConfig;
+          if (server.transport.type === "stdio") {
+            const env = kimiMcpServerVariables(server.transport.env);
+            userConfig = {
+              transport: "stdio",
+              command: server.transport.command,
+              ...(server.transport.args.length > 0 ? { args: server.transport.args } : {}),
+              ...(env !== undefined ? { env } : {}),
+              enabled: true,
+            };
+          } else {
+            const headers = kimiMcpServerVariables(server.transport.headers);
+            userConfig = {
+              transport: "http",
+              url: server.transport.url,
+              ...(headers !== undefined ? { headers } : {}),
+              enabled: true,
+            };
+          }
+          const ok = yield* serverClient
+            .upsertMcpServer(userServerName, userConfig, targetCwd, options.requestTimeoutMs)
+            .pipe(
+              Effect.as(true),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not register user MCP server with Kimi.", {
+                  server: server.name,
+                  cwd: targetCwd,
+                  cause: Cause.pretty(cause),
+                }).pipe(Effect.as(false)),
+              ),
+            );
+          if (ok) {
+            registeredUserMcps = [
+              ...registeredUserMcps.filter(
+                (entry) => !(entry.name === userServerName && entry.cwd === targetCwd),
+              ),
+              { name: userServerName, cwd: targetCwd, fingerprint: toolsFingerprint },
+            ];
+          }
+        }
+
+        return {
+          mcpAvailable,
+          mcpSession: liveMcpSession,
+        };
+      });
 
       const resolveWorkspaceId = Effect.fnUntraced(function* (targetDir: string) {
         const direct = findMatchingKimiWorkspace(initialWorkspaces, targetDir, isWindows);
@@ -2771,6 +2988,12 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
         }
         const sessionId = currentSessionId!;
 
+        const turnCwd = turnInput.runtimePolicy.cwd ?? cwd;
+        const { mcpAvailable, mcpSession: liveMcpSession } = yield* syncMcpServersForThread(
+          turnInput.threadId,
+          turnCwd,
+        );
+
         const desired = yield* syncProfileIfNeeded(
           sessionId,
           turnInput.modelSelection,
@@ -2789,14 +3012,20 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
           if (!runtimeInstructionsSent) {
             prefixBlocks.push(
               buildRuntimeInstructions({
-                agentFeedback:
-                  mcpSession !== undefined ? (turnInput.agentFeedback ?? "off") : "off",
+                agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
                 harness: "Kimi Code",
                 model: desired.requestedModel ?? appliedModel,
                 reasoningEffort: desired.thinking,
                 runtimePolicy: turnInput.runtimePolicy,
               }),
             );
+            const orchestrationInstructions = t3OrchestrationSystemPrompt(
+              mcpAvailable,
+              liveMcpSession?.capabilities?.has("device") === true,
+            );
+            if (orchestrationInstructions !== undefined && orchestrationInstructions.length > 0) {
+              prefixBlocks.push(orchestrationInstructions);
+            }
           }
           const appContextText = formatAppContextNotes(turnInput.appContext, seenAppContext);
           if (appContextText.length > 0) {
@@ -3003,6 +3232,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
               yield* attachSessionStream(sessionId);
             } else {
               const targetCwd = args.runtimePolicy.cwd ?? cwd;
+              yield* syncMcpServersForThread(args.threadId, targetCwd);
               const workspaceId = yield* resolveWorkspaceId(targetCwd);
               const desired = yield* buildDesiredAgentConfig(
                 args.modelSelection,

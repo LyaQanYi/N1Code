@@ -2,10 +2,13 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { rankModelPickerSearch } from "@n1code/client-runtime/model-search";
 import { runAtomCommand } from "@n1code/client-runtime/state/runtime";
 import {
+  DEFAULT_ORCHESTRATION_MODE,
   DEFAULT_SERVER_SETTINGS,
   managedRuntimeModeDenial,
+  resolveOrchestrationMode,
   type EnvironmentId,
   type ModelSelection,
+  type OrchestrationMode,
   type ProjectId,
   type ProviderOptionDescriptor,
   type RuntimeMode,
@@ -53,6 +56,7 @@ import {
   environmentProjects,
   environmentThreadShells,
   selectThreadModel,
+  setComposerOrchestrationMode,
   setComposerRuntimeMode,
 } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -77,8 +81,10 @@ export type DraftModelPickerTarget = {
   readonly projectId: ProjectId | null;
   readonly selection: ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
+  readonly orchestrationMode?: OrchestrationMode;
   readonly onSelectModel: (selection: ModelSelection) => void;
   readonly onUpdateRuntimeMode: (runtimeMode: RuntimeMode) => void;
+  readonly onUpdateOrchestrationMode?: (orchestrationMode: OrchestrationMode) => void;
 };
 type PickerTarget = ThreadRef | DraftModelPickerTarget;
 type Rail = "favorites" | string;
@@ -144,6 +150,10 @@ export function useThreadPicks(ref: ThreadRef | null) {
       settings.runtimeMode ??
       shell?.runtimeMode ??
       (draftProjectId ? defaultNewThreadRuntimeMode(config, draftProject) : "full-access"),
+    orchestrationMode:
+      settings.orchestrationMode ??
+      (shell ? resolveOrchestrationMode(shell.orchestrationMode) : DEFAULT_ORCHESTRATION_MODE),
+    canEditOrchestrationMode: shell?.lineage.relationshipToParent !== "subagent",
   };
 }
 const NO_SHELL = Atom.make(null);
@@ -210,6 +220,7 @@ type PickerActions = {
   readonly toggleFavorite: (option: ModelOption) => void;
   readonly setOption: (id: string, value: string | boolean) => void;
   readonly setRuntimeMode: (mode: RuntimeMode) => void;
+  readonly setOrchestrationMode: (mode: OrchestrationMode) => void;
 };
 
 type OptionsState = {
@@ -217,6 +228,8 @@ type OptionsState = {
   readonly selection: ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModes: ReadonlyArray<{ readonly mode: RuntimeMode; readonly label: string }>;
+  readonly orchestrationMode: OrchestrationMode;
+  readonly showOrchestrationMode: boolean;
   readonly currentModelLabel: string | null;
   readonly showModelSubtitle: boolean;
 };
@@ -530,6 +543,36 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
       />
     ),
   });
+  if (state.showOrchestrationMode) {
+    const orchestrationChoices: ReadonlyArray<{
+      readonly mode: OrchestrationMode;
+      readonly label: string;
+    }> = [
+      { mode: "orchestrate", label: msg("Orchestrate") },
+      { mode: "solo", label: msg("Solo") },
+    ];
+    const orchestrationLabel = orchestrationChoices.find(
+      (choice) => choice.mode === state.orchestrationMode,
+    )?.label;
+    rows.push({
+      key: "orchestration",
+      node: (
+        <OptionMenuRow
+          label={m(msg("Orchestration"))}
+          value={orchestrationLabel === undefined ? state.orchestrationMode : m(orchestrationLabel)}
+          items={orchestrationChoices.map((choice) => ({
+            id: choice.mode,
+            title: m(choice.label),
+            on: choice.mode === state.orchestrationMode,
+          }))}
+          onSelect={(id) => {
+            const choice = orchestrationChoices.find((candidate) => candidate.mode === id);
+            if (choice) actions?.current.setOrchestrationMode(choice.mode);
+          }}
+        />
+      ),
+    });
+  }
 
   return (
     <View
@@ -629,6 +672,12 @@ function ModelPickerContent() {
   const selection = draftTarget ? draftTarget.selection : threadPicks.selection;
   const current = draftTarget ? draftCurrent : threadPicks.current;
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
+  const orchestrationMode = draftTarget
+    ? (draftTarget.orchestrationMode ?? DEFAULT_ORCHESTRATION_MODE)
+    : threadPicks.orchestrationMode;
+  const showOrchestrationMode = draftTarget
+    ? draftTarget.onUpdateOrchestrationMode !== undefined
+    : threadPicks.canEditOrchestrationMode;
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
   const favoriteKeys = new Set(
@@ -689,6 +738,7 @@ function ModelPickerContent() {
     toggleFavorite: () => {},
     setOption: () => {},
     setRuntimeMode: () => {},
+    setOrchestrationMode: () => {},
   });
   useLayoutEffect(() => {
     actionsRef.current = {
@@ -749,6 +799,15 @@ function ModelPickerContent() {
         }
         setComposerRuntimeMode(target, mode);
       },
+      setOrchestrationMode: (mode) => {
+        if (target === null) return;
+        if (isDraftTarget(target)) {
+          appAtomRegistry.set(targetAtom, { ...target, orchestrationMode: mode });
+          target.onUpdateOrchestrationMode?.(mode);
+          return;
+        }
+        setComposerOrchestrationMode(target, mode);
+      },
     };
   });
 
@@ -797,6 +856,7 @@ function ModelPickerContent() {
     currentInVisibleRail ? "1" : "0",
     runtimeMode,
     runtimeModes.map((choice) => choice.mode).join(","),
+    showOrchestrationMode ? orchestrationMode : "",
     descriptors
       .map((item) => `${item.id}=${String(getProviderOptionCurrentValue(item, selection) ?? "")}`)
       .join("|"),
@@ -809,6 +869,8 @@ function ModelPickerContent() {
     selection,
     runtimeMode,
     runtimeModes,
+    orchestrationMode,
+    showOrchestrationMode,
     currentModelLabel: current?.shortName ?? selection?.model ?? null,
     showModelSubtitle: !currentInVisibleRail,
   };

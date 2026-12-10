@@ -50,6 +50,10 @@ export const OrchestrationMode = Schema.Literals(["solo", "orchestrate"]);
 export type OrchestrationMode = typeof OrchestrationMode.Type;
 export const DEFAULT_ORCHESTRATION_MODE: OrchestrationMode = "orchestrate";
 
+/** Resolves an omitted/legacy thread orchestration mode to the canonical default (`orchestrate`). */
+export const resolveOrchestrationMode = (mode: OrchestrationMode | undefined): OrchestrationMode =>
+  mode ?? DEFAULT_ORCHESTRATION_MODE;
+
 export const ProviderRequestKind = Schema.Literals([
   "command",
   "file-read",

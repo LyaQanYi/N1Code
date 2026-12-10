@@ -19,6 +19,8 @@ const FORBIDDEN_PATTERNS: ReadonlyArray<{ readonly name: string; readonly regex:
   { name: "PostHog API key", regex: /\bphc_[A-Za-z0-9]{10,}\b/ },
   { name: "Relay host URL", regex: /relay\.t3\.codes/i },
   { name: "Clerk T3 host URL", regex: /clerk\.t3\.codes/i },
+  { name: "Upstream Clerk publishable key", regex: /pk_live_Y2xlcmsudDMuY29kZXMk/ },
+  { name: "Upstream Expo OTA URL", regex: /u\.expo\.dev\/d763fcb8-d37c-41ea-a773-b54a0ab4a454/i },
   { name: "electron-updater import", regex: /from\s+["']electron-updater["']/ },
   { name: "Clerk Electron main bridge", regex: /\bcreateClerkBridge\s*\(/ },
   { name: "Clerk Electron preload bridge", regex: /\bexposeClerkBridge\s*\(/ },
@@ -47,7 +49,7 @@ async function collectSourceFiles(dir: string): Promise<Array<string>> {
       }
       results.push(...(await collectSourceFiles(full)));
     } else if (
-      /\.(?:ts|tsx|js|mjs|cjs)$/.test(entry.name) &&
+      /\.(?:ts|tsx|js|mjs|cjs|kt|swift)$/.test(entry.name) &&
       !/\.(?:test|spec)\.(?:ts|tsx|js|mjs|cjs)$/.test(entry.name)
     ) {
       results.push(full);
@@ -119,8 +121,12 @@ describe("Zero telemetry guardrails", () => {
       NodePath.join(REPO_ROOT, "apps/server/src"),
       NodePath.join(REPO_ROOT, "apps/desktop/src"),
       NodePath.join(REPO_ROOT, "apps/web/src"),
+      NodePath.join(REPO_ROOT, "apps/mobile/src"),
+      NodePath.join(REPO_ROOT, "apps/mobile-nitro/src"),
+      NodePath.join(REPO_ROOT, "apps/mobile-nitro/Modules"),
       NodePath.join(REPO_ROOT, "packages/shared/src"),
     ];
+    const extraFiles = [NodePath.join(REPO_ROOT, "apps/mobile/app.config.ts")];
     const violations: Array<string> = [];
     for (const root of roots) {
       const files = await collectSourceFiles(root);
@@ -130,6 +136,14 @@ describe("Zero telemetry guardrails", () => {
           if (pattern.regex.test(content)) {
             violations.push(`${NodePath.relative(REPO_ROOT, file)}: matched ${pattern.name}`);
           }
+        }
+      }
+    }
+    for (const file of extraFiles) {
+      const content = await NodeFSP.readFile(file, "utf8");
+      for (const pattern of FORBIDDEN_PATTERNS) {
+        if (pattern.regex.test(content)) {
+          violations.push(`${NodePath.relative(REPO_ROOT, file)}: matched ${pattern.name}`);
         }
       }
     }

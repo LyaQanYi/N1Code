@@ -2930,16 +2930,24 @@ it("disables ultracode on root threads running in orchestrate mode", () => {
     ],
   });
 
-  // Solo threads, unspecified orchestrationMode, and subagent threads keep ultracode untouched.
-  expect(
-    ProviderTurnStart.resolveEffectiveModelSelectionForOrchestrationMode(baseSelection, {
-      orchestrationMode: "solo",
-      lineage: rootLineage,
-    }),
-  ).toBe(baseSelection);
+  // Legacy unspecified orchestrationMode resolves to the canonical default ("orchestrate"),
+  // so root threads still disable ultracode consistently with MCP/Lead gating.
   expect(
     ProviderTurnStart.resolveEffectiveModelSelectionForOrchestrationMode(baseSelection, {
       orchestrationMode: undefined,
+      lineage: rootLineage,
+    }),
+  ).toEqual({
+    ...baseSelection,
+    options: [
+      { id: "effort", value: "high" },
+      { id: "ultracode", value: false },
+    ],
+  });
+  // Explicit Solo threads and subagent threads keep ultracode untouched.
+  expect(
+    ProviderTurnStart.resolveEffectiveModelSelectionForOrchestrationMode(baseSelection, {
+      orchestrationMode: "solo",
       lineage: rootLineage,
     }),
   ).toBe(baseSelection);

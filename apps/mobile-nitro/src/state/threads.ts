@@ -19,6 +19,7 @@ import {
   MessageId,
   type ModelSelection,
   type OrchestrationMessageContext,
+  type OrchestrationMode,
   type ProjectId,
   type RuntimeMode,
   type ThreadId,
@@ -85,6 +86,7 @@ type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: Thr
 export type ComposerSettings = {
   readonly modelSelection?: ModelSelection;
   readonly runtimeMode?: RuntimeMode;
+  readonly orchestrationMode?: OrchestrationMode;
 };
 
 const composerSettingsFamily = Atom.family((_key: string) =>
@@ -127,6 +129,28 @@ export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection
 /** The permissions the next message runs with; the server records them on the turn. */
 export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
+}
+
+/** Updates a draft's orchestration mode or persists it immediately on an existing server thread. */
+export function setComposerOrchestrationMode(ref: ThreadRef, orchestrationMode: OrchestrationMode) {
+  updateComposerSettings(ref, (current) => ({ ...current, orchestrationMode }));
+  const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+  if (thread === null) return;
+  void runAtomCommand(appAtomRegistry, threadEnvironment.setOrchestrationMode, {
+    environmentId: ref.environmentId,
+    input: {
+      threadId: ref.threadId,
+      orchestrationMode,
+      createdAt: new Date().toISOString(),
+    },
+  }).then((result) => {
+    if (result._tag !== "Success") return;
+    updateComposerSettings(ref, ({ orchestrationMode: current, ...rest }) =>
+      current === orchestrationMode
+        ? rest
+        : { ...rest, ...(current ? { orchestrationMode: current } : {}) },
+    );
+  });
 }
 
 const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([

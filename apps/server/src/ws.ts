@@ -3641,6 +3641,16 @@ export const layerWsRpc = (
                 detail: `Thread ${input.childThreadId} does not run in an isolated worktree.`,
               });
             }
+            if (
+              childShell.activeRunId !== null &&
+              (input.strategy !== "diff_only" || input.cleanupWorktree === true)
+            ) {
+              return yield* new GitManagerError({
+                operation: "collectAndMergeWorktree",
+                cwd: childShell.worktreePath,
+                detail: `Child thread ${input.childThreadId} still has an active run (${childShell.activeRunId}). Wait for it to finish or interrupt it before merging or cleaning up its worktree.`,
+              });
+            }
             const parentShell =
               childShell.lineage.parentThreadId === null
                 ? null

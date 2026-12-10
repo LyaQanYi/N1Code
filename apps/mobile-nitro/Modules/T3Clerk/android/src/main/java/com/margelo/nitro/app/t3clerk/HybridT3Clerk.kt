@@ -596,6 +596,14 @@ private object ClerkClientState {
   val isConfigured: Boolean get() = fapiBaseUrl != null
 
   fun configure(baseUrl: String) {
+    if (baseUrl.isBlank()) {
+      synchronized(lock) {
+        fapiBaseUrl = null
+        clientToken = null
+      }
+      clearSessionInMemory()
+      return
+    }
     synchronized(lock) {
       fapiBaseUrl = baseUrl
       if (clientToken == null) {

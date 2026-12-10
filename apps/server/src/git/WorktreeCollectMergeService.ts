@@ -12,6 +12,8 @@ import * as Semaphore from "effect/Semaphore";
 
 const DEFAULT_MAX_DIFF_BYTES = 65_536;
 const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+const MAX_UNTRACKED_FILE_PREVIEW_BYTES = 32_768;
+const BINARY_SNIFF_BYTES = 8_192;
 
 const repoMergeLocks = new Map<string, Semaphore.Semaphore>();
 
@@ -130,6 +132,73 @@ function parsePorcelainPaths(output: string): ReadonlyArray<string> {
   return files;
 }
 
+async function readUntrackedFilePreview(
+  worktreeRoot: string,
+  relPath: string,
+  remainingBytes: number,
+): Promise<{
+  readonly patch: string;
+  readonly insertions: number;
+  readonly truncated: boolean;
+}> {
+  const fullPath = NodePath.join(worktreeRoot, relPath);
+  const stat = await NodeFSP.stat(fullPath).catch(() => null);
+  if (!stat || !stat.isFile()) {
+    return { patch: "", insertions: 0, truncated: false };
+  }
+  const budget = Math.max(0, Math.min(remainingBytes, MAX_UNTRACKED_FILE_PREVIEW_BYTES));
+  const handle = await NodeFSP.open(fullPath, "r").catch(() => null);
+  if (!handle) {
+    return {
+      patch: `diff --git a/${relPath} b/${relPath}\nnew file\n# Unable to read untracked file\n`,
+      insertions: 0,
+      truncated: false,
+    };
+  }
+  try {
+    const readLen = Math.min(stat.size, Math.max(BINARY_SNIFF_BYTES, budget));
+    const buf = Buffer.alloc(readLen);
+    const { bytesRead } = await handle.read(buf, 0, readLen, 0);
+    const slice = buf.subarray(0, bytesRead);
+    const sniff = slice.subarray(0, Math.min(bytesRead, BINARY_SNIFF_BYTES));
+    if (sniff.includes(0)) {
+      return {
+        patch: `diff --git a/${relPath} b/${relPath}\nnew file\nBinary file ${relPath} (${stat.size} bytes)\n`,
+        insertions: 0,
+        truncated: false,
+      };
+    }
+    const truncated = stat.size > budget;
+    let previewSlice = slice.subarray(0, Math.min(bytesRead, budget));
+    let end = previewSlice.byteLength;
+    while (end > 0 && ((previewSlice[end - 1] ?? 0) & 0xc0) === 0x80) {
+      end -= 1;
+    }
+    if (end < previewSlice.byteLength) {
+      previewSlice = previewSlice.subarray(0, end);
+    }
+    const content = previewSlice.toString("utf8");
+    const rawLines = content.length === 0 ? [] : content.replace(/\r?\n$/u, "").split(/\r?\n/u);
+    const lineCount = rawLines.length;
+    const body = rawLines.map((line) => `+${line}`).join("\n");
+    const truncNote = truncated
+      ? `\n... [untracked file truncated: showing ${previewSlice.byteLength} of ${stat.size} bytes]`
+      : "";
+    const patch = [
+      `diff --git a/${relPath} b/${relPath}`,
+      "new file",
+      "--- /dev/null",
+      `+++ b/${relPath}`,
+      `@@ -0,0 +1,${lineCount} @@`,
+      ...(body.length > 0 ? [body] : []),
+      ...(truncNote ? [truncNote] : []),
+    ].join("\n");
+    return { patch: `${patch}\n`, insertions: lineCount, truncated };
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
 const gitCommitArgsWithFallbackIdentity = Effect.fn(
   "WorktreeCollectMergeService.gitCommitArgsWithFallbackIdentity",
 )(function* (cwd: string, message: string) {
@@ -144,7 +213,7 @@ const gitCommitArgsWithFallbackIdentity = Effect.fn(
   if (emailRes.exitCode !== 0 || emailRes.stdout.trim().length === 0) {
     prefix.push("-c", "user.email=n1code@local");
   }
-  return [...prefix, "commit", "--no-verify", "-m", message] as ReadonlyArray<string>;
+  return [...prefix, "commit", "-m", message] as ReadonlyArray<string>;
 });
 
 export interface CollectAndMergeWorktreeParams {
@@ -238,12 +307,80 @@ export const collectAndMergeWorktree = Effect.fn(
         "--abbrev-ref",
         "HEAD",
       ]);
-      const childBranch =
-        params.childBranch?.trim() ||
-        (detectedChildBranchRes.exitCode === 0 ? detectedChildBranchRes.stdout.trim() : "");
+      const detectedChildBranch =
+        detectedChildBranchRes.exitCode === 0 ? detectedChildBranchRes.stdout.trim() : "";
+      const requestedChildBranch = params.childBranch?.trim() ?? "";
+      const childBranch = requestedChildBranch || detectedChildBranch;
+
       const childHeadRes = yield* runGit(canonicalChild, ["rev-parse", "HEAD"]);
-      const childRef =
-        childBranch && childBranch !== "HEAD" ? childBranch : childHeadRes.stdout.trim();
+      const childHeadSha = childHeadRes.exitCode === 0 ? childHeadRes.stdout.trim() : "";
+      if (!childHeadSha) {
+        return {
+          merged: false,
+          strategy: params.strategy,
+          targetBranch,
+          childBranch,
+          commitSha: null,
+          changedFiles: [],
+          insertions: 0,
+          deletions: 0,
+          diff: "",
+          diffTruncated: false,
+          conflictFiles: [],
+          abortedCleanly: true,
+          worktreeCleaned: false,
+          errorCode: "GIT_ERROR" as const,
+          message: `Failed to resolve child worktree HEAD: ${(childHeadRes.stderr || childHeadRes.stdout).trim() || "unknown git error"}`,
+        };
+      }
+
+      if (requestedChildBranch && requestedChildBranch !== "HEAD") {
+        const branchVerifyRes = yield* runGit(canonicalParent, [
+          "rev-parse",
+          "--verify",
+          `${requestedChildBranch}^{commit}`,
+        ]);
+        if (branchVerifyRes.exitCode !== 0 || branchVerifyRes.stdout.trim().length === 0) {
+          return {
+            merged: false,
+            strategy: params.strategy,
+            targetBranch,
+            childBranch,
+            commitSha: null,
+            changedFiles: [],
+            insertions: 0,
+            deletions: 0,
+            diff: "",
+            diffTruncated: false,
+            conflictFiles: [],
+            abortedCleanly: true,
+            worktreeCleaned: false,
+            errorCode: "GIT_ERROR" as const,
+            message: `Child branch "${requestedChildBranch}" could not be resolved: ${(branchVerifyRes.stderr || branchVerifyRes.stdout).trim() || "missing ref"}`,
+          };
+        }
+        if (branchVerifyRes.stdout.trim() !== childHeadSha) {
+          return {
+            merged: false,
+            strategy: params.strategy,
+            targetBranch,
+            childBranch,
+            commitSha: null,
+            changedFiles: [],
+            insertions: 0,
+            deletions: 0,
+            diff: "",
+            diffTruncated: false,
+            conflictFiles: [],
+            abortedCleanly: true,
+            worktreeCleaned: false,
+            errorCode: "GIT_ERROR" as const,
+            message: `Child branch "${requestedChildBranch}" (${branchVerifyRes.stdout.trim().slice(0, 8)}) does not match child worktree HEAD (${childHeadSha.slice(0, 8)}).`,
+          };
+        }
+      }
+
+      const childRef = childBranch && childBranch !== "HEAD" ? childBranch : childHeadSha;
 
       const readDiffSummary = Effect.fn("WorktreeCollectMergeService.readDiffSummary")(function* (
         baseRef: string,
@@ -266,10 +403,11 @@ export const collectAndMergeWorktree = Effect.fn(
         let insertions = committedStats.insertions;
         let deletions = committedStats.deletions;
         let combinedDiff = patchRes.stdout;
+        let previewTruncated = false;
 
         if (includeWorkingTree) {
-          const childStatus = yield* runGit(canonicalChild, ["status", "--porcelain"]);
-          if (childStatus.stdout.trim().length > 0) {
+          const childStatus = yield* runGit(canonicalChild, ["status", "--porcelain=v1", "-uall"]);
+          if (childStatus.exitCode === 0 && childStatus.stdout.trim().length > 0) {
             for (const file of parsePorcelainPaths(childStatus.stdout)) {
               allFiles.add(file);
             }
@@ -283,6 +421,46 @@ export const collectAndMergeWorktree = Effect.fn(
                 ? `${combinedDiff}\n# Uncommitted child worktree changes\n${wtPatch.stdout}`
                 : wtPatch.stdout;
             }
+
+            const untrackedRes = yield* runGit(canonicalChild, [
+              "ls-files",
+              "--others",
+              "--exclude-standard",
+            ]);
+            if (untrackedRes.exitCode === 0 && untrackedRes.stdout.trim().length > 0) {
+              const untrackedFiles = untrackedRes.stdout
+                .split(/\r?\n/u)
+                .map((line) => line.trim())
+                .filter(Boolean);
+              const untrackedPatches: Array<string> = [];
+              let remainingBudget = Math.max(
+                0,
+                maxDiffBytes - Buffer.byteLength(combinedDiff, "utf8"),
+              );
+              for (const relPath of untrackedFiles) {
+                allFiles.add(relPath);
+                const preview = yield* Effect.promise(() =>
+                  readUntrackedFilePreview(canonicalChild, relPath, remainingBudget),
+                );
+                insertions += preview.insertions;
+                if (preview.truncated) {
+                  previewTruncated = true;
+                }
+                if (preview.patch.length > 0) {
+                  untrackedPatches.push(preview.patch);
+                  remainingBudget = Math.max(
+                    0,
+                    remainingBudget - Buffer.byteLength(preview.patch, "utf8"),
+                  );
+                }
+              }
+              if (untrackedPatches.length > 0) {
+                const section = untrackedPatches.join("\n");
+                combinedDiff = combinedDiff
+                  ? `${combinedDiff}\n# Untracked child worktree files\n${section}`
+                  : section;
+              }
+            }
           }
         }
 
@@ -292,7 +470,7 @@ export const collectAndMergeWorktree = Effect.fn(
           insertions,
           deletions,
           diff: bounded.text,
-          diffTruncated: bounded.truncated,
+          diffTruncated: bounded.truncated || previewTruncated,
         };
       });
 
@@ -318,6 +496,25 @@ export const collectAndMergeWorktree = Effect.fn(
 
       // Guard 1: Parent working tree MUST be clean before any mutation.
       const parentStatus = yield* runGit(canonicalParent, ["status", "--porcelain"]);
+      if (parentStatus.exitCode !== 0) {
+        return {
+          merged: false,
+          strategy: params.strategy,
+          targetBranch,
+          childBranch,
+          commitSha: null,
+          changedFiles: [],
+          insertions: 0,
+          deletions: 0,
+          diff: "",
+          diffTruncated: false,
+          conflictFiles: [],
+          abortedCleanly: true,
+          worktreeCleaned: false,
+          errorCode: "GIT_ERROR" as const,
+          message: `Failed to inspect parent working tree status: ${(parentStatus.stderr || parentStatus.stdout).trim() || "git status failed"}`,
+        };
+      }
       if (parentStatus.stdout.trim().length > 0) {
         const summary = yield* readDiffSummary("HEAD", childRef, true);
         return {
@@ -337,6 +534,25 @@ export const collectAndMergeWorktree = Effect.fn(
 
       // Step 2: Auto-commit any uncommitted edits inside the child worktree onto its branch.
       const childStatus = yield* runGit(canonicalChild, ["status", "--porcelain"]);
+      if (childStatus.exitCode !== 0) {
+        return {
+          merged: false,
+          strategy: params.strategy,
+          targetBranch,
+          childBranch,
+          commitSha: null,
+          changedFiles: [],
+          insertions: 0,
+          deletions: 0,
+          diff: "",
+          diffTruncated: false,
+          conflictFiles: [],
+          abortedCleanly: true,
+          worktreeCleaned: false,
+          errorCode: "GIT_ERROR" as const,
+          message: `Failed to inspect child worktree status: ${(childStatus.stderr || childStatus.stdout).trim() || "git status failed"}`,
+        };
+      }
       if (childStatus.stdout.trim().length > 0) {
         const addRes = yield* runGit(canonicalChild, ["add", "-A"]);
         if (addRes.exitCode !== 0) {
@@ -388,28 +604,69 @@ export const collectAndMergeWorktree = Effect.fn(
       }
 
       const updatedChildHeadRes = yield* runGit(canonicalChild, ["rev-parse", "HEAD"]);
+      const expectedChildHeadSha =
+        updatedChildHeadRes.exitCode === 0 ? updatedChildHeadRes.stdout.trim() : "";
+      if (!expectedChildHeadSha) {
+        return {
+          merged: false,
+          strategy: params.strategy,
+          targetBranch,
+          childBranch,
+          commitSha: null,
+          changedFiles: [],
+          insertions: 0,
+          deletions: 0,
+          diff: "",
+          diffTruncated: false,
+          conflictFiles: [],
+          abortedCleanly: true,
+          worktreeCleaned: false,
+          errorCode: "GIT_ERROR" as const,
+          message: `Failed to verify child worktree HEAD before merge: ${(updatedChildHeadRes.stderr || updatedChildHeadRes.stdout).trim() || "unknown git error"}`,
+        };
+      }
       const effectiveChildRef =
-        childBranch && childBranch !== "HEAD" ? childBranch : updatedChildHeadRes.stdout.trim();
+        childBranch && childBranch !== "HEAD" ? childBranch : expectedChildHeadSha;
       const summary = yield* readDiffSummary("HEAD", effectiveChildRef, false);
 
-      const cleanupAfterSuccess = (): Effect.Effect<boolean> => {
+      const cleanupAfterSuccess = (): Effect.Effect<{
+        readonly cleaned: boolean;
+        readonly note: string | null;
+      }> => {
         if (params.cleanupWorktree !== true) {
-          return Effect.succeed(false);
+          return Effect.succeed({ cleaned: false, note: null });
         }
         return Effect.gen(function* () {
-          const removeRes = yield* runGit(canonicalParent, [
-            "worktree",
-            "remove",
-            "--force",
-            canonicalChild,
-          ]);
+          // Re-verify child worktree did not receive new files or commits after snapshot/merge.
+          const postChildStatus = yield* runGit(canonicalChild, ["status", "--porcelain"]);
+          if (postChildStatus.exitCode !== 0 || postChildStatus.stdout.trim().length > 0) {
+            return {
+              cleaned: false,
+              note: "Worktree was preserved because new uncommitted changes appeared in the child worktree after merge.",
+            };
+          }
+          const postChildHead = yield* runGit(canonicalChild, ["rev-parse", "HEAD"]);
+          if (
+            postChildHead.exitCode !== 0 ||
+            postChildHead.stdout.trim() !== expectedChildHeadSha
+          ) {
+            return {
+              cleaned: false,
+              note: "Worktree was preserved because new commits appeared in the child worktree after merge.",
+            };
+          }
+          // Use non-force removal so git rejects deleting any concurrent writes.
+          const removeRes = yield* runGit(canonicalParent, ["worktree", "remove", canonicalChild]);
           if (removeRes.exitCode !== 0) {
-            return false;
+            return {
+              cleaned: false,
+              note: `Worktree was preserved because safe removal failed: ${(removeRes.stderr || removeRes.stdout).trim() || "git worktree remove failed"}.`,
+            };
           }
           if (childBranch && childBranch !== "HEAD" && childBranch !== targetBranch) {
             yield* runGit(canonicalParent, ["branch", "-D", childBranch]);
           }
-          return true;
+          return { cleaned: true, note: null };
         });
       };
 
@@ -418,22 +675,39 @@ export const collectAndMergeWorktree = Effect.fn(
         "--count",
         `HEAD..${effectiveChildRef}`,
       ]);
-      const aheadCount = Number(aheadRes.stdout.trim());
-      if (Number.isFinite(aheadCount) && aheadCount === 0) {
+      const aheadRaw = aheadRes.stdout.trim();
+      const aheadCount = aheadRaw.length > 0 ? Number(aheadRaw) : Number.NaN;
+      if (aheadRes.exitCode !== 0 || !Number.isInteger(aheadCount) || aheadCount < 0) {
+        return {
+          merged: false,
+          strategy: params.strategy,
+          targetBranch,
+          childBranch,
+          commitSha: null,
+          ...summary,
+          conflictFiles: [],
+          abortedCleanly: true,
+          worktreeCleaned: false,
+          errorCode: "GIT_ERROR" as const,
+          message: `Failed to inspect commits ahead of ${targetBranch} for ${childBranch || effectiveChildRef}: ${(aheadRes.stderr || aheadRes.stdout).trim() || `git rev-list exited with code ${aheadRes.exitCode}`}`,
+        };
+      }
+      if (aheadCount === 0) {
         const headRes = yield* runGit(canonicalParent, ["rev-parse", "HEAD"]);
-        const worktreeCleaned = yield* cleanupAfterSuccess();
+        const cleanup = yield* cleanupAfterSuccess();
+        const baseMessage = `Branch ${childBranch || effectiveChildRef} has no new commits ahead of ${targetBranch}.`;
         return {
           merged: true,
           strategy: params.strategy,
           targetBranch,
           childBranch,
-          commitSha: headRes.stdout.trim() || null,
+          commitSha: headRes.exitCode === 0 ? headRes.stdout.trim() || null : null,
           ...summary,
           conflictFiles: [],
           abortedCleanly: true,
-          worktreeCleaned,
+          worktreeCleaned: cleanup.cleaned,
           errorCode: null,
-          message: `Branch ${childBranch || effectiveChildRef} has no new commits ahead of ${targetBranch}.`,
+          message: cleanup.note ? `${baseMessage} ${cleanup.note}` : baseMessage,
         };
       }
 
@@ -558,8 +832,9 @@ export const collectAndMergeWorktree = Effect.fn(
       }
 
       const newHeadRes = yield* runGit(canonicalParent, ["rev-parse", "HEAD"]);
-      const commitSha = newHeadRes.stdout.trim() || null;
-      const worktreeCleaned = yield* cleanupAfterSuccess();
+      const commitSha = newHeadRes.exitCode === 0 ? newHeadRes.stdout.trim() || null : null;
+      const cleanup = yield* cleanupAfterSuccess();
+      const baseMessage = `Integrated ${childBranch || effectiveChildRef} into ${targetBranch} via ${params.strategy}${commitSha ? ` (${commitSha.slice(0, 8)})` : ""}.`;
 
       return {
         merged: true,
@@ -570,9 +845,9 @@ export const collectAndMergeWorktree = Effect.fn(
         ...summary,
         conflictFiles: [],
         abortedCleanly: true,
-        worktreeCleaned,
+        worktreeCleaned: cleanup.cleaned,
         errorCode: null,
-        message: `Integrated ${childBranch || effectiveChildRef} into ${targetBranch} via ${params.strategy}${commitSha ? ` (${commitSha.slice(0, 8)})` : ""}.`,
+        message: cleanup.note ? `${baseMessage} ${cleanup.note}` : baseMessage,
       };
     }),
   );

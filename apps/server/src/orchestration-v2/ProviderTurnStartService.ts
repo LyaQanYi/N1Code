@@ -23,6 +23,7 @@ import {
   isDeliveredProviderTurn,
   isProviderAvailable,
   parseGoalCommand,
+  resolveOrchestrationMode,
   RunId,
   RunAttemptId,
   NodeId,
@@ -405,7 +406,7 @@ export function resolveEffectiveModelSelectionForOrchestrationMode(
   thread: Pick<OrchestrationV2AppThread, "orchestrationMode" | "lineage">,
 ): ModelSelection {
   if (
-    thread.orchestrationMode !== "orchestrate" ||
+    resolveOrchestrationMode(thread.orchestrationMode) !== "orchestrate" ||
     thread.lineage.relationshipToParent !== null ||
     !selection.options?.length
   ) {
@@ -1460,7 +1461,7 @@ export const layer: Layer.Layer<
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
       const leadOrchestrationPreamble =
-        projection.thread.orchestrationMode === "orchestrate" &&
+        resolveOrchestrationMode(projection.thread.orchestrationMode) === "orchestrate" &&
         projection.thread.lineage.relationshipToParent === null &&
         !slashCommand &&
         !goalCommand &&

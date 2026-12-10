@@ -15,7 +15,10 @@ import { CliError } from "effect/cli";
 import { HttpClient } from "effect/http";
 import * as Schema from "effect/Schema";
 
-import { CLI_RELEASE_BASE_URL_ENV } from "@n1code/shared/cliRelease";
+import {
+  CLI_RELEASE_BASE_URL_ENV,
+  matchesCliRuntimeVersionOutput,
+} from "@n1code/shared/cliRelease";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
@@ -1369,12 +1372,12 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
                 }),
             ),
             Effect.flatMap((result) => {
-              const reportedVersion = /\bv(\S+)\s*$/.exec(result.stdout)?.[1];
-              return result.code === 0 && reportedVersion === input.cliVersion
+              return result.code === 0 &&
+                matchesCliRuntimeVersionOutput(result.stdout, input.cliVersion)
                 ? Effect.void
                 : Effect.fail(
                     new PinnedRuntimeInstallError({
-                      step: "verifying the pinned t3 runtime",
+                      step: "verifying the pinned n1 runtime",
                       exitCode: Number(result.code),
                       stdoutLength: result.stdout.length,
                       stderrLength: result.stderr.length,
