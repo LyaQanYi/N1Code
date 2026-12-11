@@ -35,7 +35,9 @@ import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@n1code/co
 import type { AsyncResult } from "effect/reactivity";
 import {
   effectiveSnoozed,
+  hasQueuedTurnStart,
   hasUnseenRunFailure,
+  QUEUED_TURN_START_GRACE_MS,
   type ThreadSnoozeShell,
 } from "@n1code/client-runtime/state/thread-settled";
 import {
@@ -142,20 +144,38 @@ export function setFileDragActive(setActive: (active: boolean) => void, active: 
 }
 
 /**
- * A clock that advances exactly when a snooze wake time passes, so a woken
- * thread leaves the shelf on time without a per-second clock.
+ * A clock that advances exactly when a snooze wake time or a queued-turn
+ * auto-settlement grace window expires, so threads leave shelves on time
+ * without polling on a per-minute or per-second interval while idle.
  */
 export function useSnoozeWakeClock(
-  threads: ReadonlyArray<{ readonly snoozedUntil?: string | null | undefined }>,
+  threads: ReadonlyArray<
+    Parameters<typeof hasQueuedTurnStart>[0] & { readonly snoozedUntil?: string | null | undefined }
+  >,
 ): number {
   const [clockMs, setClockMs] = React.useState(() => Date.now());
   const wakeTimes: number[] = [];
   let nextWakeAt: number | null = null;
   for (const thread of threads) {
     const wakeAt = thread.snoozedUntil == null ? Number.NaN : Date.parse(thread.snoozedUntil);
-    if (!(wakeAt > clockMs)) continue;
-    wakeTimes.push(wakeAt);
-    if (nextWakeAt === null || wakeAt < nextWakeAt) nextWakeAt = wakeAt;
+    if (wakeAt > clockMs) {
+      wakeTimes.push(wakeAt);
+      if (nextWakeAt === null || wakeAt < nextWakeAt) nextWakeAt = wakeAt;
+    }
+    if (thread.latestUserMessageAt != null) {
+      const messageAtMs = Date.parse(thread.latestUserMessageAt);
+      if (!Number.isNaN(messageAtMs)) {
+        const probeNow = new Date(Math.max(clockMs, messageAtMs)).toISOString();
+        if (hasQueuedTurnStart(thread, { now: probeNow })) {
+          // +50ms matches SidebarThreadRow's buffer so the grace check has strictly elapsed.
+          const graceExpiryMs = messageAtMs + QUEUED_TURN_START_GRACE_MS + 50;
+          if (graceExpiryMs > clockMs) {
+            wakeTimes.push(graceExpiryMs);
+            if (nextWakeAt === null || graceExpiryMs < nextWakeAt) nextWakeAt = graceExpiryMs;
+          }
+        }
+      }
+    }
   }
   const woke = useDeadlinePassed(nextWakeAt);
   // Advancing to the latest wake that has passed skips every wake that elapsed

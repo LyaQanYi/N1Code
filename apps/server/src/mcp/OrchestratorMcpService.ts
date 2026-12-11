@@ -4284,11 +4284,12 @@ const make = Effect.gen(function* () {
             : { cleanupWorktree: input.cleanupWorktree }),
           ...(input.maxDiffBytes === undefined ? {} : { maxDiffBytes: input.maxDiffBytes }),
         });
-        // Mirrors the WS method: the parent's Git panel follows Lead-initiated merges,
-        // and the child's only while its worktree still exists.
-        if (result.merged || result.worktreeCleaned) {
-          yield* refreshGitStatus(parentCwd);
-          if (!result.worktreeCleaned) yield* refreshGitStatus(childShell.worktreePath);
+        // Mirrors the WS method: refresh parent (and remaining child) Git status after any mutating attempt.
+        if (resolvedStrategy !== "diff_only" || input.cleanupWorktree === true) {
+          yield* refreshGitStatus(parentCwd).pipe(Effect.ignore({ log: true }));
+          if (!result.worktreeCleaned) {
+            yield* refreshGitStatus(childShell.worktreePath).pipe(Effect.ignore({ log: true }));
+          }
         }
         return result;
       },

@@ -105,6 +105,32 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
+  const isLegacyN1T3Link = Effect.fn("DesktopCliCommand.isLegacyN1T3Link")(
+    function* (link: string) {
+      yield* fs.readLink(link);
+      const info = yield* fs.stat(link);
+      if (info.type !== "File" || Number(info.size) > 16_384) return false;
+      const content = yield* fs.readFileString(link);
+      return (
+        content.includes(DesktopCliShim.MARKER) ||
+        (content.includes("Written by T3 Code") &&
+          (/N1[ -]?Code/i.test(content) || content.includes(process.execPath)))
+      );
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
+  const cleanupLegacyN1T3Links = Effect.fn("DesktopCliCommand.cleanupLegacyN1T3Links")(
+    function* () {
+      for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
+        const legacyLink = path.join(directory, "t3");
+        if (yield* isLegacyN1T3Link(legacyLink)) {
+          yield* fs.remove(legacyLink).pipe(Effect.ignore);
+        }
+      }
+    },
+  );
+
   const isOurLink = Effect.fn("DesktopCliCommand.isOurLink")(
     function* (link: string) {
       yield* fs.readLink(link);
@@ -390,6 +416,7 @@ export const make = Effect.gen(function* () {
       if (replaced !== undefined && replaced !== link) {
         yield* fs.remove(replaced).pipe(Effect.ignore);
       }
+      yield* cleanupLegacyN1T3Links();
       return yield* state;
     }
     return yield* fail(
@@ -416,6 +443,7 @@ export const make = Effect.gen(function* () {
         yield* fs.remove(link).pipe(Effect.mapError(() => fail(`Could not remove ${link}.`)));
       }
     }
+    yield* cleanupLegacyN1T3Links();
     return yield* state;
   }).pipe(Effect.withSpan("desktop.cliCommand.uninstall"));
 

@@ -3395,7 +3395,9 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
               updatedAt: resumedAt,
             };
             runtimeInstructionsSent = true;
-            orchestrationInstructionsSent = true;
+            // Reset so a resumed session whose initial turn missed MCP (or resumed after restart)
+            // re-injects orchestration instructions once MCP is confirmed active.
+            orchestrationInstructionsSent = false;
             yield* emit({
               type: "provider_thread.updated",
               driver: KIMI_PROVIDER,

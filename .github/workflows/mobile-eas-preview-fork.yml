@@ -124,7 +124,7 @@ jobs:
   preview:
     name: EAS Preview
     needs: request
-    if: github.repository == 'pingdotgg/t3code' && (needs.request.outputs.sha != '')
+    if: needs.request.outputs.sha != ''
     runs-on: blacksmith-8vcpu-ubuntu-2404
     environment:
       name: mobile-preview-fork

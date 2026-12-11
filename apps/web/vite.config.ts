@@ -530,9 +530,10 @@ export default defineConfig(({ command, mode }) => {
           }
         : {}),
     },
-    // Tailwind needs devSourcemap to avoid Rolldown SOURCEMAP_BROKEN on sourcemapped builds.
+    // Tailwind needs devSourcemap to avoid Rolldown SOURCEMAP_BROKEN on sourcemapped builds,
+    // and Vite only uses it during dev so keeping it enabled preserves dev CSS sourcemaps.
     css: {
-      devSourcemap: buildSourcemap !== false,
+      devSourcemap: true,
     },
     build: {
       outDir: "dist",

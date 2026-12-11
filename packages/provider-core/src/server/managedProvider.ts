@@ -747,11 +747,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     resolveMaintenance: input.resolveMaintenance,
     getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
     isAwaitingFirstCheck: Ref.get(snapshotStateRef).pipe(Effect.map((state) => !state.checked)),
-    refresh: Ref.get(snapshotStateRef).pipe(
+    refresh: input.getSettings.pipe(
+      Effect.flatMap((nextSettings) => input.initialSnapshot(nextSettings)),
       // A disabled provider has no maintenance to resolve; a fresh resolution
       // would only spawn its installer probes for a snapshot that cannot use them.
-      Effect.flatMap((state) =>
-        state.snapshot.enabled ? input.resolveMaintenance({ fresh: true }) : Effect.void,
+      // Check latest settings rather than the cached snapshot so re-enabling a
+      // provider resolves fresh maintenance on its first refresh.
+      Effect.flatMap((nextSnapshot) =>
+        nextSnapshot.enabled ? input.resolveMaintenance({ fresh: true }) : Effect.void,
       ),
       Effect.andThen(refreshSnapshot),
       Effect.tapError(Effect.logError),

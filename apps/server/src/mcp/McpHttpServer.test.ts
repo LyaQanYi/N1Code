@@ -2225,9 +2225,6 @@ it.effect(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        // Earlier middleware builds in this file capture their own store; this test needs
-        // the shared cache rebuilt against the store mock below.
-        McpHttpServer.__testing.resetOrchestrationModes();
         const syncThreadId = ThreadId.make("thread-mode-sync");
         const scope: McpInvocationContext.McpThreadInvocationScope = {
           environmentId,
@@ -2254,6 +2251,8 @@ it.effect(
         // resolves only after the event's handler ran, so the second list is deterministic.
         const gate = yield* Deferred.make<void>();
         const processed = yield* Deferred.make<void>();
+        const callInFlight = yield* Deferred.make<void>();
+        const releaseCall = yield* Deferred.make<void>();
         const modeEvent = {
           type: "thread.orchestration-mode-updated",
           threadId: syncThreadId,
@@ -2264,7 +2263,12 @@ it.effect(
             McpHttpServer.toolkitRegistration(
               ModeToolkit,
               McpToolAccess.toLayer(ModeToolkit, {
-                solo_probe: McpToolAccess.reads(() => Effect.succeed({ ok: "yes" })),
+                solo_probe: McpToolAccess.reads(() =>
+                  Deferred.succeed(callInFlight, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseCall)),
+                    Effect.as({ ok: "yes" }),
+                  ),
+                ),
               }),
             ),
             McpHttpServer.layerOrchestrationModeSync,
@@ -2364,15 +2368,174 @@ it.effect(
         expect((yield* listed).names).toEqual(["solo_probe"]);
         expect(modeReads).toBe(1);
 
+        // Hold an in-flight POST /mcp request across the orchestration mode switch so
+        // `McpServer.layerHttp` has an active client stream to receive `tools/list_changed`.
+        // As soon as the SSE stream emits `notifications/tools/list_changed`, release the tool call.
+        const listChangedSeen = yield* Deferred.make<boolean>();
+        const inFlightCall = yield* Effect.forkChild(
+          httpClient
+            .post("/mcp", {
+              headers: sessionHeaders,
+              body: HttpBody.text(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: 3,
+                  method: "tools/call",
+                  params: { name: "solo_probe", arguments: {} },
+                }),
+                "application/json",
+              ),
+            })
+            .pipe(
+              Effect.flatMap((response) =>
+                Stream.runForEach(response.stream.pipe(Stream.decodeText()), (chunk) =>
+                  chunk.includes("notifications/tools/list_changed")
+                    ? Deferred.succeed(listChangedSeen, true).pipe(
+                        Effect.andThen(Deferred.succeed(releaseCall, undefined)),
+                        Effect.asVoid,
+                      )
+                    : Effect.void,
+                ),
+              ),
+            ),
+        );
+        yield* Deferred.await(callInFlight);
+
         orchestrationMode = "solo";
         yield* Deferred.succeed(gate, undefined);
         yield* Deferred.await(processed);
+        expect(yield* Deferred.await(listChangedSeen)).toBe(true);
+        yield* Fiber.join(inFlightCall);
+
         // The event updated the cached mode at once, so the very next list hides the
         // Solo-gated tool without waiting out the cache TTL or rereading the store.
         const second = yield* listed;
         expect(second.names).toEqual([]);
-        // The cache answered the second list; only the first request read the store.
+        // The cache answered the in-flight call and the second list; only the first request read the store.
         expect(modeReads).toBe(1);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "a transient orchestration mode lookup error fails closed to solo without caching the error",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const failThreadId = ThreadId.make("thread-mode-lookup-error");
+        const scope: McpInvocationContext.McpThreadInvocationScope = {
+          environmentId,
+          requestNamespace: "provider-session-mode-lookup-error",
+          thread: {
+            threadId: failThreadId,
+            providerSessionId: "provider-session-mode-lookup-error",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+        let shouldFail = true;
+        let modeReads = 0;
+        const ModeToolkit = Toolkit.make(
+          Tool.make("solo_probe", {
+            description: "Only listed while the thread is in Orchestrate mode.",
+            success: Schema.Struct({ ok: Schema.String }),
+          }).annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenInSoloMode),
+        );
+        const serverLayer = McpHttpServer.layerMcpTransport(
+          McpHttpServer.toolkitRegistration(
+            ModeToolkit,
+            McpToolAccess.toLayer(ModeToolkit, {
+              solo_probe: McpToolAccess.reads(() => Effect.succeed({ ok: "yes" })),
+            }),
+          ),
+        ).pipe(
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              resolve: (token) => Effect.succeed(token === "agentToken" ? scope : undefined),
+            }),
+          ),
+          Layer.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                getThreadOrchestrationMode: () =>
+                  Effect.suspend(() => {
+                    modeReads++;
+                    if (shouldFail) {
+                      return Effect.fail(new Error("transient sqlite busy") as never);
+                    }
+                    return Effect.succeed("orchestrate" as const);
+                  }),
+              }),
+            ),
+          ),
+        );
+        yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.build,
+        );
+        const httpClient = yield* HttpClient.HttpClient;
+        const headers = {
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer agentToken",
+        };
+        const initialize = yield* httpClient.post("/mcp", {
+          headers,
+          body: HttpBody.text(
+            `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+            "application/json",
+          ),
+        });
+        const sessionHeaders = {
+          ...headers,
+          "mcp-session-id": initialize.headers["mcp-session-id"]!,
+          "mcp-protocol-version": "2025-06-18",
+        };
+        yield* httpClient.post("/mcp", {
+          headers: sessionHeaders,
+          body: HttpBody.text(
+            `{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}`,
+            "application/json",
+          ),
+        });
+        const listTools = Effect.gen(function* () {
+          const response = yield* httpClient.post("/mcp", {
+            headers: sessionHeaders,
+            body: HttpBody.text(
+              JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+              "application/json",
+            ),
+          });
+          const text = yield* response.text;
+          const messages = text.startsWith("data:")
+            ? text
+                .split("\n")
+                .filter((line) => line.startsWith("data:"))
+                .map((line) => JSON.parse(line.slice(5)))
+            : [JSON.parse(text)];
+          return messages.flatMap(
+            (message) =>
+              message.result?.tools?.map((tool: { readonly name: string }) => tool.name) ?? [],
+          );
+        });
+
+        // While the store is failing: fails closed to solo (hides solo_probe)
+        // and does not cache the failure.
+        const readsBeforeFirstList = modeReads;
+        expect(yield* listTools).toEqual([]);
+        expect(modeReads).toBe(readsBeforeFirstList + 1);
+
+        // Once the store recovers, the very next call re-queries the store without
+        // waiting out the cache TTL and restores orchestrate mode.
+        shouldFail = false;
+        expect(yield* listTools).toEqual(["solo_probe"]);
+        expect(modeReads).toBe(readsBeforeFirstList + 2);
+        // Subsequent call uses the cached value.
+        expect(yield* listTools).toEqual(["solo_probe"]);
+        expect(modeReads).toBe(readsBeforeFirstList + 2);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

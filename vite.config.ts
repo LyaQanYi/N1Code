@@ -8,6 +8,7 @@ import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 const TEST_EXCLUDE = [
   "**/.repos/**",
   "**/.t3/**",
+  "**/.n1/**",
   "**/node_modules/**",
   "**/dist/**",
   "**/dist-electron/**",

@@ -95,6 +95,13 @@ const stageN1CliNpm = Effect.fn("stageN1CliNpm")(function* (input: {
     }
   }
 
+  const migrationsDir = path.join(serverDir, "src/persistence/Migrations");
+  const migrationIds = (yield* fs.readDirectory(migrationsDir)).flatMap((name) => {
+    const id = /^(\d+)_\w+\.ts$/.exec(name)?.[1];
+    return id === undefined ? [] : [Number(id)];
+  });
+  const databaseMigration = Math.max(0, ...migrationIds);
+
   const versionOverride = Option.isSome(input.version) ? input.version.value.trim() : "";
   const resolvedVersion =
     versionOverride || (typeof serverPkg.version === "string" ? serverPkg.version : "0.1.0");
@@ -117,6 +124,7 @@ const stageN1CliNpm = Effect.fn("stageN1CliNpm")(function* (input: {
     engines: rootPkg.engines ?? { node: ">=24.0.0" },
     bin: serverPkg.bin ?? { n1: "./dist/bin.mjs" },
     files: ["dist", "README.md", "LICENSE"],
+    t3code: { databaseMigration },
     dependencies: resolvedDeps,
   };
 

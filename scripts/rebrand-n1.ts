@@ -9,7 +9,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
+
+class RebrandCheckError extends Schema.TaggedError<RebrandCheckError>()("RebrandCheckError", {
+  message: Schema.String,
+}) {}
 
 const SCAN_DIRS = [
   "apps",
@@ -404,11 +409,9 @@ const rebrandN1 = Effect.fn("rebrandN1")(function* (input: {
 
   if (input.check && changed.length > 0) {
     const paths = changed.map((item) => `    * ${item.relPath}`).join("\n");
-    return yield* Effect.fail(
-      new Error(
-        `[rebrand-n1] --check found ${changed.length} file(s) that still need rebranding:\n${paths}`,
-      ),
-    );
+    return yield* new RebrandCheckError({
+      message: `[rebrand-n1] --check found ${changed.length} file(s) that still need rebranding:\n${paths}`,
+    });
   }
 });
 

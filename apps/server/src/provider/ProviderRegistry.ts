@@ -1440,15 +1440,14 @@ export const layer = Layer.effect(
       const instances = yield* instanceRegistry.listInstances;
       yield* Effect.forEach(
         instances.filter(
-          (instance) =>
-            // A disabled instance has no live caches worth invalidating, and resolving
-            // its maintenance would only spawn the CLI probes it never runs.
-            instance.enabled &&
-            (input.instanceId === undefined || input.instanceId === instance.instanceId),
+          (instance) => input.instanceId === undefined || input.instanceId === instance.instanceId,
         ),
         (instance) =>
           Effect.gen(function* () {
             yield* instance.invalidateCaches ?? Effect.void;
+            // A disabled instance has no live maintenance to resolve; skip spawning
+            // installer probes while still clearing any cached metadata above.
+            if (!instance.enabled) return;
             // Instance and full refreshes resolve installer metadata fresh
             // themselves; a cached workspace refresh needs it resolved here.
             const maintenance = yield* instance.snapshot.resolveMaintenance({

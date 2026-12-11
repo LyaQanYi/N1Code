@@ -134,14 +134,22 @@ describe("acpShouldExposeTerminalFallback", () => {
     expect(
       acpShouldExposeTerminalFallback({
         mcpOverHttp: false,
+        initialized: true,
         mcpCapabilities: { http: true },
       }),
     ).toBe(true);
-    expect(acpShouldExposeTerminalFallback({})).toBe(true);
+    // Before `initialize` completes, never leak terminal fallback bearer tokens into child env.
+    expect(acpShouldExposeTerminalFallback({})).toBe(false);
+    expect(acpShouldExposeTerminalFallback({ initialized: false })).toBe(false);
+    // Once initialized without native ACP/HTTP MCP support (even when mcpCapabilities is omitted),
+    // terminal fallback is enabled for `terminal/create`.
+    expect(acpShouldExposeTerminalFallback({ initialized: true })).toBe(true);
+    expect(acpShouldExposeTerminalFallback({ mcpCapabilities: {} })).toBe(true);
     // Explicit flavor setting takes precedence.
     expect(
       acpShouldExposeTerminalFallback({
         allowMcpTerminalFallback: false,
+        initialized: true,
       }),
     ).toBe(false);
     expect(

@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -306,30 +307,71 @@ const linkedEnvironmentsOff = HttpServerResponse.jsonUnsafe(
 const FORGE_LOOKUP_WAIT = Duration.seconds(1);
 
 /**
- * `/mcp` auth reads the calling thread's orchestration mode per request to gate
- * Solo/Orchestrate tools; this one-minute cache replaces the shell's
- * multi-query transaction, and `layerOrchestrationModeSync` refreshes entries
- * on `thread.orchestration-mode-updated`. Null means no override.
+ * Scoped cache shared between `/mcp` auth middleware and `layerOrchestrationModeSync`
+ * inside `layerMcpTransport`, avoiding module-global state and never caching transient DB errors.
  */
-let orchestrationModes: Cache.Cache<ThreadId, OrchestrationMode | null> | undefined;
+class McpOrchestrationModeCache extends Context.Service<
+  McpOrchestrationModeCache,
+  {
+    readonly get: (threadId: ThreadId) => Effect.Effect<OrchestrationMode | undefined>;
+    readonly set: (threadId: ThreadId, mode: OrchestrationMode | null) => Effect.Effect<void>;
+  }
+>()("@n1-code/cli/mcp/McpHttpServer/McpOrchestrationModeCache") {}
+
+const makeOrchestrationModeCache = Effect.gen(function* () {
+  const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const cache = yield* Cache.makeWith(
+    (threadId: ThreadId) =>
+      Option.isNone(projections)
+        ? Effect.succeed<OrchestrationMode | null>(null)
+        : projections.value.getThreadOrchestrationMode(threadId),
+    {
+      capacity: 1_000,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.minutes(1) : Duration.zero),
+    },
+  );
+  const get = Effect.fn("McpOrchestrationModeCache.get")(function* (threadId: ThreadId) {
+    // Transient DB lookup errors use `Duration.zero` TTL above so they are not cached,
+    // and fail closed to `"solo"` so Solo-gated tools are never exposed on a read failure.
+    return yield* Cache.get(cache, threadId).pipe(
+      Effect.map((mode) => (mode === null ? undefined : mode)),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("failed to read thread orchestration mode for /mcp auth", {
+          threadId,
+          cause: Cause.pretty(cause),
+        }).pipe(Effect.as<OrchestrationMode | undefined>("solo")),
+      ),
+    );
+  });
+  const set = Effect.fn("McpOrchestrationModeCache.set")(function* (
+    threadId: ThreadId,
+    mode: OrchestrationMode | null,
+  ) {
+    return yield* Cache.set(cache, threadId, mode);
+  });
+  return McpOrchestrationModeCache.of({ get, set });
+});
+
+const layerOrchestrationModeCache = Layer.effect(
+  McpOrchestrationModeCache,
+  makeOrchestrationModeCache,
+);
 
 const makeOrchestrationModeSync = Effect.gen(function* () {
   const server = yield* McpServer.McpServer;
   const announce = Effect.ignore(server.notifications["notifications/tools/list_changed"]({}));
   const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
   if (Option.isNone(threads)) return;
+  const cache = yield* Effect.serviceOption(McpOrchestrationModeCache);
   const scope = yield* Effect.scope;
   yield* Stream.runForEach(threads.value.streamDomainEvents, (event) =>
     event.type === "thread.orchestration-mode-updated"
-      ? Effect.suspend(() => {
-          const cache = orchestrationModes;
-          return Effect.andThen(
-            cache === undefined
-              ? Effect.void
-              : Cache.set(cache, event.threadId, event.payload.orchestrationMode ?? null),
-            announce,
-          );
-        })
+      ? Effect.andThen(
+          Option.isNone(cache)
+            ? Effect.void
+            : cache.value.set(event.threadId, event.payload.orchestrationMode ?? null),
+          announce,
+        )
       : Effect.void,
   ).pipe(Effect.forkIn(scope));
 });
@@ -340,13 +382,6 @@ const makeOrchestrationModeSync = Effect.gen(function* () {
  * caches per request.
  */
 export const layerOrchestrationModeSync = Layer.effectDiscard(makeOrchestrationModeSync);
-
-/** Tests build several auth middlewares per process; each resets the shared cache. */
-export const __testing = {
-  resetOrchestrationModes: () => {
-    orchestrationModes = undefined;
-  },
-};
 
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
@@ -368,20 +403,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
-  // Built once for the process; the mode-sync subscription refreshes its entries on
-  // `thread.orchestration-mode-updated`, so a switched thread is not served stale for the TTL.
-  const orchestrationModesCache =
-    orchestrationModes ??
-    (orchestrationModes = yield* Cache.make({
-      capacity: 1_000,
-      timeToLive: Duration.minutes(1),
-      lookup: (threadId: ThreadId): Effect.Effect<OrchestrationMode | null> =>
-        Option.isNone(projections)
-          ? Effect.succeed(null)
-          : projections.value
-              .getThreadOrchestrationMode(threadId)
-              .pipe(Effect.orElseSucceed(() => null)),
-    }));
+  const orchestrationModesCache = yield* Effect.serviceOption(McpOrchestrationModeCache);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
   // `notifications/events/terminated`, which cutting the body here would lose.
@@ -468,10 +490,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           );
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     const threadOrchestrationMode =
-      limited.thread !== undefined
-        ? yield* Cache.get(orchestrationModesCache, limited.thread.threadId).pipe(
-            Effect.map((mode) => (mode === null ? undefined : mode)),
-          )
+      limited.thread !== undefined && Option.isSome(orchestrationModesCache)
+        ? yield* orchestrationModesCache.value.get(limited.thread.threadId)
         : undefined;
     const thread =
       limited.thread === undefined
@@ -1710,7 +1730,9 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     protocols: mcpProtocols,
     allowSessionTermination: true,
     registrations,
-  }).pipe(Layer.provide(layerMcpAuthMiddleware));
+  }).pipe(
+    Layer.provide(layerMcpAuthMiddleware.pipe(Layer.provideMerge(layerOrchestrationModeCache))),
+  );
 
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(

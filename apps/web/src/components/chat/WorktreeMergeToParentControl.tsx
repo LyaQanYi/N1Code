@@ -14,7 +14,7 @@ import {
   CheckCircle2Icon,
   Loader2Icon,
 } from "lucide-react";
-import { useEffectEvent, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useOrchestrationPreferences } from "~/orchestrationPreferences";
 import { useQuietThreadShell } from "~/state/entities";
@@ -28,6 +28,21 @@ function mergeActionKey(strategy: GitCollectAndMergeStrategy, cleanupWorktree: b
 }
 
 export function WorktreeMergeToParentControl(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly worktreePath: string | null;
+}) {
+  // Key on environmentId + threadId so switching threads or environments unmounts the old control
+  // (invalidating any in-flight merge response) and resets all local confirmation/result state.
+  return (
+    <WorktreeMergeToParentControlInner
+      key={`${props.environmentId}:${props.threadId}`}
+      {...props}
+    />
+  );
+}
+
+function WorktreeMergeToParentControlInner(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly worktreePath: string | null;
@@ -49,23 +64,25 @@ export function WorktreeMergeToParentControl(props: {
   const [confirmCleanupKey, setConfirmCleanupKey] = useState<string | null>(null);
   const childRunning = threadRuntimeIsActive(shell?.runtime ?? null);
 
-  // Panes reuse this control across child threads; stale merge output must not bleed across them.
-  const [shownThreadId, setShownThreadId] = useState(props.threadId);
-  if (shownThreadId !== props.threadId) {
-    setShownThreadId(props.threadId);
-    setPendingStrategy(null);
-    setLastResult(null);
-    setErrorText(null);
+  if (childRunning && confirmCleanupKey !== null) {
     setConfirmCleanupKey(null);
   }
-  const currentThreadId = useEffectEvent(() => props.threadId);
+  const mountedRef = useRef(true);
+  const requestGenerationRef = useRef(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount lifetime so an async merge response for a switched-away thread never writes back
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   if (shell?.lineage.relationshipToParent !== "subagent" || props.worktreePath === null) {
     return null;
   }
 
   const runMerge = async (strategy: GitCollectAndMergeStrategy, cleanupWorktree: boolean) => {
-    const requestedThreadId = currentThreadId();
+    const requestGeneration = ++requestGenerationRef.current;
     setPendingStrategy(mergeActionKey(strategy, cleanupWorktree));
     setErrorText(null);
     setConfirmCleanupKey(null);
@@ -77,7 +94,7 @@ export function WorktreeMergeToParentControl(props: {
         cleanupWorktree,
       },
     });
-    if (currentThreadId() !== requestedThreadId) return;
+    if (!mountedRef.current || requestGenerationRef.current !== requestGeneration) return;
     setPendingStrategy(null);
     if (result._tag === "Success") {
       setLastResult(result.value);
@@ -99,7 +116,9 @@ export function WorktreeMergeToParentControl(props: {
   };
 
   const preferredStrategy = orchestrationPreferences.defaultMergeStrategy;
-  const preferredCleanup = orchestrationPreferences.cleanupWorktreeAfterMerge;
+  // diff_only is read-only inspection; never pair it with destructive worktree cleanup.
+  const preferredCleanup =
+    preferredStrategy !== "diff_only" && orchestrationPreferences.cleanupWorktreeAfterMerge;
   const primaryLabel =
     preferredStrategy === "diff_only"
       ? gt`Inspect Diff`

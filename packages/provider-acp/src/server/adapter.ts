@@ -1261,12 +1261,21 @@ function acpUserMcpServers(
 export function acpShouldExposeTerminalFallback(input: {
   readonly allowMcpTerminalFallback?: boolean | undefined;
   readonly mcpOverHttp?: boolean | undefined;
+  readonly initialized?: boolean | undefined;
   readonly mcpCapabilities?:
     | NonNullable<EffectAcpSchema.InitializeResponse["agentCapabilities"]>["mcpCapabilities"]
     | undefined;
 }): boolean {
   if (input.allowMcpTerminalFallback !== undefined) {
     return input.allowMcpTerminalFallback;
+  }
+  // Never expose terminal fallback bearer tokens before `initialize` completes and
+  // confirms whether native ACP or HTTP MCP transport is supported.
+  if (
+    input.initialized === false ||
+    (input.initialized === undefined && input.mcpCapabilities === undefined)
+  ) {
+    return false;
   }
   if (input.mcpCapabilities?.acp === true) {
     return false;
@@ -2728,6 +2737,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
     const exposeTerminalFallback = acpShouldExposeTerminalFallback({
       allowMcpTerminalFallback: flavor.allowMcpTerminalFallback,
       mcpOverHttp: flavor.mcpOverHttp,
+      initialized: initializeResult !== undefined,
       mcpCapabilities: initializeResult?.agentCapabilities?.mcpCapabilities,
     });
     return threadId === null

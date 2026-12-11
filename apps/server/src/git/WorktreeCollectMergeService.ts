@@ -351,15 +351,19 @@ function parseNumstat(output: string): {
   return { files, insertions, deletions };
 }
 
-function parsePorcelainPaths(output: string): ReadonlyArray<string> {
+function parsePorcelainZPaths(output: string): ReadonlyArray<string> {
   const files: Array<string> = [];
-  for (const line of output.split(/\r?\n/u)) {
-    if (line.length < 4) continue;
-    const pathPart = line.slice(3).trim();
-    const renamed = pathPart.includes(" -> ")
-      ? (pathPart.split(" -> ").at(-1) ?? pathPart)
-      : pathPart;
-    if (renamed) files.push(renamed);
+  const entries = output.split("\0");
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (!entry || entry.length < 4) continue;
+    const status = entry.slice(0, 2);
+    const filePath = entry.slice(3);
+    if (filePath) files.push(filePath);
+    // In `-z` porcelain output, rename/copy entries emit a second NUL-terminated original path.
+    if (status.includes("R") || status.includes("C")) {
+      i += 1;
+    }
   }
   return files;
 }
@@ -467,7 +471,9 @@ export const collectAndMergeWorktree = Effect.fn(
   const gitOptions: RunGitOptions = { timeoutMs: params.gitTimeoutMs };
   const cleanupGitOptions: RunGitOptions = {
     timeoutMs:
-      params.gitTimeoutMs !== undefined && Number.isFinite(params.gitTimeoutMs)
+      params.gitTimeoutMs !== undefined &&
+      Number.isFinite(params.gitTimeoutMs) &&
+      params.gitTimeoutMs > 0
         ? Math.max(params.gitTimeoutMs, 10_000)
         : DEFAULT_GIT_TIMEOUT_MS,
   };
@@ -665,10 +671,11 @@ export const collectAndMergeWorktree = Effect.fn(
             "core.quotepath=false",
             "status",
             "--porcelain=v1",
+            "-z",
             "-uall",
           ]);
-          if (childStatus.exitCode === 0 && childStatus.stdout.trim().length > 0) {
-            for (const file of parsePorcelainPaths(childStatus.stdout)) {
+          if (childStatus.exitCode === 0 && childStatus.stdout.length > 0) {
+            for (const file of parsePorcelainZPaths(childStatus.stdout)) {
               allFiles.add(file);
             }
             const wtNumstat = yield* execGit(canonicalChild, [
@@ -699,12 +706,10 @@ export const collectAndMergeWorktree = Effect.fn(
               "ls-files",
               "--others",
               "--exclude-standard",
+              "-z",
             ]);
-            if (untrackedRes.exitCode === 0 && untrackedRes.stdout.trim().length > 0) {
-              const untrackedFiles = untrackedRes.stdout
-                .split(/\r?\n/u)
-                .map((line) => line.trim())
-                .filter(Boolean);
+            if (untrackedRes.exitCode === 0 && untrackedRes.stdout.length > 0) {
+              const untrackedFiles = untrackedRes.stdout.split("\0").filter(Boolean);
               const untrackedPatches: Array<string> = [];
               let remainingBudget = Math.max(
                 0,
@@ -1063,6 +1068,16 @@ export const collectAndMergeWorktree = Effect.fn(
         },
       );
 
+      const parentHeadBeforeRes = yield* execGit(canonicalParent, ["rev-parse", "HEAD"]);
+      const parentHeadBefore =
+        parentHeadBeforeRes.exitCode === 0 ? parentHeadBeforeRes.stdout.trim() : "";
+      let postCommitHookWarning: string | undefined;
+
+      const rollbackStatusSuffix = (clean: boolean, label: string) =>
+        clean
+          ? `${label} cleanly.`
+          : `Automatic rollback could not be verified clean; inspect parent working tree manually before retrying.`;
+
       if (params.strategy === "merge") {
         const [nameRes, emailRes] = yield* Effect.all([
           execGit(canonicalParent, ["config", "--get", "user.name"]),
@@ -1085,23 +1100,41 @@ export const collectAndMergeWorktree = Effect.fn(
           effectiveChildRef,
         ]);
         if (mergeRes.exitCode !== 0) {
-          const { conflictFiles, abortedCleanly } = yield* abortAndVerifyClean(false);
-          const isConflict = conflictFiles.length > 0;
-          return {
-            merged: false,
-            strategy: "merge" as const,
-            targetBranch,
-            childBranch,
-            commitSha: null,
-            ...summary,
-            conflictFiles,
-            abortedCleanly,
-            worktreeCleaned: false,
-            errorCode: isConflict ? ("MERGE_CONFLICT" as const) : ("GIT_ERROR" as const),
-            message: isConflict
-              ? `Merge conflict in ${conflictFiles.join(", ")}. Parent working tree was automatically restored.`
-              : `Git merge failed and was aborted cleanly: ${(mergeRes.stderr || mergeRes.stdout).trim()}`,
-          };
+          // A slow post-merge hook can fail/time out AFTER git already advanced HEAD.
+          const postHeadRes = yield* execCleanupGit(canonicalParent, ["rev-parse", "HEAD"]);
+          const postHead = postHeadRes.exitCode === 0 ? postHeadRes.stdout.trim() : "";
+          const landedBeforeHookExit =
+            parentHeadBefore.length > 0 &&
+            postHead.length > 0 &&
+            postHead !== parentHeadBefore &&
+            (yield* execCleanupGit(canonicalParent, [
+              "merge-base",
+              "--is-ancestor",
+              effectiveChildRef,
+              "HEAD",
+            ])).exitCode === 0;
+          if (landedBeforeHookExit) {
+            postCommitHookWarning = `Note: git merge committed to HEAD, but a post-merge hook exited with code ${mergeRes.exitCode} (${(mergeRes.stderr || mergeRes.stdout).trim() || "timed out"}).`;
+          } else {
+            const { conflictFiles, abortedCleanly } = yield* abortAndVerifyClean(false);
+            const isConflict = conflictFiles.length > 0;
+            const detail = (mergeRes.stderr || mergeRes.stdout).trim();
+            return {
+              merged: false,
+              strategy: "merge" as const,
+              targetBranch,
+              childBranch,
+              commitSha: null,
+              ...summary,
+              conflictFiles,
+              abortedCleanly,
+              worktreeCleaned: false,
+              errorCode: isConflict ? ("MERGE_CONFLICT" as const) : ("GIT_ERROR" as const),
+              message: isConflict
+                ? `Merge conflict in ${conflictFiles.join(", ")}. ${rollbackStatusSuffix(abortedCleanly, "Parent working tree was automatically restored")}`
+                : `Git merge failed (${rollbackStatusSuffix(abortedCleanly, "aborted")}): ${detail}`,
+            };
+          }
         }
       } else {
         // strategy === "squash"
@@ -1109,6 +1142,7 @@ export const collectAndMergeWorktree = Effect.fn(
         if (squashRes.exitCode !== 0) {
           const { conflictFiles, abortedCleanly } = yield* abortAndVerifyClean(true);
           const isConflict = conflictFiles.length > 0;
+          const detail = (squashRes.stderr || squashRes.stdout).trim();
           return {
             merged: false,
             strategy: "squash" as const,
@@ -1121,8 +1155,8 @@ export const collectAndMergeWorktree = Effect.fn(
             worktreeCleaned: false,
             errorCode: isConflict ? ("MERGE_CONFLICT" as const) : ("GIT_ERROR" as const),
             message: isConflict
-              ? `Squash merge conflict in ${conflictFiles.join(", ")}. Parent working tree was automatically restored.`
-              : `Git squash merge failed and was rolled back cleanly: ${(squashRes.stderr || squashRes.stdout).trim()}`,
+              ? `Squash merge conflict in ${conflictFiles.join(", ")}. ${rollbackStatusSuffix(abortedCleanly, "Parent working tree was automatically restored")}`
+              : `Git squash merge failed (${rollbackStatusSuffix(abortedCleanly, "rolled back")}): ${detail}`,
           };
         }
         const commitArgs = yield* gitCommitArgsWithFallbackIdentity(
@@ -1135,30 +1169,41 @@ export const collectAndMergeWorktree = Effect.fn(
           commitRes.exitCode !== 0 &&
           !/nothing to commit/iu.test(commitRes.stdout + commitRes.stderr)
         ) {
-          const { conflictFiles, abortedCleanly } = yield* abortAndVerifyClean(true);
-          return {
-            merged: false,
-            strategy: "squash" as const,
-            targetBranch,
-            childBranch,
-            commitSha: null,
-            ...summary,
-            conflictFiles,
-            abortedCleanly,
-            worktreeCleaned: false,
-            errorCode: "GIT_ERROR" as const,
-            message: `Squash commit failed and was rolled back cleanly: ${(commitRes.stderr || commitRes.stdout).trim()}`,
-          };
+          // A slow post-commit hook can fail/time out AFTER git already created the squash commit.
+          const postHeadRes = yield* execCleanupGit(canonicalParent, ["rev-parse", "HEAD"]);
+          const postHead = postHeadRes.exitCode === 0 ? postHeadRes.stdout.trim() : "";
+          if (parentHeadBefore.length > 0 && postHead.length > 0 && postHead !== parentHeadBefore) {
+            postCommitHookWarning = `Note: squash commit landed on HEAD, but a post-commit hook exited with code ${commitRes.exitCode} (${(commitRes.stderr || commitRes.stdout).trim() || "timed out"}).`;
+          } else {
+            const { conflictFiles, abortedCleanly } = yield* abortAndVerifyClean(true);
+            const detail = (commitRes.stderr || commitRes.stdout).trim();
+            return {
+              merged: false,
+              strategy: "squash" as const,
+              targetBranch,
+              childBranch,
+              commitSha: null,
+              ...summary,
+              conflictFiles,
+              abortedCleanly,
+              worktreeCleaned: false,
+              errorCode: "GIT_ERROR" as const,
+              message: `Squash commit failed (${rollbackStatusSuffix(abortedCleanly, "rolled back")}): ${detail}`,
+            };
+          }
         }
-        if (commitRes.exitCode !== 0) {
+        if (commitRes.exitCode !== 0 && postCommitHookWarning === undefined) {
           yield* removeSquashMsg();
         }
       }
 
-      const newHeadRes = yield* execGit(canonicalParent, ["rev-parse", "HEAD"]);
+      const newHeadRes = yield* execCleanupGit(canonicalParent, ["rev-parse", "HEAD"]);
       const commitSha = newHeadRes.exitCode === 0 ? newHeadRes.stdout.trim() || null : null;
       const cleanup = yield* cleanupAfterSuccess();
       const baseMessage = `Integrated ${childBranch || effectiveChildRef} into ${targetBranch} via ${params.strategy}${commitSha ? ` (${commitSha.slice(0, 8)})` : ""}.`;
+      const messageParts = [baseMessage, postCommitHookWarning, cleanup.note].filter(
+        (part): part is string => Boolean(part),
+      );
 
       return {
         merged: true,
@@ -1171,7 +1216,7 @@ export const collectAndMergeWorktree = Effect.fn(
         abortedCleanly: true,
         worktreeCleaned: cleanup.cleaned,
         errorCode: null,
-        message: cleanup.note ? `${baseMessage} ${cleanup.note}` : baseMessage,
+        message: messageParts.join(" "),
       };
     }),
   );
