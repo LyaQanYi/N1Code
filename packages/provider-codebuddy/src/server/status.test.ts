@@ -32,9 +32,9 @@ describe("provider-codebuddy settings, ACP support, and status parsing", () => {
     expect(codebuddyModeValue({ runtimeMode: "auto-accept-edits" })).toBe("acceptEdits");
     expect(codebuddyModeValue({ runtimeMode: "auto" })).toBe("auto");
     expect(codebuddyModeValue({ runtimeMode: "full-access" })).toBe("bypassPermissions");
-    expect(
-      codebuddyModeValue({ runtimeMode: "full-access", interactionMode: "plan" }),
-    ).toBe("plan");
+    expect(codebuddyModeValue({ runtimeMode: "full-access", interactionMode: "plan" })).toBe(
+      "plan",
+    );
   });
 
   it("builds distinct ACP args for standalone CodeBuddy vs WorkBuddy lite-wb bundle", () => {
@@ -61,7 +61,7 @@ describe("provider-codebuddy settings, ACP support, and status parsing", () => {
       const encoder = new TextEncoder();
       const raw = Stream.make(
         encoder.encode(
-          "\n  CodeBuddy Code HTTP Server\n\n  Endpoint  http://127.0.0.1:65325\n\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n",
+          '\n  CodeBuddy Code HTTP Server\n\n  Endpoint  http://127.0.0.1:65325\n\n{"jsonrpc":"2.0","id":1,"result":{}}\n',
         ),
       );
       const chunks = yield* stripCodebuddyStdoutNoise(raw).pipe(

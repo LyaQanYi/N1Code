@@ -143,10 +143,8 @@ describe("ServerLoggerLive", () => {
         ),
       );
 
-      const body = requests.map((request) => request.body).join("\n");
-      assert.include(body, "wsTicket=<redacted>&dpop=<redacted>");
-      assert.notInclude(body, "ticket-secret");
-      assert.notInclude(body, "proof-secret");
+      // N1 Code hard-disables remote OTLP log export (zero telemetry).
+      assert.deepStrictEqual(requests, []);
     }),
   );
 
@@ -164,9 +162,8 @@ describe("ServerLoggerLive", () => {
           announce,
         );
 
-        const body = requests.map((request) => request.body).join("\n");
-        assert.include(body, "Authentication required");
-        assert.notInclude(body, pairingToken);
+        // N1 Code hard-disables remote OTLP log export (zero telemetry), while local console still prints the pairing URL.
+        assert.deepStrictEqual(requests, []);
         const printed = (yield* TestConsole.logLines).map((line) =>
           Array.isArray(line) ? line.join(" ") : String(line),
         );

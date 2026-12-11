@@ -70,7 +70,9 @@ it.effect("answers both primary and secondary workbench window top frames", () =
   Effect.gen(function* () {
     const primaryFrame = {};
     const secondaryFrame = {};
-    const primary = { webContents: { id: 1, mainFrame: primaryFrame } } as unknown as Electron.BrowserWindow;
+    const primary = {
+      webContents: { id: 1, mainFrame: primaryFrame },
+    } as unknown as Electron.BrowserWindow;
     const secondary = {
       webContents: { id: 2, mainFrame: secondaryFrame },
     } as unknown as Electron.BrowserWindow;
@@ -113,14 +115,14 @@ it.effect("answers both primary and secondary workbench window top frames", () =
       ),
     );
     const secondarySubframeRes = yield* Effect.promise(() =>
-      Promise.resolve(invoke.get("token")!({ sender: { id: 2 }, senderFrame: {} }, undefined)).catch(
-        () => "rejected",
-      ),
+      Promise.resolve(
+        invoke.get("token")!({ sender: { id: 2 }, senderFrame: {} }, undefined),
+      ).catch(() => "rejected"),
     );
     const guestRes = yield* Effect.promise(() =>
-      Promise.resolve(invoke.get("token")!({ sender: { id: 3 }, senderFrame: {} }, undefined)).catch(
-        () => "rejected",
-      ),
+      Promise.resolve(
+        invoke.get("token")!({ sender: { id: 3 }, senderFrame: {} }, undefined),
+      ).catch(() => "rejected"),
     );
     assert.equal(secondaryRes, "secret");
     assert.equal(secondarySubframeRes, "rejected");

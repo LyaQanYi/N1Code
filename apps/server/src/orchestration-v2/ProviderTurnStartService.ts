@@ -1500,48 +1500,42 @@ export const layer: Layer.Layer<
       }
       const candidateLeadOrchestrationPreamble =
         orchestrationMode === "orchestrate" &&
+        Option.isSome(providerRegistry) &&
         session.providerSession.capabilities.tools.supportsMcpTools === true &&
         projection.thread.lineage.relationshipToParent === null &&
         !slashCommand &&
         !goalCommand &&
         !isProviderCommand(providerMessage)
-          ? yield* (
-              Option.isSome(providerRegistry)
-                ? Effect.all([
-                    providerRegistry.value.getProviders.pipe(Effect.orElseSucceed(() => [])),
-                    Option.isSome(serverSettings)
-                      ? serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => undefined))
-                      : Effect.undefined,
-                  ]).pipe(
-                    Effect.map(([providers, settings]) =>
-                      providers
-                        .filter(
-                          (provider) =>
-                            provider.enabled &&
-                            (settings === undefined ||
-                              resolveProjectProviderInstanceEnabled(
-                                settings,
-                                projection.thread.projectId,
-                                provider.instanceId,
-                              )) &&
-                            provider.installed &&
-                            isProviderAvailable(provider) &&
-                            provider.status !== "error" &&
-                            provider.status !== "disabled" &&
-                            provider.auth.status !== "unauthenticated",
-                        )
-                        .map((provider) => {
-                          const kindTag =
-                            provider.driver === "acpRegistry" ? "ACP" : provider.driver;
-                          return provider.displayName &&
-                            provider.displayName !== provider.instanceId
-                            ? `${provider.instanceId} [${kindTag}] (${provider.displayName})`
-                            : `${provider.instanceId} [${kindTag}]`;
-                        }),
-                    ),
+          ? yield* Effect.all([
+              providerRegistry.value.getProviders.pipe(Effect.orElseSucceed(() => [])),
+              Option.isSome(serverSettings)
+                ? serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => undefined))
+                : Effect.undefined,
+            ]).pipe(
+              Effect.map(([providers, settings]) =>
+                providers
+                  .filter(
+                    (provider) =>
+                      provider.enabled &&
+                      (settings === undefined ||
+                        resolveProjectProviderInstanceEnabled(
+                          settings,
+                          projection.thread.projectId,
+                          provider.instanceId,
+                        )) &&
+                      provider.installed &&
+                      isProviderAvailable(provider) &&
+                      provider.status !== "error" &&
+                      provider.status !== "disabled" &&
+                      provider.auth.status !== "unauthenticated",
                   )
-                : Effect.succeed([] as ReadonlyArray<string>)
-            ).pipe(
+                  .map((provider) => {
+                    const kindTag = provider.driver === "acpRegistry" ? "ACP" : provider.driver;
+                    return provider.displayName && provider.displayName !== provider.instanceId
+                      ? `${provider.instanceId} [${kindTag}] (${provider.displayName})`
+                      : `${provider.instanceId} [${kindTag}]`;
+                  }),
+              ),
               Effect.map((availableProviders) => {
                 const providerList =
                   availableProviders.length > 0

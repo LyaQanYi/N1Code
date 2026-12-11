@@ -4,48 +4,28 @@
   "0d4569fb5cff90e0": "Buscando una versión más reciente…",
   "be924a534cb8ecc5": [
     "La versión ",
-    [
-      "version"
-    ],
+    ["version"],
     " está disponible. Puede incluir una corrección."
   ],
-  "72dea87608e4858d": [
-    "Actualizar a ",
-    [
-      "version"
-    ]
-  ],
+  "72dea87608e4858d": ["Actualizar a ", ["version"]],
   "1c657fa96f1bfe31": [
     "Descargando ",
-    [
-      "version"
-    ],
+    ["version"],
     ". N1 Code se reiniciará cuando termine la descarga."
   ],
   "88c1b74f4bd10fc3": [
     "Descargando ",
-    [
-      "version"
-    ],
+    ["version"],
     " (",
-    [
-      "percent"
-    ],
+    ["percent"],
     " %). N1 Code se reiniciará cuando termine la descarga."
   ],
   "bf2b26aeee1552f1": [
     "La versión ",
-    [
-      "version"
-    ],
+    ["version"],
     " se inició correctamente en este ordenador. Descárgala e instálala para volver a ella."
   ],
-  "518893f91e445430": [
-    "Descargar ",
-    [
-      "version"
-    ]
-  ],
+  "518893f91e445430": ["Descargar ", ["version"]],
   "60372d4553a730fd": "Consigue otra versión en la página de versiones.",
   "c53bda742e62e95f": "Abrir versiones",
   "ac40ff0e839440b8": "La política gestionada de tu organización impidió que N1 Code se iniciara. Envía los detalles de abajo a tu administrador de TI.",
@@ -55,13 +35,9 @@
   "8ac85f6f6b935f15": "El servidor no escribió ninguna salida.",
   "e3656a5d5199a912": [
     "Versión ",
-    [
-      "version"
-    ],
+    ["version"],
     ". N1 Code lo vuelve a intentar en segundo plano. Registros: ",
-    [
-      "logDir"
-    ]
+    ["logDir"]
   ],
   "4f12f349194f1c68": "El backend de WSL sigue sin estar disponible",
   "6a397c015d841ac1": "N1 Code usará el backend de Windows en este inicio y volverá a intentar WSL la próxima vez que se abra la app.",
@@ -70,54 +46,34 @@
   "a7782ad3592509bd": "Another N1 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `n1 update`. If the older launcher cannot update, run `n1 service uninstall` and optionally reinstall with `n1 service install` from a current CLI. Use `npx @n1-code/cli@latest` if `n1` is missing or outdated, and pass `--base-dir` with the service's N1 home to each command. Then reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server.",
   "fbc87d09845c53bb": [
     "The N1 Code background service is using this N1 home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", port ",
-    [
-      "port"
-    ],
+    ["port"],
     ", version ",
-    [
-      "version"
-    ],
+    ["version"],
     "). Stop it with `n1 service uninstall`, passing `--base-dir` with this N1 home, and reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "00d0009cf0c13895": [
     "The N1 Code background service is using this N1 home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", port ",
-    [
-      "port"
-    ],
+    ["port"],
     "). Stop it with `n1 service uninstall`, passing `--base-dir` with this N1 home, and reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "e81726f37809ff90": [
     "Another N1 Code server (for example `n1 serve`, or one started over SSH) is using this N1 home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", port ",
-    [
-      "port"
-    ],
+    ["port"],
     ", version ",
-    [
-      "version"
-    ],
+    ["version"],
     "). If a N1 Code app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "db0376446e6db2c7": [
     "Another N1 Code server (for example `n1 serve`, or one started over SSH) is using this N1 home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", port ",
-    [
-      "port"
-    ],
+    ["port"],
     "). If a N1 Code app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "90ccaf218f2b1927": "Configurar Grabación de pantalla",
@@ -129,205 +85,77 @@
   "8930286b4c6e67d8": "Ninguna autoridad de confianza emitió este certificado.",
   "fafa28a9a0c86ad8": "Este certificado no es para esta dirección.",
   "534feb3050ddeb82": "Este certificado ha caducado o aún no es válido.",
-  "b5c3a0e2519a5be0": [
-    [
-      "origin"
-    ],
-    " quiere usar tu cámara y tu micrófono"
-  ],
-  "b1ae3d5ae4066f18": [
-    [
-      "origin"
-    ],
-    " quiere usar tu micrófono"
-  ],
-  "fae6dfa023d0a4a4": [
-    [
-      "origin"
-    ],
-    " quiere usar tu cámara"
-  ],
+  "b5c3a0e2519a5be0": [["origin"], " quiere usar tu cámara y tu micrófono"],
+  "b1ae3d5ae4066f18": [["origin"], " quiere usar tu micrófono"],
+  "fae6dfa023d0a4a4": [["origin"], " quiere usar tu cámara"],
   "ec607d94708975f8": "macOS ha impedido que N1 Code use tu cámara y tu micrófono",
   "2f82b4bc393d163a": "macOS ha impedido que N1 Code use tu micrófono",
   "0175203decc1d1fb": "macOS ha impedido que N1 Code use tu cámara",
   "c345d00924a92be1": "Abrir",
   "744985ab3a0d1e4e": "Cancelar",
-  "7fbe6d61df6b59b8": [
-    "¿Abrir este enlace ",
-    [
-      "protocol"
-    ],
-    "?"
-  ],
-  "e2bde7802b0fb8b2": [
-    "Una página del navegador quiere abrir otra aplicación:\n\n",
-    [
-      "url"
-    ]
-  ],
+  "7fbe6d61df6b59b8": ["¿Abrir este enlace ", ["protocol"], "?"],
+  "e2bde7802b0fb8b2": ["Una página del navegador quiere abrir otra aplicación:\n\n", ["url"]],
   "c4e4ae0b8fe1b147": "Confiar y recordar",
-  "1c99bdb4ea717497": [
-    [
-      "host"
-    ],
-    " tiene un certificado que no es de confianza"
-  ],
-  "cf80c5ce72c27154": [
-    "Emitido para: ",
-    [
-      "name"
-    ]
-  ],
-  "b6276c40af82225c": [
-    "Emitido por: ",
-    [
-      "name"
-    ]
-  ],
-  "d6aea91e5a2a33c0": [
-    "Válido: ",
-    [
-      "start"
-    ],
-    " – ",
-    [
-      "end"
-    ]
-  ],
-  "b6885e2f5a4dda1a": [
-    "Huella digital: ",
-    [
-      "fingerprint"
-    ]
-  ],
+  "1c99bdb4ea717497": [["host"], " tiene un certificado que no es de confianza"],
+  "cf80c5ce72c27154": ["Emitido para: ", ["name"]],
+  "b6276c40af82225c": ["Emitido por: ", ["name"]],
+  "d6aea91e5a2a33c0": ["Válido: ", ["start"], " – ", ["end"]],
+  "b6885e2f5a4dda1a": ["Huella digital: ", ["fingerprint"]],
   "adb80c5e0028772a": "Confía en él solo si sabes que este certificado pertenece al sitio. Al borrar las cookies de este perfil del navegador se olvida.",
-  "08b5d738539b7463": [
-    "No se pudo confiar en el certificado de ",
-    [
-      "host"
-    ]
-  ],
+  "08b5d738539b7463": ["No se pudo confiar en el certificado de ", ["host"]],
   "fdd888b4a6ae583f": "N1 Code no pudo guardar esta aprobación, así que la página sigue bloqueada. Comprueba que el disco no está lleno y que se puede escribir en su carpeta de datos y vuelve a intentarlo.",
   "68efd8afc5acda41": "Permitir",
   "b99b41c2bbd45a69": "Bloquear",
-  "50f30c68d9047924": [
-    [
-      "origin"
-    ],
-    " quiere conocer tu ubicación"
-  ],
-  "d2531b5fc19c58b3": [
-    [
-      "origin"
-    ],
-    " quiere ver el texto y las imágenes copiados al portapapeles"
-  ],
+  "50f30c68d9047924": [["origin"], " quiere conocer tu ubicación"],
+  "d2531b5fc19c58b3": [["origin"], " quiere ver el texto y las imágenes copiados al portapapeles"],
   "e65bbe9fcd576a10": "Aceptar",
   "1533958dc9fe50f9": "Permite N1 Code en Ajustes del Sistema › Privacidad y seguridad y, después, reinicia N1 Code.",
-  "2605288cfd106cc8": [
-    "Vista previa · ",
-    [
-      "title"
-    ]
-  ],
+  "2605288cfd106cc8": ["Vista previa · ", ["title"]],
   "5fc83e63e028cfed": "Vista previa del navegador",
   "9a977b37cce7d9ea": "Llave de acceso sin nombre",
   "8cfcc2b2943aae3e": "Elige una llave de acceso",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Estable",
   "401d077e95c45668": "¡Estás al día!",
-  "6209c0287e5723e1": [
-    "N1 Code ",
-    [
-      "version"
-    ],
-    " es la versión más reciente disponible."
-  ],
+  "6209c0287e5723e1": ["N1 Code ", ["version"], " es la versión más reciente disponible."],
   "bc180ba81f137d59": "Actualización disponible",
   "86291315de306905": "Hay una nueva versión de N1 Code disponible.",
-  "a0428db09e1b3e29": [
-    "N1 Code ",
-    [
-      "version"
-    ],
-    " está disponible."
-  ],
-  "ff9a67e28234c4d4": [
-    "Estás usando N1 Code ",
-    [
-      "version"
-    ],
-    "."
-  ],
+  "a0428db09e1b3e29": ["N1 Code ", ["version"], " está disponible."],
+  "ff9a67e28234c4d4": ["Estás usando N1 Code ", ["version"], "."],
   "716c7a6c7bba40ad": "Descargar",
   "e821adbeb7085e2f": "Más tarde",
   "6b1b0f96f8c91702": "Descargando actualización",
   "96ce877e69f145c1": "Ya se está descargando una nueva versión de N1 Code.",
-  "a96e7975c378d595": [
-    "Ya se está descargando N1 Code ",
-    [
-      "version"
-    ],
-    "."
-  ],
+  "a96e7975c378d595": ["Ya se está descargando N1 Code ", ["version"], "."],
   "e53efea34895f488": "Actualización lista",
   "72feee575080d2e5": "Una nueva versión de N1 Code está lista para instalarse.",
-  "c11e8bb2cbcce622": [
-    "N1 Code ",
-    [
-      "version"
-    ],
-    " está listo para instalarse."
-  ],
+  "c11e8bb2cbcce622": ["N1 Code ", ["version"], " está listo para instalarse."],
   "da5c16008c4f0cf2": "N1 Code se reiniciará para instalarla. Las tareas en ejecución se interrumpirán.",
   "2a756fa33474e953": "Reiniciar",
   "ff98238d55935e08": "Error al buscar actualizaciones",
   "fd5639b545281ae6": "No se pudo buscar actualizaciones.",
   "e370358afa225f8f": [
     "Esta compilación ",
-    [
-      "build"
-    ],
+    ["build"],
     " no puede actualizarse por sí sola desde el canal ",
-    [
-      "saved"
-    ],
+    ["saved"],
     ". Vuelve a poner el canal de actualizaciones en ",
-    [
-      "build"
-    ],
+    ["build"],
     " o usa Revisar junto a Canal de actualizaciones para reintentar el cambio a ",
-    [
-      "saved"
-    ],
+    ["saved"],
     "."
   ],
   "1f5f812f6dfbddce": "Se produjo un error desconocido. Vuelve a intentarlo más tarde.",
   "21f3082feec7a4a3": "Actualizaciones no disponibles",
   "f50c240922fc42a6": "Las actualizaciones automáticas no están disponibles ahora mismo.",
-  "461d2709ee66419a": [
-    "Acerca de ",
-    [
-      "appName"
-    ]
-  ],
+  "461d2709ee66419a": ["Acerca de ", ["appName"]],
   "7899be6b2ab267c9": "Buscar actualizaciones...",
   "87111169e6f002e4": "Ajustes...",
   "4a68edd86ac8138e": "Servicios",
-  "ea5807311cde5ccb": [
-    "Ocultar ",
-    [
-      "appName"
-    ]
-  ],
+  "ea5807311cde5ccb": ["Ocultar ", ["appName"]],
   "ed6261c81e85b1be": "Ocultar otros",
   "683ee862a8f20cb3": "Mostrar todo",
-  "3b81d07d6c446645": [
-    "Salir de ",
-    [
-      "appName"
-    ]
-  ],
+  "3b81d07d6c446645": ["Salir de ", ["appName"]],
   "ffed56920be4ec6e": "Close Pane",
   "2fc9e196cf9b50a6": "Cerrar ventana",
   "4da5f886c744e4cb": "New Session on the Right",

@@ -218,17 +218,15 @@ function ChatRouteLayout() {
     }
   });
 
-  const handleMoveFocusedPane = useStableCallback(
-    (direction: "left" | "right" | "up" | "down") => {
-      if (!shownTarget) return;
-      const state = useWorkspaceSplitStore.getState();
-      if (state.extraPanes.length === 0) return;
-      const result = movePane(shownTarget, state.focusedPaneIndex, direction);
-      if (result.primaryChanged) {
-        void navigateRouterToThreadTarget(router, result.primaryTarget);
-      }
-    },
-  );
+  const handleMoveFocusedPane = useStableCallback((direction: "left" | "right" | "up" | "down") => {
+    if (!shownTarget) return;
+    const state = useWorkspaceSplitStore.getState();
+    if (state.extraPanes.length === 0) return;
+    const result = movePane(shownTarget, state.focusedPaneIndex, direction);
+    if (result.primaryChanged) {
+      void navigateRouterToThreadTarget(router, result.primaryTarget);
+    }
+  });
 
   const handleFocusNextPane = useStableCallback(() => {
     if (useWorkspaceSplitStore.getState().extraPanes.length === 0) return;
@@ -401,7 +399,10 @@ function ChatRouteLayout() {
           handleSplitPane(storeState.focusedPaneIndex, "below");
           return;
         }
-        if ((event.code === "KeyW" || event.key.toLowerCase() === "w") && storeState.extraPanes.length > 0) {
+        if (
+          (event.code === "KeyW" || event.key.toLowerCase() === "w") &&
+          storeState.extraPanes.length > 0
+        ) {
           event.preventDefault();
           event.stopPropagation();
           handleClosePane(storeState.focusedPaneIndex);

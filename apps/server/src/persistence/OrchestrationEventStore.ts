@@ -181,6 +181,7 @@ interface ApplicationEventRow {
 
 const decodeV2EventJson = Schema.decodeUnknownEffect(OrchestrationV2DomainEventJson);
 const encodeV2EventJson = Schema.encodeEffect(OrchestrationV2DomainEventJson);
+const decodeV2StoredEvent = Schema.decodeUnknownEffect(OrchestrationV2StoredEvent);
 // decodeV2EventJson already validated the event; decoding it again here is the hot cost in replay.
 const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(
   OrchestrationV2StoredEvent.mapFields(({ event: _event, ...fields }) => fields),
@@ -538,12 +539,11 @@ const makeEventStore = Effect.gen(function* () {
               if (oldest !== undefined) promptHints.delete(oldest);
             }
           }
-          // `event` arrived typed, so only its header needs validating here.
-          const header = yield* decodeV2StoredEventHeader({
+          return yield* decodeV2StoredEvent({
             sequence: rows[0]?.sequence,
             commandId: input.commandId ?? null,
+            event,
           });
-          return { sequence: header.sequence, commandId: header.commandId, event };
         }),
       { concurrency: 1 },
     ).pipe(

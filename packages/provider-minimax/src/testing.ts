@@ -19,8 +19,5 @@ export {
   parseMinimaxAcpModels,
   parseMinimaxProviderList,
 } from "./server/status.ts";
-export {
-  parseMinimaxCodingPlanRemains,
-  probeMinimaxUsageLimits,
-} from "./server/usageLimits.ts";
+export { parseMinimaxCodingPlanRemains, probeMinimaxUsageLimits } from "./server/usageLimits.ts";
 export { makeMinimaxTextGeneration } from "./server/textGeneration.ts";

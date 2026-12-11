@@ -53,7 +53,19 @@ const SEA_TARGETS = {
 } as const;
 const packExecutableTarget = process.env.T3CODE_PACK_EXE_TARGET?.trim();
 const cliNodeVersion = rootPackageJson.engines.node;
-if (packExecutable && !packExecutableTarget && process.versions.node !== cliNodeVersion) {
+const minMajorMatch = /^>=(\d+)\b/.exec(cliNodeVersion);
+const nodeVersionSatisfies = (running: string, required: string): boolean => {
+  if (minMajorMatch) {
+    const runningMajor = Number(running.split(".")[0]);
+    return Number.isFinite(runningMajor) && runningMajor >= Number(minMajorMatch[1]);
+  }
+  return running === required;
+};
+if (
+  packExecutable &&
+  !packExecutableTarget &&
+  !nodeVersionSatisfies(process.versions.node, cliNodeVersion)
+) {
   throw new Error(
     `Native CLI executables must be built with Node ${cliNodeVersion}; running ${process.versions.node}.`,
   );
@@ -67,7 +79,7 @@ const packExecutableTargets = packExecutableTarget
   ? [
       {
         ...SEA_TARGETS[packExecutableTarget as keyof typeof SEA_TARGETS],
-        nodeVersion: cliNodeVersion,
+        nodeVersion: minMajorMatch ? process.versions.node : cliNodeVersion,
       },
     ]
   : undefined;

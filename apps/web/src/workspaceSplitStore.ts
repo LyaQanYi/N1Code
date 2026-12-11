@@ -614,7 +614,8 @@ export function createWorkspaceSplitStore(
             ok: true,
             focusedExisting: false,
             primaryTarget: target,
-            primaryChanged: primaryTarget === null || getSplitTargetKey(primaryTarget) !== targetKey,
+            primaryChanged:
+              primaryTarget === null || getSplitTargetKey(primaryTarget) !== targetKey,
             focusedPaneIndex: 0,
             rollback: () => {
               set({ paneOrigins: prevOrigins });

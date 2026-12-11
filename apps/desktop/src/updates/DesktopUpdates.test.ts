@@ -716,6 +716,8 @@ describe("DesktopUpdates under a managed policy", () => {
     policy: Partial<DesktopUpdatePolicy.UpdatePolicy>,
   ): DesktopUpdatePolicy.UpdatePolicy => ({
     ...DesktopUpdatePolicy.unmanagedUpdatePolicy,
+    mode: "auto",
+    allowNightly: true,
     message,
     ...policy,
   });

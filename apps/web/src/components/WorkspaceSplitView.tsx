@@ -160,10 +160,7 @@ const SplitGridPaneCell = memo(function SplitGridPaneCell({
     placement: Extract<SplitOpenPlacement, "right" | "below">,
   ) => void;
   readonly onNavigateTarget: (paneIndex: number, target: WorkspaceSplitTarget) => void;
-  readonly onStartPaneDrag: (
-    pane: WorkspaceGridPane,
-    event: SplitPaneDragStartEvent,
-  ) => void;
+  readonly onStartPaneDrag: (pane: WorkspaceGridPane, event: SplitPaneDragStartEvent) => void;
 }) {
   const gt = useGT();
   const outerComposerRef = useComposerHandleContext();
@@ -192,9 +189,7 @@ const SplitGridPaneCell = memo(function SplitGridPaneCell({
     }
     if (!isSplitMode || event.button !== 0 || !event.isPrimary) return;
     const isMac = isMacPlatform(navigator.platform);
-    const modHeld = isMac
-      ? event.metaKey && !event.ctrlKey
-      : event.ctrlKey && !event.metaKey;
+    const modHeld = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
     if (!modHeld || event.altKey || event.shiftKey) return;
     if (
       event.target instanceof HTMLElement &&

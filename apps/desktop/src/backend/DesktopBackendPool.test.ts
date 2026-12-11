@@ -231,8 +231,10 @@ function layerPool(
           ),
           onSplitViewMenuStateChange: () => Effect.succeed(() => undefined),
           dockToMainWindow: () => Effect.void,
-          getWindowIdentity: () => Effect.succeed({ windowId: "win-1", isPrimary: true, isPopout: false }),
-          transferPane: (_win, req) => Effect.succeed({ transferId: req.transferId, ok: false, reason: "aborted" }),
+          getWindowIdentity: () =>
+            Effect.succeed({ windowId: "win-1", isPrimary: true, isPopout: false }),
+          transferPane: (_win, req) =>
+            Effect.succeed({ transferId: req.transferId, ok: false, reason: "aborted" }),
           acknowledgePaneTransfer: () => Effect.succeed(false),
           claimPendingPaneTransfers: () => Effect.succeed([]),
           resetWindowPosition: () => Effect.void,

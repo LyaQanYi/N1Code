@@ -6,8 +6,4 @@ export {
   type KimiAdapterV2DriverEnv,
   type KimiAdapterV2Options,
 } from "./server/adapter.ts";
-export {
-  KimiDriver,
-  kimiContinuationIdentity,
-  type KimiDriverEnv,
-} from "./server/driver.ts";
+export { KimiDriver, kimiContinuationIdentity, type KimiDriverEnv } from "./server/driver.ts";

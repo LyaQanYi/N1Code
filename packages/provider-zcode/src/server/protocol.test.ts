@@ -33,7 +33,11 @@ describe("ZCode protocol codec & helpers", () => {
   it("builds strict ZCode Protocol v1 frames without jsonrpc field and classifies inbound frames", () => {
     const req = buildZcodeRequestFrame(1, "runtime/capabilities", { hostCapabilities: {} });
     assert.isFalse("jsonrpc" in req);
-    assert.deepEqual(req, { id: 1, method: "runtime/capabilities", params: { hostCapabilities: {} } });
+    assert.deepEqual(req, {
+      id: 1,
+      method: "runtime/capabilities",
+      params: { hostCapabilities: {} },
+    });
 
     const notif = buildZcodeNotificationFrame("client/ready");
     assert.isFalse("jsonrpc" in notif);
@@ -69,7 +73,8 @@ describe("ZCode protocol codec & helpers", () => {
   });
 
   it("computes exact basedOnZCodeBuiltinRevision and strict account config params", () => {
-    const configPath = "/Applications/ZCode.app/Contents/Resources/config/provider/zcode-builtin.json";
+    const configPath =
+      "/Applications/ZCode.app/Contents/Resources/config/provider/zcode-builtin.json";
     const expectedHash = NodeCrypto.createHash("sha256").update(configPath).digest("hex");
     const rev = computeZcodeBuiltinRevision(47, configPath);
     assert.equal(rev, `zcode-builtin:47:${expectedHash}`);

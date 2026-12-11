@@ -20,7 +20,11 @@ const isKimiServerError = Schema.is(KimiServerError);
 interface MockKapServerHandle {
   readonly origin: string;
   readonly token: string;
-  readonly requests: Array<{ readonly method: string; readonly url: string; readonly body?: unknown }>;
+  readonly requests: Array<{
+    readonly method: string;
+    readonly url: string;
+    readonly body?: unknown;
+  }>;
   readonly wsPongsReceived: () => number;
   readonly sendWsToAll: (payload: unknown) => void;
   readonly close: () => Promise<void>;
@@ -31,11 +35,20 @@ async function startMockKapServer(options?: {
   readonly onSubscribe?: (ws: WebSocket, sessionId: string, requestId: string) => void;
 }): Promise<MockKapServerHandle> {
   const token = options?.token ?? "test-kap-token";
-  const requests: Array<{ readonly method: string; readonly url: string; readonly body?: unknown }> =
-    [];
+  const requests: Array<{
+    readonly method: string;
+    readonly url: string;
+    readonly body?: unknown;
+  }> = [];
   const mcpServers = new Map<
     string,
-    { name: string; config: Record<string, unknown>; source: "global"; origin: string; mutable: true }
+    {
+      name: string;
+      config: Record<string, unknown>;
+      source: "global";
+      origin: string;
+      mutable: true;
+    }
   >();
   let pongCount = 0;
   const sockets = new Set<WebSocket>();
@@ -61,7 +74,11 @@ async function startMockKapServer(options?: {
       if (contentType.includes("application/json") && rawBody.trim().length > 0) {
         parsedBody = JSON.parse(rawBody);
       }
-      requests.push({ method: req.method ?? "GET", url, ...(parsedBody !== undefined ? { body: parsedBody } : {}) });
+      requests.push({
+        method: req.method ?? "GET",
+        url,
+        ...(parsedBody !== undefined ? { body: parsedBody } : {}),
+      });
 
       res.setHeader("Content-Type", "application/json");
 

@@ -24,9 +24,10 @@ describe("web runtime relay telemetry policy", () => {
       exports: false,
     },
     {
+      // N1 Code hard-disables relay telemetry even if a desktop bridge reports enabled.
       surface: "desktop enabled",
       desktopBridge: { getRelayTelemetryEnabled: () => true },
-      exports: true,
+      exports: false,
     },
     {
       surface: "desktop opt-out found in the login shell",

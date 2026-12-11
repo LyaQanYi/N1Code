@@ -105,7 +105,10 @@ describe("ready line, URLs, and KAP envelope", () => {
   });
 
   it("derives ws/wss URLs from origin", () => {
-    assert.strictEqual(deriveKimiWsUrl("http://127.0.0.1:58627/"), "ws://127.0.0.1:58627/api/v1/ws");
+    assert.strictEqual(
+      deriveKimiWsUrl("http://127.0.0.1:58627/"),
+      "ws://127.0.0.1:58627/api/v1/ws",
+    );
     assert.strictEqual(
       deriveKimiWsUrl("https://kimi.example.com"),
       "wss://kimi.example.com/api/v1/ws",
@@ -530,7 +533,10 @@ describe("modelCatalog", () => {
   it("resolves max_context_size and thinking options", () => {
     const map = buildKimiContextWindowMap(sampleItems);
     assert.strictEqual(lookupKimiModelMaxContextSize(map, "kimi-code/k3.1-pro"), 1_048_576);
-    assert.strictEqual(lookupKimiModelMaxContextSize(sampleItems, "custom/toggle-thinking"), 262_144);
+    assert.strictEqual(
+      lookupKimiModelMaxContextSize(sampleItems, "custom/toggle-thinking"),
+      262_144,
+    );
 
     const caps = kimiModelCapabilities(sampleItems[0]);
     assert.strictEqual(resolveKimiReasoningEffort(caps, "max"), "max");
