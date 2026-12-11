@@ -298,10 +298,10 @@ describe("browser trace export", () => {
         ]),
       );
 
-      expect(response.status).toBe(502);
-      expect(requestedUrls).toEqual([otlpTracesUrl]);
+      // N1 Code local-only mode never forwards traces to external OTLP endpoints.
+      expect(response.status).toBe(204);
+      expect(requestedUrls).toEqual([]);
       const logged = logs.join("\n");
-      expect(logged).toContain("Failed to export browser OTLP traces");
       expect(logged).not.toContain("url-password");
       expect(logged).not.toContain("query-secret");
     }).pipe(
