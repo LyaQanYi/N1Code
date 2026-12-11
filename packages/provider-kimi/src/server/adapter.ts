@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic MCP server name hashing is synchronous.
+import * as NodeCrypto from "node:crypto";
 import {
   ProviderDriverKind,
   type MessageId,
@@ -155,6 +157,19 @@ export function kimiN1McpServerName(threadId: string): string {
   }
   const suffix = `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
   return sanitized.length > 0 ? `n1-code-${sanitized}-${suffix}` : `n1-code-${suffix}`;
+}
+
+/**
+ * Deterministic, collision-free Kimi MCP server name for a user-configured server attached
+ * to a single N1 thread. Appends a short SHA-256 digest of the raw server name so distinct
+ * names that sanitize to the same slug (e.g. `my_db` vs `my-db`) never overwrite each other.
+ */
+export function kimiUserMcpServerName(threadServerName: string, userServerName: string): string {
+  const sanitized = userServerName.replace(/[^a-zA-Z0-9-]/g, "-").replace(/^-+|-+$/g, "");
+  const digest = NodeCrypto.createHash("sha256").update(userServerName).digest("hex").slice(0, 8);
+  return sanitized.length > 0
+    ? `${threadServerName}-u-${sanitized}-${digest}`
+    : `${threadServerName}-u-${digest}`;
 }
 
 function kimiMcpServerVariables(
@@ -721,9 +736,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
         const userServers = liveMcpSession.tools?.servers ?? [];
         const toolsFingerprint = liveMcpSession.tools?.fingerprint ?? "";
         const wantedUserNames = new Set(
-          userServers.map(
-            (server) => `${serverName}-u-${server.name.replace(/[^a-zA-Z0-9-]/g, "-")}`,
-          ),
+          userServers.map((server) => kimiUserMcpServerName(serverName, server.name)),
         );
         const keptUserMcps: typeof registeredUserMcps = [];
         for (const existing of registeredUserMcps) {
@@ -736,7 +749,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
         registeredUserMcps = keptUserMcps;
 
         for (const server of userServers) {
-          const userServerName = `${serverName}-u-${server.name.replace(/[^a-zA-Z0-9-]/g, "-")}`;
+          const userServerName = kimiUserMcpServerName(serverName, server.name);
           const existing = registeredUserMcps.find(
             (entry) => entry.name === userServerName && entry.cwd === targetCwd,
           );
@@ -838,6 +851,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
       let appliedSessionTitle: string | undefined;
       let lastRuntimePolicy = input.runtimePolicy;
       let runtimeInstructionsSent = false;
+      let orchestrationInstructionsSent = false;
       let turnCounter = 0;
       let promptCounter = 0;
       let subagentOrdinalCounter = 0;
@@ -1382,6 +1396,10 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
         const time = yield* DateTime.now;
         const base = allocateBaseItem(turn, `compaction:${item.item_id}`, time);
         const presentation = kimiCompactionPresentation(item);
+        if (presentation.status === "completed") {
+          runtimeInstructionsSent = false;
+          orchestrationInstructionsSent = false;
+        }
         const completedAt = presentation.status === "running" ? null : time;
         turn.emittedCompactionItem = true;
         yield* emit({
@@ -3002,6 +3020,8 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
 
         let promptContent: ReadonlyArray<KimiMessageContentInput> | undefined;
         let compactInstruction: string | undefined;
+        let sentRuntimeInstructionsThisTurn = false;
+        let sentOrchestrationInstructionsThisTurn = false;
 
         if (compact) {
           const customText = turnInput.message.text.trim();
@@ -3019,12 +3039,16 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
                 runtimePolicy: turnInput.runtimePolicy,
               }),
             );
+            sentRuntimeInstructionsThisTurn = true;
+          }
+          if (!orchestrationInstructionsSent && mcpAvailable) {
             const orchestrationInstructions = t3OrchestrationSystemPrompt(
               mcpAvailable,
               liveMcpSession?.capabilities?.has("device") === true,
             );
             if (orchestrationInstructions !== undefined && orchestrationInstructions.length > 0) {
               prefixBlocks.push(orchestrationInstructions);
+              sentOrchestrationInstructionsThisTurn = true;
             }
           }
           const appContextText = formatAppContextNotes(turnInput.appContext, seenAppContext);
@@ -3107,6 +3131,12 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
               options.requestTimeoutMs,
             )
             .pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  runtimeInstructionsSent = false;
+                  orchestrationInstructionsSent = false;
+                }),
+              ),
               Effect.mapError((cause) =>
                 protocolError(`Failed to compact Kimi session: ${cause.message}`, cause),
               ),
@@ -3157,7 +3187,12 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
           .pipe(
             Effect.tap(() =>
               Effect.sync(() => {
-                runtimeInstructionsSent = true;
+                if (sentRuntimeInstructionsThisTurn) {
+                  runtimeInstructionsSent = true;
+                }
+                if (sentOrchestrationInstructionsThisTurn) {
+                  orchestrationInstructionsSent = true;
+                }
               }),
             ),
             Effect.mapError((cause) =>
@@ -3262,6 +3297,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
               appliedPlanMode = desired.planMode;
               appliedProfileRevision = undefined;
               runtimeInstructionsSent = false;
+              orchestrationInstructionsSent = false;
               yield* attachSessionStream(sessionId);
             }
 
@@ -3359,6 +3395,9 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
               updatedAt: resumedAt,
             };
             runtimeInstructionsSent = true;
+            // Reset so a resumed session whose initial turn missed MCP (or resumed after restart)
+            // re-injects orchestration instructions once MCP is confirmed active.
+            orchestrationInstructionsSent = false;
             yield* emit({
               type: "provider_thread.updated",
               driver: KIMI_PROVIDER,
@@ -3467,6 +3506,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
             };
             thread = forkedThread;
             runtimeInstructionsSent = false;
+            orchestrationInstructionsSent = false;
             yield* emit({
               type: "provider_thread.updated",
               driver: KIMI_PROVIDER,
@@ -3510,6 +3550,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
             thread = undefined;
             appliedProfileRevision = undefined;
             runtimeInstructionsSent = false;
+            orchestrationInstructionsSent = false;
           },
           (effect) => effect.pipe(commands.withPermits(1)),
         ),

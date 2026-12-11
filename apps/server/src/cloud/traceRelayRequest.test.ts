@@ -39,12 +39,17 @@ describe("relay request tracing boundary", () => {
         Effect.withTracer(collect(localSpans)),
       );
 
+      // N1 Code disables remote relay client tracing (`withRelayClientTracing` is a no-op),
+      // so handler work remains on the local tracer alongside local DB/secret spans.
       expect(productSpans).toEqual([
         "environment.relay.request",
         "EnvironmentAuth.authenticateHttpRequest",
-        "environment.orchestration.threadSnapshot",
       ]);
-      expect(localSpans).toEqual(["ServerSecretStore.get", "sql.execute"]);
+      expect(localSpans).toEqual([
+        "environment.orchestration.threadSnapshot",
+        "ServerSecretStore.get",
+        "sql.execute",
+      ]);
     }),
   );
 });

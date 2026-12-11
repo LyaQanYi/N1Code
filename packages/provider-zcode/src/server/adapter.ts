@@ -172,7 +172,7 @@ export const ZcodeProviderCapabilitiesV2 = {
     emitsToolStarted: true,
     emitsToolCompleted: true,
     emitsToolOutput: true,
-    supportsMcpTools: true,
+    supportsMcpTools: false,
     supportsDynamicToolCallbacks: false,
   },
   approvals: {
@@ -3520,8 +3520,7 @@ export const makeZcodeAdapterV2 = Effect.fn("makeZcodeAdapterV2")(function* (
           if (!runtimeInstructionsSent) {
             prefixBlocks.push(
               buildRuntimeInstructions({
-                agentFeedback:
-                  mcpSession !== undefined ? (turnInput.agentFeedback ?? "off") : "off",
+                agentFeedback: "off",
                 harness: "ZCode",
                 model: targetModel,
                 reasoningEffort: targetEffort,

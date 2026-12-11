@@ -110,7 +110,7 @@ function stableStringify(value: unknown): string {
 }
 
 function expandExpectedString(value: string): string {
-  return value.replaceAll("<workspace>", () => replayWorkspace);
+  return value.replaceAll("<workspace>", () => replayWorkspace).replaceAll("T3 Code", "N1 Code");
 }
 
 function matchesExpected(expected: unknown, actual: unknown): boolean {

@@ -239,105 +239,107 @@ const makeMockDaemonBinary = Effect.fn("test.makeMockDaemonBinary")(function* ()
 });
 
 describe("QoderDaemonClient (real Node child mock daemon)", () => {
-  it.live("multiplexes sessions, routes early system.init & can_use_tool, and shuts down cleanly", () =>
-    Effect.gen(function* () {
-      const binaryPath = yield* makeMockDaemonBinary();
-      const client = yield* makeQoderDaemonClient({
-        binaryPath,
-        env: { ...process.env },
-        authPayload: { type: "accessToken", accessToken: "pat-test-123" },
-      });
+  it.live(
+    "multiplexes sessions, routes early system.init & can_use_tool, and shuts down cleanly",
+    () =>
+      Effect.gen(function* () {
+        const binaryPath = yield* makeMockDaemonBinary();
+        const client = yield* makeQoderDaemonClient({
+          binaryPath,
+          env: { ...process.env },
+          authPayload: { type: "accessToken", accessToken: "pat-test-123" },
+        });
 
-      assert.equal(client.info.daemonProtocolVersion, 2);
-      assert.equal(client.info.daemonVersion, "1.1.106-mock");
+        assert.equal(client.info.daemonProtocolVersion, 2);
+        assert.equal(client.info.daemonVersion, "1.1.106-mock");
 
-      // Open two sessions and verify both top-level and nested session_id extraction.
-      const session1 = yield* client.openSession({
-        cwd: "/tmp/work-1",
-        workerArgs: ["--print", "--output-format", "stream-json"],
-        configDir: "/tmp/cfg-1",
-      });
-      const session2 = yield* client.openSession({
-        cwd: "/tmp/work-2",
-        workerArgs: ["--print", "--output-format", "stream-json"],
-      });
+        // Open two sessions and verify both top-level and nested session_id extraction.
+        const session1 = yield* client.openSession({
+          cwd: "/tmp/work-1",
+          workerArgs: ["--print", "--output-format", "stream-json"],
+          configDir: "/tmp/cfg-1",
+        });
+        const session2 = yield* client.openSession({
+          cwd: "/tmp/work-2",
+          workerArgs: ["--print", "--output-format", "stream-json"],
+        });
 
-      assert.equal(session1.sessionId, "mock-session-1");
-      assert.equal(session2.sessionId, "mock-session-2");
+        assert.equal(session1.sessionId, "mock-session-1");
+        assert.equal(session2.sessionId, "mock-session-2");
 
-      // Early system.init emitted immediately after daemon.open_session must arrive on each session's queue.
-      const initEvent1 = yield* Queue.take(session1.events);
-      const initEvent2 = yield* Queue.take(session2.events);
-      assert.equal(initEvent1["type"], "system");
-      assert.equal(initEvent1["cwd"], "/tmp/work-1");
-      assert.equal(initEvent1["config_dir"], "/tmp/cfg-1");
-      assert.equal(initEvent2["type"], "system");
-      assert.equal(initEvent2["cwd"], "/tmp/work-2");
+        // Early system.init emitted immediately after daemon.open_session must arrive on each session's queue.
+        const initEvent1 = yield* Queue.take(session1.events);
+        const initEvent2 = yield* Queue.take(session2.events);
+        assert.equal(initEvent1["type"], "system");
+        assert.equal(initEvent1["cwd"], "/tmp/work-1");
+        assert.equal(initEvent1["config_dir"], "/tmp/cfg-1");
+        assert.equal(initEvent2["type"], "system");
+        assert.equal(initEvent2["cwd"], "/tmp/work-2");
 
-      // Initialize session 1 and verify structured metadata.
-      const initialized = yield* session1.initialize();
-      assert.equal(initialized.models.length, 2);
-      assert.equal(initialized.commands[0]?.name, "review");
-      assert.equal(initialized.skills[0]?.name, "simplify");
-      assert.equal(initialized.account?.email, "tester@example.com");
+        // Initialize session 1 and verify structured metadata.
+        const initialized = yield* session1.initialize();
+        assert.equal(initialized.models.length, 2);
+        assert.equal(initialized.commands[0]?.name, "review");
+        assert.equal(initialized.skills[0]?.name, "simplify");
+        assert.equal(initialized.account?.email, "tester@example.com");
 
-      // Session control requests (camelCase permission mode, model, thinking, context window).
-      const setModelResp = (yield* session1.setModel("ultimate", { effort: "high" })) as {
-        echoed?: Record<string, unknown>;
-      };
-      assert.equal(setModelResp.echoed?.["model"], "ultimate");
-      assert.equal(setModelResp.echoed?.["effort"], "high");
+        // Session control requests (camelCase permission mode, model, thinking, context window).
+        const setModelResp = (yield* session1.setModel("ultimate", { effort: "high" })) as {
+          echoed?: Record<string, unknown>;
+        };
+        assert.equal(setModelResp.echoed?.["model"], "ultimate");
+        assert.equal(setModelResp.echoed?.["effort"], "high");
 
-      const setPermResp = (yield* session1.setPermissionMode("acceptEdits")) as {
-        echoed?: Record<string, unknown>;
-      };
-      assert.equal(setPermResp.echoed?.["mode"], "acceptEdits");
+        const setPermResp = (yield* session1.setPermissionMode("acceptEdits")) as {
+          echoed?: Record<string, unknown>;
+        };
+        assert.equal(setPermResp.echoed?.["mode"], "acceptEdits");
 
-      yield* session1.setMaxThinkingTokens(8_000);
-      yield* session1.setContextWindow(400_000);
-      yield* session1.interrupt();
-      yield* session1.rewind({ userMessageId: "msg-1", scope: "turn" });
-      yield* session1.getUsageInfo();
-      yield* session1.getContextUsage();
+        yield* session1.setMaxThinkingTokens(8_000);
+        yield* session1.setContextWindow(400_000);
+        yield* session1.interrupt();
+        yield* session1.rewind({ userMessageId: "msg-1", scope: "turn" });
+        yield* session1.getUsageInfo();
+        yield* session1.getContextUsage();
 
-      // Session 2 streaming messages do not cross into session 1.
-      yield* session2.sendUserMessage({ content: "ping-2" });
-      const s2Delta = yield* Queue.take(session2.events);
-      const s2Result = yield* Queue.take(session2.events);
-      assert.equal(s2Delta["type"], "stream_event");
-      assert.equal(s2Result["result"], "echo:ping-2");
+        // Session 2 streaming messages do not cross into session 1.
+        yield* session2.sendUserMessage({ content: "ping-2" });
+        const s2Delta = yield* Queue.take(session2.events);
+        const s2Result = yield* Queue.take(session2.events);
+        assert.equal(s2Delta["type"], "stream_event");
+        assert.equal(s2Result["result"], "echo:ping-2");
 
-      // Bidirectional CLI -> Host can_use_tool control_request -> Host control_response.
-      yield* session1.sendUserMessage({ content: "ask_permission" });
-      const permFrame = yield* Queue.take(session1.events);
-      const canUse = parseCanUseToolRequest(permFrame);
-      assert.isDefined(canUse);
-      assert.equal(canUse?.requestId, "cli-perm-1");
-      assert.equal(canUse?.toolName, "Bash");
+        // Bidirectional CLI -> Host can_use_tool control_request -> Host control_response.
+        yield* session1.sendUserMessage({ content: "ask_permission" });
+        const permFrame = yield* Queue.take(session1.events);
+        const canUse = parseCanUseToolRequest(permFrame);
+        assert.isDefined(canUse);
+        assert.equal(canUse?.requestId, "cli-perm-1");
+        assert.equal(canUse?.toolName, "Bash");
 
-      yield* session1.sendControlResponse(canUse!.requestId, {
-        behavior: "allow",
-        permissionScope: "once",
-      });
-      const afterPerm = yield* Queue.take(session1.events);
-      assert.equal(afterPerm["type"], "result");
-      const permReply = afterPerm["permission_reply"] as {
-        subtype?: string;
-        request_id?: string;
-        response?: { behavior?: string; permissionScope?: string };
-      };
-      assert.equal(permReply.subtype, "success");
-      assert.equal(permReply.request_id, "cli-perm-1");
-      assert.equal(permReply.response?.behavior, "allow");
-      assert.equal(permReply.response?.permissionScope, "once");
+        yield* session1.sendControlResponse(canUse!.requestId, {
+          behavior: "allow",
+          permissionScope: "once",
+        });
+        const afterPerm = yield* Queue.take(session1.events);
+        assert.equal(afterPerm["type"], "result");
+        const permReply = afterPerm["permission_reply"] as {
+          subtype?: string;
+          request_id?: string;
+          response?: { behavior?: string; permissionScope?: string };
+        };
+        assert.equal(permReply.subtype, "success");
+        assert.equal(permReply.request_id, "cli-perm-1");
+        assert.equal(permReply.response?.behavior, "allow");
+        assert.equal(permReply.response?.permissionScope, "once");
 
-      // Close sessions (verifies top-level session_id!) and shutdown daemon cleanly.
-      yield* client.closeSession(session1.sessionId);
-      yield* client.closeSession(session2.sessionId);
-      yield* client.shutdown();
-      const exitCode = yield* client.exited;
-      assert.equal(exitCode, 0);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+        // Close sessions (verifies top-level session_id!) and shutdown daemon cleanly.
+        yield* client.closeSession(session1.sessionId);
+        yield* client.closeSession(session2.sessionId);
+        yield* client.shutdown();
+        const exitCode = yield* client.exited;
+        assert.equal(exitCode, 0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.live("surfaces control errors, timeouts, protocol version mismatch, and daemon crashes", () =>

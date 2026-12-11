@@ -47,9 +47,13 @@ import {
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
+  createProjectionBatchReplacementTracker,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
-import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
+import {
+  THREAD_SNAPSHOT_IDLE_TTL_MS,
+  THREAD_SNAPSHOT_MAX_IDLE_RETAINED,
+} from "./threadRetention.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
@@ -383,7 +387,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           )
             return;
           committed = { ...committed, persisted: true };
-          if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
+          if (resumeCache?.owner === owner && resumeCache.snapshot !== undefined) {
+            resumeCache.snapshot = committed;
+          }
         }),
       ),
       Effect.catch((error) =>
@@ -654,11 +660,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       state,
       (current): readonly [EventApplyResult, EnvironmentThreadState] => {
         let result: EventApplyResult = { _tag: "noop" };
+        const tracker =
+          fresh.length > 1 && Option.isSome(current.data)
+            ? createProjectionBatchReplacementTracker(current.data.value)
+            : undefined;
         for (const item of fresh) {
           const [applied, next] = applyEvent(current, item);
           current = next;
           if (applied._tag !== "noop") result = applied;
           if (applied._tag === "delete") break;
+          if (tracker !== undefined && applied._tag === "applied") {
+            tracker.observe(applied.projection);
+          }
+        }
+        if (tracker !== undefined && result._tag === "applied") {
+          tracker.commit();
         }
         // A batch that changed nothing keeps its state object, so readers do not re-render.
         return [result, result._tag === "noop" ? current : { ...current, sequence }];
@@ -1330,13 +1346,28 @@ export function createEnvironmentThreadStateAtoms<R, E>(
     E
   >,
 ) {
+  // Per-registry LRU set of idle (unsubscribed) resume caches so retained
+  // snapshots stay bounded in memory while active threads are never evicted.
+  const idleRetentionAtom = Atom.make((): Set<ThreadResumeCache> => new Set()).pipe(
+    Atom.setIdleTTL(THREAD_SNAPSHOT_IDLE_TTL_MS),
+    Atom.withLabel("environment-thread-resume-lru"),
+  );
   // Cache definitions must outlive collectible live-atom definitions. The
   // registry retains these nodes without retaining environment or RPC scopes.
   const resumeFamily = Atom.family((key: string) =>
-    Atom.make((): ThreadResumeCache => ({
-      snapshot: undefined,
-      owner: undefined,
-    })).pipe(
+    Atom.make((get): ThreadResumeCache => {
+      const idleRetention = get.once(idleRetentionAtom);
+      const cache: ThreadResumeCache = {
+        snapshot: undefined,
+        owner: undefined,
+      };
+      get.addFinalizer(() => {
+        idleRetention.delete(cache);
+        cache.snapshot = undefined;
+        cache.owner = undefined;
+      });
+      return cache;
+    }).pipe(
       Atom.setIdleTTL(THREAD_SNAPSHOT_IDLE_TTL_MS),
       Atom.withLabel(`environment-thread-resume:${key}`),
     ),
@@ -1344,9 +1375,10 @@ export function createEnvironmentThreadStateAtoms<R, E>(
   const family = Atom.family((key: string) => {
     const { environmentId, threadId } = parseThreadKey(key);
     const resumeAtom = resumeFamily(key);
-    return runtime
+    const streamAtom = runtime
       .atom(
         (get) => {
+          get.mount(idleRetentionAtom);
           get.mount(resumeAtom);
           const resume = get.once(resumeAtom);
           const live = threadStateChanges(environmentId, threadId, resume);
@@ -1358,7 +1390,29 @@ export function createEnvironmentThreadStateAtoms<R, E>(
           initialValue: EMPTY_ENVIRONMENT_THREAD_STATE,
         },
       )
-      .pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-state:${key}`));
+      .pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-state-stream:${key}`));
+    return Atom.make((get) => {
+      get.mount(idleRetentionAtom);
+      get.mount(resumeAtom);
+      const idleRetention = get.once(idleRetentionAtom);
+      const resume = get.once(resumeAtom);
+      idleRetention.delete(resume);
+      // Runs on unmount before `streamAtom` tears down its subscription, so LRU
+      // eviction is already settled by the time any close observer resumes.
+      get.addFinalizer(() => {
+        if (resume.snapshot === undefined) return;
+        idleRetention.delete(resume);
+        idleRetention.add(resume);
+        while (idleRetention.size > THREAD_SNAPSHOT_MAX_IDLE_RETAINED) {
+          const oldest = idleRetention.values().next().value;
+          if (oldest === undefined) break;
+          idleRetention.delete(oldest);
+          oldest.snapshot = undefined;
+        }
+      });
+      get.subscribe(streamAtom, (value) => get.setSelf(value));
+      return get.once(streamAtom);
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-state:${key}`));
   });
 
   return {

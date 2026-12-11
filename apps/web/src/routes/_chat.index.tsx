@@ -3,13 +3,12 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { scopeProjectRef } from "@n1code/client-runtime/environment";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "../env";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
-import { HostedEmptyState } from "../components/HostedEmptyState";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
@@ -22,13 +21,28 @@ import {
 } from "../state/entities";
 import { useEnvironments } from "../state/environments";
 
+// Lazy-loaded so HostedEmptyState (which statically imports @clerk/react) is not pulled into the
+// chat entry chunk of local builds while still remaining reachable when an Electron user disables
+// the local environment and has zero active environments.
+const HostedEmptyState = lazy(() =>
+  import("../components/HostedEmptyState").then((module) => ({
+    default: module.HostedEmptyState,
+  })),
+);
+
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
 
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
-    if (environments.length === 0) return <HostedEmptyState />;
+    if (environments.length === 0) {
+      return (
+        <Suspense fallback={null}>
+          <HostedEmptyState />
+        </Suspense>
+      );
+    }
   }
 
   return <IndexDraftLanding />;

@@ -73,5 +73,30 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+
+    // Browser tool instructions are included by default for backwards compatibility,
+    // omitted when browserToolsAvailable is false, and re-injected when availability changes.
+    assert.include(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "## N1 Code browser");
+    const withoutBrowserState = { ...state, browserToolsAvailable: false } as const;
+    const withoutBrowser = t3AcpPromptWithInstructions({
+      prompt: "Hi.",
+      state: withoutBrowserState,
+    });
+    assert.notInclude(withoutBrowser, "## N1 Code browser");
+    assert.include(withoutBrowser, "## N1 Code orchestration");
+    assert.equal(
+      t3AcpPromptWithInstructions({
+        prompt: "Again.",
+        state: withoutBrowserState,
+        previousState: withoutBrowserState,
+      }),
+      "Again.",
+    );
+    const reenabledBrowser = t3AcpPromptWithInstructions({
+      prompt: "Open the page.",
+      state: { ...state, browserToolsAvailable: true },
+      previousState: withoutBrowserState,
+    });
+    assert.include(reenabledBrowser, "## N1 Code browser");
   });
 });

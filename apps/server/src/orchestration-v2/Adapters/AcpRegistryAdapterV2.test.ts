@@ -1635,8 +1635,10 @@ describe("AcpRegistryAdapterV2", () => {
       );
       assert.isDefined(agentEnvironment, "the agent itself must have been spawned");
       assert.equal(agentEnvironment?.T3CODE_THREAD_ID, "thread-acp-registry-thread-env");
-      assert.equal(agentEnvironment?.T3_ACP_MCP_ENDPOINT, endpoint);
-      assert.equal(agentEnvironment?.T3_ACP_MCP_AUTHORIZATION, "Bearer thread-env-token");
+      // Terminal fallback MCP credentials are withheld from the initial child process environment
+      // until `initialize` confirms the agent lacks native ACP/HTTP MCP transport.
+      assert.isUndefined(agentEnvironment?.T3_ACP_MCP_ENDPOINT);
+      assert.isUndefined(agentEnvironment?.T3_ACP_MCP_AUTHORIZATION);
     }).pipe(Effect.provide(layerTest)),
   );
 

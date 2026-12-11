@@ -198,7 +198,7 @@ it("blocks enabling Ultracode while Orchestrate mode is active, but still allows
   await expect.element(ultracodeButton).toHaveAttribute("aria-disabled", "true");
   await expect.element(status).toHaveTextContent("ultracode-off");
 
-  await userEvent.click(ultracodeButton);
+  await userEvent.click(ultracodeButton, { force: true });
   await expect.element(ultracodeButton).toHaveAttribute("aria-pressed", "false");
   await expect.element(status).toHaveTextContent("ultracode-off");
 

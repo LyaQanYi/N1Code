@@ -65,7 +65,10 @@ describe("MiniMax Token Plan usage limits", () => {
 
     // Rejects non-zero API status codes and empty payloads.
     assert.isUndefined(
-      parseMinimaxCodingPlanRemains({ base_resp: { status_code: 1004 }, model_remains: [] }, checkedAt),
+      parseMinimaxCodingPlanRemains(
+        { base_resp: { status_code: 1004 }, model_remains: [] },
+        checkedAt,
+      ),
     );
     assert.isUndefined(parseMinimaxCodingPlanRemains({}, checkedAt));
   });
@@ -130,7 +133,10 @@ describe("MiniMax Token Plan usage limits", () => {
         homeDirectory: home,
       }).pipe(Effect.provideService(HttpClient.HttpClient, fakeHttpClient));
 
-      assert.include(requestedUrl, "https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains");
+      assert.include(
+        requestedUrl,
+        "https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains",
+      );
       assert.equal(requestedAuth, "Bearer test-oauth-token");
       assert.equal(limits?.windows[0]?.usedPercent, 28);
       assert.equal(limits?.windows[1]?.usedPercent, 55);

@@ -125,6 +125,8 @@
       // Worktree setup (scripts/setup-worktree.ts) runs this directly, and evidence
       // fixtures run under node.
       "entry": ["src/epubPreviewMain.tsx!", "scripts/warm-dep-cache.ts", "test/fixtures/**/*.mjs"],
+      // Retained in apps/web/package.json for upstream sync ergonomics; no longer pre-bundled in Vite dev.
+      "ignoreDependencies": ["@clerk/clerk-js"],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.
@@ -253,6 +255,7 @@
       // Retained upstream OTLP/release helpers kept gated off in pure-local mode.
       "ignoreIssues": {
         "src/otelEnvironment.ts": ["exports", "nsExports"],
+        "src/relayAuth.ts": ["exports", "nsExports"],
         "src/releaseResource.ts": ["exports", "nsExports"],
       },
     },

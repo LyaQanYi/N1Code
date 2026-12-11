@@ -38,6 +38,20 @@ export function getProjectionArrayReplacementIndex(
   return arrayReplacements.get(previous)?.get(next);
 }
 
+function recordProjectionArrayReplacement(
+  previous: ReadonlyArray<unknown>,
+  next: ReadonlyArray<unknown>,
+  index: number,
+): void {
+  if (previous === next) return;
+  let replacements = arrayReplacements.get(previous);
+  if (replacements === undefined) {
+    replacements = new WeakMap();
+    arrayReplacements.set(previous, replacements);
+  }
+  replacements.set(next, index);
+}
+
 function replaceProjectionArrayItem<T>(
   items: ReadonlyArray<T>,
   index: number,
@@ -45,24 +59,84 @@ function replaceProjectionArrayItem<T>(
 ): ReadonlyArray<T> {
   const next = items.slice();
   next[index] = item;
-  let replacements = arrayReplacements.get(items);
-  if (replacements === undefined) {
-    replacements = new WeakMap();
-    arrayReplacements.set(items, replacements);
-  }
-  replacements.set(next, index);
+  recordProjectionArrayReplacement(items, next, index);
   return next;
+}
+
+const TRACKED_PROJECTION_ARRAYS = ["messages", "turnItems", "visibleTurnItems"] as const;
+type TrackedProjectionArrayKey = (typeof TRACKED_PROJECTION_ARRAYS)[number];
+
+interface TrackedArrayReplacement {
+  readonly initial: ReadonlyArray<unknown>;
+  current: ReadonlyArray<unknown>;
+  // undefined = unchanged so far, number = every step replaced only this index, null = multi-index or structural change.
+  index: number | null | undefined;
+}
+
+export interface ProjectionBatchReplacementTracker {
+  readonly observe: (next: OrchestrationV2ThreadProjection) => void;
+  readonly commit: () => void;
+}
+
+/**
+ * Tracks single-index array replacements across a multi-event projection batch
+ * so `getProjectionArrayReplacementIndex(before, after)` still hits in O(1)
+ * when consecutive events update the same streaming slot.
+ */
+export function createProjectionBatchReplacementTracker(
+  initial: OrchestrationV2ThreadProjection,
+): ProjectionBatchReplacementTracker {
+  const entries: Record<TrackedProjectionArrayKey, TrackedArrayReplacement> = {
+    messages: { initial: initial.messages, current: initial.messages, index: undefined },
+    turnItems: { initial: initial.turnItems, current: initial.turnItems, index: undefined },
+    visibleTurnItems: {
+      initial: initial.visibleTurnItems,
+      current: initial.visibleTurnItems,
+      index: undefined,
+    },
+  };
+
+  return {
+    observe(next) {
+      for (const key of TRACKED_PROJECTION_ARRAYS) {
+        const entry = entries[key];
+        const nextArray = next[key];
+        if (nextArray === entry.current) continue;
+        if (entry.index !== null) {
+          const stepIndex = getProjectionArrayReplacementIndex(entry.current, nextArray);
+          if (stepIndex === undefined) {
+            entry.index = null;
+          } else if (entry.index === undefined) {
+            entry.index = stepIndex;
+          } else if (entry.index !== stepIndex) {
+            entry.index = null;
+          }
+        }
+        entry.current = nextArray;
+      }
+    },
+    commit() {
+      for (const key of TRACKED_PROJECTION_ARRAYS) {
+        const entry = entries[key];
+        if (typeof entry.index === "number" && entry.current !== entry.initial) {
+          recordProjectionArrayReplacement(entry.initial, entry.current, entry.index);
+        }
+      }
+    },
+  };
 }
 
 function upsertEntity<T extends { readonly id: unknown }>(
   items: ReadonlyArray<T>,
   item: T,
 ): ReadonlyArray<T> {
-  const index = items.findIndex((candidate) => candidate.id === item.id);
+  // Streamed updates land on the newest entities, so search from the end and
+  // record a single-index replacement hint for O(1) downstream array diffing.
+  let index = items.length - 1;
+  while (index >= 0 && items[index]!.id !== item.id) index -= 1;
   if (index === -1) return [...items, item];
-  const next = [...items];
-  next[index] = item;
-  return next;
+  if (items[index] === item) return items;
+  return replaceProjectionArrayItem(items, index, item);
 }
 
 // A deduped item repeats a record the stream just sent, so search newest first.
@@ -357,7 +431,7 @@ export function applyOrchestrationV2ProjectionEvent(
     case "run.updated": {
       // Lifecycle updates carry the run as it was when the turn started. What the run returned
       // is written by its own event, and an update without it must not take it away.
-      const known = base.runs.find((run) => run.id === event.payload.id);
+      const known = base.runs.findLast((run) => run.id === event.payload.id);
       const run =
         event.payload.output === undefined && known?.output !== undefined
           ? { ...event.payload, output: known.output }
@@ -402,7 +476,7 @@ export function applyOrchestrationV2ProjectionEvent(
           base.subagents,
           restoreSubagentBodies(
             event.payload,
-            base.subagents.find((subagent) => subagent.id === event.payload.id),
+            base.subagents.findLast((subagent) => subagent.id === event.payload.id),
           ),
         ),
       };
@@ -429,22 +503,18 @@ export function applyOrchestrationV2ProjectionEvent(
             : base.thread,
         providerThreads: upsertEntity(base.providerThreads, event.payload),
       };
-    case "provider-turn.updated":
+    case "provider-turn.updated": {
+      const tokenUsage =
+        event.payload.tokenUsage ??
+        base.providerTurns.findLast((turn) => turn.id === event.payload.id)?.tokenUsage;
       return {
         ...base,
         providerTurns: upsertEntity(base.providerTurns, {
           ...event.payload,
-          ...((event.payload.tokenUsage ??
-            base.providerTurns.find((turn) => turn.id === event.payload.id)?.tokenUsage) ===
-          undefined
-            ? {}
-            : {
-                tokenUsage:
-                  event.payload.tokenUsage ??
-                  base.providerTurns.find((turn) => turn.id === event.payload.id)?.tokenUsage,
-              }),
+          ...(tokenUsage === undefined ? {} : { tokenUsage }),
         }),
       };
+    }
     case "runtime-request.updated":
       return { ...base, runtimeRequests: upsertEntity(base.runtimeRequests, event.payload) };
     case "message.updated":
@@ -499,4 +569,24 @@ export function applyOrchestrationV2ProjectionEvent(
     case "context-transfer.updated":
       return { ...base, contextTransfers: upsertEntity(base.contextTransfers, event.payload) };
   }
+}
+
+export function applyOrchestrationV2ProjectionEvents(
+  projection: OrchestrationV2ThreadProjection | null,
+  events: ReadonlyArray<OrchestrationV2DomainEvent>,
+  options?: ApplyOrchestrationV2ProjectionEventOptions,
+): OrchestrationV2ThreadProjection | null {
+  if (projection === null || events.length === 0) return projection;
+  if (events.length === 1) {
+    return applyOrchestrationV2ProjectionEvent(projection, events[0]!, options);
+  }
+  const tracker = createProjectionBatchReplacementTracker(projection);
+  let current: OrchestrationV2ThreadProjection | null = projection;
+  for (const event of events) {
+    current = applyOrchestrationV2ProjectionEvent(current, event, options);
+    if (current === null) return null;
+    tracker.observe(current);
+  }
+  tracker.commit();
+  return current;
 }

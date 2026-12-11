@@ -188,7 +188,9 @@ class TerminalProcessSignalError extends Schema.TaggedError<TerminalProcessSigna
 
 export class TerminalCwdRecovery extends Context.Reference<
   (error: TerminalCwdNotFoundError) => Effect.Effect<void, TerminalCwdNotFoundError>
->("@n1-code/cli/terminal/TerminalCwdRecovery", { defaultValue: () => (error) => Effect.fail(error) }) {}
+>("@n1-code/cli/terminal/TerminalCwdRecovery", {
+  defaultValue: () => (error) => Effect.fail(error),
+}) {}
 
 export class TerminalManager extends Context.Service<
   TerminalManager,

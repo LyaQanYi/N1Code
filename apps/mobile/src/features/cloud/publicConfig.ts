@@ -1,6 +1,5 @@
-import Constants from "expo-constants";
-import { relayClerkTokenOptions } from "@n1code/shared/relayAuth";
-import { normalizeSecureRelayUrl } from "@n1code/shared/relayUrl";
+// N1 Code: Local-only, zero-telemetry build.
+// External Clerk / T3 Cloud / Relay tracing configs are permanently disabled.
 import * as Schema from "effect/Schema";
 
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
@@ -10,7 +9,7 @@ export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPubli
   },
 ) {
   override get message(): string {
-    return `${this.key} is not configured.`;
+    return `${this.key} is disabled in N1 Code local-only mode.`;
   }
 }
 
@@ -39,43 +38,25 @@ type ExpoExtra =
     }
   | undefined;
 
-function trimNonEmpty(value: unknown): string | null {
-  return typeof value === "string" && value.trim() ? value.trim() : null;
-}
-
-function normalizeSecureUrl(value: unknown): string | null {
-  const raw = trimNonEmpty(value);
-  if (raw === null) {
-    return null;
-  }
-  try {
-    const url = new URL(raw);
-    return url.protocol === "https:" ? url.toString() : null;
-  } catch {
-    return null;
-  }
-}
-
-export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig?.extra) {
+export function resolveCloudPublicConfig(_extra?: ExpoExtra): CloudPublicConfig {
   return {
     clerk: {
-      publishableKey: trimNonEmpty(extra?.clerk?.publishableKey),
-      jwtTemplate: trimNonEmpty(extra?.clerk?.jwtTemplate),
+      publishableKey: null,
+      jwtTemplate: null,
     },
     relay: {
-      url: normalizeSecureRelayUrl(trimNonEmpty(extra?.relay?.url) ?? ""),
+      url: null,
     },
     observability: {
-      tracesUrl: normalizeSecureUrl(extra?.observability?.tracesUrl),
-      tracesDataset: trimNonEmpty(extra?.observability?.tracesDataset),
-      tracesToken: trimNonEmpty(extra?.observability?.tracesToken),
+      tracesUrl: null,
+      tracesDataset: null,
+      tracesToken: null,
     },
-  } satisfies CloudPublicConfig;
+  };
 }
 
 export function hasCloudPublicConfig(): boolean {
-  const config = resolveCloudPublicConfig();
-  return Boolean(config.clerk.publishableKey && config.clerk.jwtTemplate && config.relay.url);
+  return false;
 }
 
 type Configured<T> = {
@@ -87,19 +68,11 @@ type TracingPublicConfig = Omit<CloudPublicConfig, "observability"> & {
 };
 
 export function hasTracingPublicConfig(
-  config: CloudPublicConfig = resolveCloudPublicConfig(),
-): config is TracingPublicConfig {
-  return Boolean(
-    config.observability.tracesUrl &&
-    config.observability.tracesDataset &&
-    config.observability.tracesToken,
-  );
+  _config?: CloudPublicConfig,
+): _config is TracingPublicConfig {
+  return false;
 }
 
-export function resolveRelayClerkTokenOptions() {
-  const { jwtTemplate } = resolveCloudPublicConfig().clerk;
-  if (!jwtTemplate) {
-    throw new CloudPublicConfigMissingError({ key: "T3CODE_CLERK_JWT_TEMPLATE" });
-  }
-  return relayClerkTokenOptions(jwtTemplate);
+export function resolveRelayClerkTokenOptions(): never {
+  throw new CloudPublicConfigMissingError({ key: "T3CODE_CLERK_JWT_TEMPLATE" });
 }

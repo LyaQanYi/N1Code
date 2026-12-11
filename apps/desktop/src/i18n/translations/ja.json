@@ -4,46 +4,26 @@
   "0d4569fb5cff90e0": "新しいバージョンを確認しています…",
   "be924a534cb8ecc5": [
     "バージョン ",
-    [
-      "version"
-    ],
+    ["version"],
     " を利用できます。修正が含まれている可能性があります。"
   ],
-  "72dea87608e4858d": [
-    [
-      "version"
-    ],
-    " に更新"
-  ],
+  "72dea87608e4858d": [["version"], " に更新"],
   "1c657fa96f1bfe31": [
-    [
-      "version"
-    ],
+    ["version"],
     " をダウンロードしています。ダウンロードが完了すると N1 Code が再起動します。"
   ],
   "88c1b74f4bd10fc3": [
-    [
-      "version"
-    ],
+    ["version"],
     " をダウンロードしています (",
-    [
-      "percent"
-    ],
+    ["percent"],
     "%)。ダウンロードが完了すると N1 Code が再起動します。"
   ],
   "bf2b26aeee1552f1": [
     "バージョン ",
-    [
-      "version"
-    ],
+    ["version"],
     " はこのコンピューターで正常に起動しました。元に戻すには、ダウンロードしてインストールしてください。"
   ],
-  "518893f91e445430": [
-    [
-      "version"
-    ],
-    " をダウンロード"
-  ],
+  "518893f91e445430": [["version"], " をダウンロード"],
   "60372d4553a730fd": "リリースページから別のバージョンを入手してください。",
   "c53bda742e62e95f": "リリースを開く",
   "ac40ff0e839440b8": "組織の管理ポリシーにより N1 Code の起動が停止されました。以下の詳細を IT 管理者に送ってください。",
@@ -53,13 +33,9 @@
   "8ac85f6f6b935f15": "サーバーは何も出力しませんでした。",
   "e3656a5d5199a912": [
     "バージョン ",
-    [
-      "version"
-    ],
+    ["version"],
     "。N1 Code はバックグラウンドで再試行します。ログ: ",
-    [
-      "logDir"
-    ]
+    ["logDir"]
   ],
   "4f12f349194f1c68": "WSL バックエンドはまだ利用できません",
   "6a397c015d841ac1": "今回の起動では Windows バックエンドを使用し、次回アプリの起動時に WSL を再試行します。",
@@ -68,54 +44,34 @@
   "a7782ad3592509bd": "Another N1 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `n1 update`. If the older launcher cannot update, run `n1 service uninstall` and optionally reinstall with `n1 service install` from a current CLI. Use `npx @n1-code/cli@latest` if `n1` is missing or outdated, and pass `--base-dir` with the service's N1 home to each command. Then reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server.",
   "fbc87d09845c53bb": [
     "The N1 Code background service is using this N1 home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", port ",
-    [
-      "port"
-    ],
+    ["port"],
     ", version ",
-    [
-      "version"
-    ],
+    ["version"],
     "). Stop it with `n1 service uninstall`, passing `--base-dir` with this N1 home, and reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "00d0009cf0c13895": [
     "The N1 Code background service is using this N1 home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", port ",
-    [
-      "port"
-    ],
+    ["port"],
     "). Stop it with `n1 service uninstall`, passing `--base-dir` with this N1 home, and reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "e81726f37809ff90": [
     "Another N1 Code server (for example `n1 serve`, or one started over SSH) is using this N1 home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", port ",
-    [
-      "port"
-    ],
+    ["port"],
     ", version ",
-    [
-      "version"
-    ],
+    ["version"],
     "). If a N1 Code app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "db0376446e6db2c7": [
     "Another N1 Code server (for example `n1 serve`, or one started over SSH) is using this N1 home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", port ",
-    [
-      "port"
-    ],
+    ["port"],
     "). If a N1 Code app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen N1 Code. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "90ccaf218f2b1927": "画面収録を設定",
@@ -127,205 +83,83 @@
   "8930286b4c6e67d8": "この証明書は信頼された認証局によって発行されていません。",
   "fafa28a9a0c86ad8": "この証明書はこのアドレス用ではありません。",
   "534feb3050ddeb82": "この証明書は期限切れか、まだ有効になっていません。",
-  "b5c3a0e2519a5be0": [
-    [
-      "origin"
-    ],
-    " がカメラとマイクの使用を求めています"
-  ],
-  "b1ae3d5ae4066f18": [
-    [
-      "origin"
-    ],
-    " がマイクの使用を求めています"
-  ],
-  "fae6dfa023d0a4a4": [
-    [
-      "origin"
-    ],
-    " がカメラの使用を求めています"
-  ],
+  "b5c3a0e2519a5be0": [["origin"], " がカメラとマイクの使用を求めています"],
+  "b1ae3d5ae4066f18": [["origin"], " がマイクの使用を求めています"],
+  "fae6dfa023d0a4a4": [["origin"], " がカメラの使用を求めています"],
   "ec607d94708975f8": "macOS により N1 Code のカメラとマイクの使用がブロックされました",
   "2f82b4bc393d163a": "macOS により N1 Code のマイクの使用がブロックされました",
   "0175203decc1d1fb": "macOS により N1 Code のカメラの使用がブロックされました",
   "c345d00924a92be1": "開く",
   "744985ab3a0d1e4e": "キャンセル",
-  "7fbe6d61df6b59b8": [
-    "この ",
-    [
-      "protocol"
-    ],
-    " リンクを開きますか？"
-  ],
+  "7fbe6d61df6b59b8": ["この ", ["protocol"], " リンクを開きますか？"],
   "e2bde7802b0fb8b2": [
     "ブラウザー内のページが別のアプリケーションを開こうとしています:\n\n",
-    [
-      "url"
-    ]
+    ["url"]
   ],
   "c4e4ae0b8fe1b147": "信頼して記憶",
-  "1c99bdb4ea717497": [
-    [
-      "host"
-    ],
-    " の証明書は信頼されていません"
-  ],
-  "cf80c5ce72c27154": [
-    "発行先: ",
-    [
-      "name"
-    ]
-  ],
-  "b6276c40af82225c": [
-    "発行者: ",
-    [
-      "name"
-    ]
-  ],
-  "d6aea91e5a2a33c0": [
-    "有効期間: ",
-    [
-      "start"
-    ],
-    " – ",
-    [
-      "end"
-    ]
-  ],
-  "b6885e2f5a4dda1a": [
-    "フィンガープリント: ",
-    [
-      "fingerprint"
-    ]
-  ],
+  "1c99bdb4ea717497": [["host"], " の証明書は信頼されていません"],
+  "cf80c5ce72c27154": ["発行先: ", ["name"]],
+  "b6276c40af82225c": ["発行者: ", ["name"]],
+  "d6aea91e5a2a33c0": ["有効期間: ", ["start"], " – ", ["end"]],
+  "b6885e2f5a4dda1a": ["フィンガープリント: ", ["fingerprint"]],
   "adb80c5e0028772a": "この証明書がサイトのものであると確信できる場合にのみ信頼してください。このブラウザープロファイルの Cookie を消去すると、この設定は失われます。",
-  "08b5d738539b7463": [
-    [
-      "host"
-    ],
-    " の証明書を信頼できませんでした"
-  ],
+  "08b5d738539b7463": [["host"], " の証明書を信頼できませんでした"],
   "fdd888b4a6ae583f": "N1 Code はこの承認を保存できなかったため、ページはブロックされたままです。ディスクがいっぱいでないこと、データフォルダーに書き込めることを確認してから、もう一度お試しください。",
   "68efd8afc5acda41": "許可",
   "b99b41c2bbd45a69": "ブロック",
-  "50f30c68d9047924": [
-    [
-      "origin"
-    ],
-    " が位置情報へのアクセスを求めています"
-  ],
+  "50f30c68d9047924": [["origin"], " が位置情報へのアクセスを求めています"],
   "d2531b5fc19c58b3": [
-    [
-      "origin"
-    ],
+    ["origin"],
     " がクリップボードにコピーされたテキストと画像の表示を求めています"
   ],
   "e65bbe9fcd576a10": "OK",
   "1533958dc9fe50f9": "システム設定 › プライバシーとセキュリティで N1 Code を許可してから、N1 Code を再起動してください。",
-  "2605288cfd106cc8": [
-    "プレビュー · ",
-    [
-      "title"
-    ]
-  ],
+  "2605288cfd106cc8": ["プレビュー · ", ["title"]],
   "5fc83e63e028cfed": "ブラウザープレビュー",
   "9a977b37cce7d9ea": "名前のないパスキー",
   "8cfcc2b2943aae3e": "パスキーを選択",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "安定版",
   "401d077e95c45668": "最新の状態です",
-  "6209c0287e5723e1": [
-    "N1 Code ",
-    [
-      "version"
-    ],
-    " が現在利用できる最新バージョンです。"
-  ],
+  "6209c0287e5723e1": ["N1 Code ", ["version"], " が現在利用できる最新バージョンです。"],
   "bc180ba81f137d59": "更新があります",
   "86291315de306905": "N1 Code の新しいバージョンを利用できます。",
-  "a0428db09e1b3e29": [
-    "N1 Code ",
-    [
-      "version"
-    ],
-    " を利用できます。"
-  ],
-  "ff9a67e28234c4d4": [
-    "N1 Code ",
-    [
-      "version"
-    ],
-    " を実行しています。"
-  ],
+  "a0428db09e1b3e29": ["N1 Code ", ["version"], " を利用できます。"],
+  "ff9a67e28234c4d4": ["N1 Code ", ["version"], " を実行しています。"],
   "716c7a6c7bba40ad": "ダウンロード",
   "e821adbeb7085e2f": "後で",
   "6b1b0f96f8c91702": "更新をダウンロード中",
   "96ce877e69f145c1": "N1 Code の新しいバージョンはすでにダウンロード中です。",
-  "a96e7975c378d595": [
-    "N1 Code ",
-    [
-      "version"
-    ],
-    " はすでにダウンロード中です。"
-  ],
+  "a96e7975c378d595": ["N1 Code ", ["version"], " はすでにダウンロード中です。"],
   "e53efea34895f488": "更新の準備ができました",
   "72feee575080d2e5": "N1 Code の新しいバージョンをインストールする準備ができました。",
-  "c11e8bb2cbcce622": [
-    "N1 Code ",
-    [
-      "version"
-    ],
-    " をインストールする準備ができました。"
-  ],
+  "c11e8bb2cbcce622": ["N1 Code ", ["version"], " をインストールする準備ができました。"],
   "da5c16008c4f0cf2": "インストールするために N1 Code が再起動します。実行中のタスクは中断されます。",
   "2a756fa33474e953": "再起動",
   "ff98238d55935e08": "更新の確認に失敗しました",
   "fd5639b545281ae6": "更新を確認できませんでした。",
   "e370358afa225f8f": [
     "この ",
-    [
-      "build"
-    ],
+    ["build"],
     " ビルドは ",
-    [
-      "saved"
-    ],
+    ["saved"],
     " トラックから単独では更新できません。更新トラックを ",
-    [
-      "build"
-    ],
+    ["build"],
     " に戻すか、更新トラックの横にある「レビュー」を使って ",
-    [
-      "saved"
-    ],
+    ["saved"],
     " への切り替えを再試行してください。"
   ],
   "1f5f812f6dfbddce": "不明なエラーが発生しました。しばらくしてからもう一度お試しください。",
   "21f3082feec7a4a3": "更新を利用できません",
   "f50c240922fc42a6": "現在、自動更新は利用できません。",
-  "461d2709ee66419a": [
-    [
-      "appName"
-    ],
-    " について"
-  ],
+  "461d2709ee66419a": [["appName"], " について"],
   "7899be6b2ab267c9": "更新を確認...",
   "87111169e6f002e4": "設定...",
   "4a68edd86ac8138e": "サービス",
-  "ea5807311cde5ccb": [
-    [
-      "appName"
-    ],
-    " を隠す"
-  ],
+  "ea5807311cde5ccb": [["appName"], " を隠す"],
   "ed6261c81e85b1be": "ほかを隠す",
   "683ee862a8f20cb3": "すべてを表示",
-  "3b81d07d6c446645": [
-    [
-      "appName"
-    ],
-    " を終了"
-  ],
+  "3b81d07d6c446645": [["appName"], " を終了"],
   "ffed56920be4ec6e": "Close Pane",
   "2fc9e196cf9b50a6": "ウィンドウを閉じる",
   "4da5f886c744e4cb": "New Session on the Right",

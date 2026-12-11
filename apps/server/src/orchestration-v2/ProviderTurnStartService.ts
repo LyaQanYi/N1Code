@@ -24,6 +24,7 @@ import {
   isProviderAvailable,
   parseGoalCommand,
   resolveOrchestrationMode,
+  resolveProjectProviderInstanceEnabled,
   RunId,
   RunAttemptId,
   NodeId,
@@ -476,6 +477,34 @@ export const layer: Layer.Layer<
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+    const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const injectedOrchestrationPreambles = new Map<
+      string,
+      { readonly preamble: string; readonly runId: RunId }
+    >();
+    const orchestrationPreambleKey = (sessionId: string, nativeThreadId: string): string =>
+      `${sessionId}\0${nativeThreadId}`;
+    const rememberInjectedOrchestrationPreamble = (
+      sessionId: string,
+      nativeThreadId: string,
+      entry: { readonly preamble: string; readonly runId: RunId },
+    ): void => {
+      const key = orchestrationPreambleKey(sessionId, nativeThreadId);
+      injectedOrchestrationPreambles.delete(key);
+      injectedOrchestrationPreambles.set(key, entry);
+      if (injectedOrchestrationPreambles.size > 1_024) {
+        const oldest = injectedOrchestrationPreambles.keys().next().value;
+        if (oldest !== undefined) injectedOrchestrationPreambles.delete(oldest);
+      }
+    };
+    const clearInjectedOrchestrationPreamblesForSession = (sessionId: string): void => {
+      const prefix = `${sessionId}\0`;
+      for (const key of injectedOrchestrationPreambles.keys()) {
+        if (key.startsWith(prefix)) {
+          injectedOrchestrationPreambles.delete(key);
+        }
+      }
+    };
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -1460,39 +1489,53 @@ export const layer: Layer.Layer<
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
-      const leadOrchestrationPreamble =
-        resolveOrchestrationMode(projection.thread.orchestrationMode) === "orchestrate" &&
+      const orchestrationMode = resolveOrchestrationMode(projection.thread.orchestrationMode);
+      if (
+        orchestrationMode !== "orchestrate" ||
+        run.freshContext === true ||
+        slashCommand ||
+        opensFreshSession
+      ) {
+        clearInjectedOrchestrationPreamblesForSession(providerSessionId);
+      }
+      const candidateLeadOrchestrationPreamble =
+        orchestrationMode === "orchestrate" &&
+        Option.isSome(providerRegistry) &&
+        session.providerSession.capabilities.tools.supportsMcpTools === true &&
         projection.thread.lineage.relationshipToParent === null &&
         !slashCommand &&
         !goalCommand &&
         !isProviderCommand(providerMessage)
-          ? yield* (
-              Option.isSome(providerRegistry)
-                ? providerRegistry.value.getProviders.pipe(
-                    Effect.map((providers) =>
-                      providers
-                        .filter(
-                          (provider) =>
-                            provider.enabled &&
-                            provider.installed &&
-                            isProviderAvailable(provider) &&
-                            provider.status !== "error" &&
-                            provider.status !== "disabled" &&
-                            provider.auth.status !== "unauthenticated",
-                        )
-                        .map((provider) => {
-                          const kindTag =
-                            provider.driver === "acpRegistry" ? "ACP" : provider.driver;
-                          return provider.displayName &&
-                            provider.displayName !== provider.instanceId
-                            ? `${provider.instanceId} [${kindTag}] (${provider.displayName})`
-                            : `${provider.instanceId} [${kindTag}]`;
-                        }),
-                    ),
-                    Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+          ? yield* Effect.all([
+              providerRegistry.value.getProviders.pipe(Effect.orElseSucceed(() => [])),
+              Option.isSome(serverSettings)
+                ? serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => undefined))
+                : Effect.undefined,
+            ]).pipe(
+              Effect.map(([providers, settings]) =>
+                providers
+                  .filter(
+                    (provider) =>
+                      provider.enabled &&
+                      (settings === undefined ||
+                        resolveProjectProviderInstanceEnabled(
+                          settings,
+                          projection.thread.projectId,
+                          provider.instanceId,
+                        )) &&
+                      provider.installed &&
+                      isProviderAvailable(provider) &&
+                      provider.status !== "error" &&
+                      provider.status !== "disabled" &&
+                      provider.auth.status !== "unauthenticated",
                   )
-                : Effect.succeed([] as ReadonlyArray<string>)
-            ).pipe(
+                  .map((provider) => {
+                    const kindTag = provider.driver === "acpRegistry" ? "ACP" : provider.driver;
+                    return provider.displayName && provider.displayName !== provider.instanceId
+                      ? `${provider.instanceId} [${kindTag}] (${provider.displayName})`
+                      : `${provider.instanceId} [${kindTag}]`;
+                  }),
+              ),
               Effect.map((availableProviders) => {
                 const providerList =
                   availableProviders.length > 0
@@ -1511,15 +1554,17 @@ export const layer: Layer.Layer<
               }),
             )
           : undefined;
-      // Part of the user text, so every way a turn starts carries it, after the user's own words.
-      const baseUserText =
-        leadOrchestrationPreamble === undefined
-          ? messageText
-          : `${leadOrchestrationPreamble}\n\n${messageText}`;
-      const userText =
+      const withLeadOrchestrationPreamble = (text: string, preamble: string | undefined): string =>
+        preamble === undefined ? text : `${preamble}\n\n${text}`;
+      const userTextWithoutPreamble =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
-          ? baseUserText
-          : `${baseUserText}\n\n${outputInstructions(run.outputSchema)}`;
+          ? messageText
+          : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
+      // Conservative upper bound for handoff budget estimation before the target native thread is finalized.
+      const budgetUserText = withLeadOrchestrationPreamble(
+        userTextWithoutPreamble,
+        candidateLeadOrchestrationPreamble,
+      );
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,
@@ -1714,7 +1759,7 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
+              userText: restartNote === "" ? budgetUserText : `${restartNote}\n\n${budgetUserText}`,
               attachments: providerMessage.attachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
@@ -2473,6 +2518,34 @@ export const layer: Layer.Layer<
         createdAt: providerThread.createdAt,
         updatedAt: now,
       };
+      const resolveLeadOrchestrationPreambleForThread = (
+        targetThread: OrchestrationV2ProviderThread,
+        survivingRunIds: ReadonlySet<RunId>,
+      ): string | undefined => {
+        if (candidateLeadOrchestrationPreamble === undefined) return undefined;
+        const targetNativeId = targetThread.nativeThreadRef?.nativeId ?? targetThread.id;
+        const existing = injectedOrchestrationPreambles.get(
+          orchestrationPreambleKey(providerSessionId, targetNativeId),
+        );
+        if (
+          existing !== undefined &&
+          existing.preamble === candidateLeadOrchestrationPreamble &&
+          survivingRunIds.has(existing.runId)
+        ) {
+          return undefined;
+        }
+        return candidateLeadOrchestrationPreamble;
+      };
+      const initialSurvivingRunIds = new Set<RunId>([...nativeInputRunIds, ...legacyInputRunIds]);
+      const initialLeadOrchestrationPreamble = resolveLeadOrchestrationPreambleForThread(
+        runningProviderThread,
+        initialSurvivingRunIds,
+      );
+      // Part of the user text, so every way a turn starts carries it, after the user's own words.
+      const userText = withLeadOrchestrationPreamble(
+        userTextWithoutPreamble,
+        initialLeadOrchestrationPreamble,
+      );
       const runningRun: OrchestrationV2Run = {
         ...run,
         status: "running",
@@ -2635,6 +2708,7 @@ export const layer: Layer.Layer<
         budget,
         deliveredItemIds,
         retryHandoff,
+        survivingRunIds: initialSurvivingRunIds,
       };
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
@@ -2689,10 +2763,18 @@ export const layer: Layer.Layer<
                 );
           // Like pending history, pending images need a prompt; native resume carries none.
           const prompted = context !== "" || missedAttachments.length > 0;
+          const targetPreamble = resolveLeadOrchestrationPreambleForThread(
+            targetThread,
+            deliveryTarget.survivingRunIds,
+          );
+          const targetUserText = withLeadOrchestrationPreamble(
+            userTextWithoutPreamble,
+            targetPreamble,
+          );
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           const requestText =
-            turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
-          const text = slashCommand ? userText : withInlineContext(context, requestText);
+            turnInput.resume && prompted && targetUserText === "" ? RESUME_PROMPT : targetUserText;
+          const text = slashCommand ? targetUserText : withInlineContext(context, requestText);
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
@@ -2711,9 +2793,9 @@ export const layer: Layer.Layer<
                       ? {}
                       : { attachments: [...missedAttachments, ...turnInput.message.attachments] }),
                   },
-                  ...(text === userText
+                  ...(text === targetUserText
                     ? {}
-                    : { inlineContextLength: text.length - userText.length }),
+                    : { inlineContextLength: text.length - targetUserText.length }),
                 });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
@@ -2729,6 +2811,13 @@ export const layer: Layer.Layer<
                 : Effect.void,
             ),
           );
+          if (targetPreamble !== undefined && !(turnInput.resume && !prompted)) {
+            rememberInjectedOrchestrationPreamble(
+              providerSessionId,
+              targetThread.nativeThreadRef?.nativeId ?? targetThread.id,
+              { preamble: targetPreamble, runId: run.id },
+            );
+          }
           // Serialize acceptance writes against dropped-terminal restoration so neither overwrites the other.
           yield* inlineDeliveryLock.withPermits(1)(
             Effect.gen(function* () {
@@ -2871,6 +2960,10 @@ export const layer: Layer.Layer<
             budget: freshContext.budget,
             deliveredItemIds: freshContext.deliveredItemIds,
             retryHandoff: yield* prepareRetryHandoff(freshContext),
+            survivingRunIds: new Set<RunId>([
+              ...freshContext.nativeInputRunIds,
+              ...freshContext.legacyInputRunIds,
+            ]),
           };
           yield* startWithHandoffs({ ...turnInput, providerThread: recoveredThread });
           return recoveredThread;
@@ -2889,7 +2982,24 @@ export const layer: Layer.Layer<
       );
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
-        : session;
+        : initialLeadOrchestrationPreamble === undefined
+          ? session
+          : {
+              ...session,
+              startTurn: (startInput: Parameters<typeof session.startTurn>[0]) =>
+                session.startTurn(startInput).pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      rememberInjectedOrchestrationPreamble(
+                        providerSessionId,
+                        startInput.providerThread.nativeThreadRef?.nativeId ??
+                          startInput.providerThread.id,
+                        { preamble: initialLeadOrchestrationPreamble, runId: run.id },
+                      );
+                    }),
+                  ),
+                ),
+            };
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,

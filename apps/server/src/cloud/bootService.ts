@@ -49,6 +49,7 @@ import {
   serviceTaskIsDisabled,
   serviceUnitBaseDirOf as bootServiceBaseDirOf,
   serviceUnitEnvironmentValueOf,
+  serviceUnitProgramOf as bootServiceProgramOf,
   parseServiceState,
   serviceStateActiveVersion,
   serviceStateHasPendingUpdate,
@@ -61,13 +62,32 @@ export {
   serviceUnitProgramOf as bootServiceProgramOf,
 } from "./serviceProtocol.ts";
 
-const BOOT_SERVICE_NAME = "t3code";
+const BOOT_SERVICE_NAME = "n1code";
 export const BOOT_SERVICE_UNIT_FILE = `${BOOT_SERVICE_NAME}.service`;
+export const LEGACY_BOOT_SERVICE_UNIT_FILE = "t3code.service";
 // `.service` suffix keeps the label distinct from the desktop app's bundle id
-// (com.t3tools.t3code), so launchd and TCC records never collide.
-export const BOOT_SERVICE_LAUNCHD_LABEL = "com.t3tools.t3code.service";
+// (com.n1code.n1code), so launchd and TCC records never collide.
+export const BOOT_SERVICE_LAUNCHD_LABEL = "com.n1code.n1code.service";
+const LEGACY_BOOT_SERVICE_LAUNCHD_LABEL = "com.t3tools.t3code.service";
 export const BOOT_SERVICE_PLIST_FILE = `${BOOT_SERVICE_LAUNCHD_LABEL}.plist`;
+const LEGACY_BOOT_SERVICE_PLIST_FILE = `${LEGACY_BOOT_SERVICE_LAUNCHD_LABEL}.plist`;
 export const BOOT_SERVICE_LOG_FILE = "boot-service.log";
+
+/**
+ * Only claim a legacy `t3code.service` / `com.t3tools.t3code.service` unit when it clearly
+ * belongs to N1 Code (`~/.n1` base dir, `N1 Code` description, or an `n1` binary), so a
+ * side-by-side upstream T3 Code installation is never touched.
+ */
+function isLegacyUnitOwnedByN1(unitContents: string): boolean {
+  if (/Description=N1 Code\b/.test(unitContents)) return true;
+  const baseDir = bootServiceBaseDirOf(unitContents);
+  if (baseDir !== undefined && /(?:^|[/\\])\.n1(?:[/\\]|$)/.test(baseDir)) return true;
+  const program = bootServiceProgramOf(unitContents);
+  if (program !== undefined && /(?:^|[/\\])n1(?:\.exe|\.cmd)?$/i.test(program)) {
+    return true;
+  }
+  return false;
+}
 /** `schtasks /Query /HRESULT` exits with this when the task is not registered. */
 const WINDOWS_TASK_NOT_FOUND = 0x80070002;
 /** Task Scheduler keeps its own copy; this one lets status and repair read the task back. */
@@ -313,8 +333,9 @@ const defaultSystemdUnitDir = (path: Path.Path, homeDir: string, xdgConfigHome: 
     "user",
   );
 
+// `serviceLauncher` joins this same directory when T3_BOOT_SERVICE_UNIT names a task file.
 const scheduledTaskPath = (path: Path.Path, localAppData: string) =>
-  path.join(localAppData, "t3code", BOOT_SERVICE_TASK_FILE);
+  path.join(localAppData, "n1code", BOOT_SERVICE_TASK_FILE);
 
 const launchdPlistPath = (path: Path.Path, homeDir: string) =>
   path.join(homeDir, "Library", "LaunchAgents", BOOT_SERVICE_PLIST_FILE);
@@ -689,7 +710,7 @@ export function formatBootServiceProblem(
     case "service-disabled":
       return `The service is not enabled to start automatically. Run \`${commands.install}\` to repair it.`;
     case "service-stopped":
-      return `The service is not running. Check the service log (on Linux, also \`systemctl --user status t3code.service\`), then run \`${commands.install}\`.`;
+      return `The service is not running. Check the service log (on Linux, also \`systemctl --user status ${BOOT_SERVICE_UNIT_FILE}\`), then run \`${commands.install}\`.`;
     case "restart-pending":
       return `A newer version is installed but the service is still running the previous one. Run \`${commands.restart}\` to switch.`;
   }
@@ -977,6 +998,59 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     ),
   );
   const readUnit = () => fs.readFile(unitPath).pipe(Effect.map(decodeServiceUnit));
+  const cleanupLegacyN1Unit = Effect.fn("cloud.boot_service.cleanup_legacy_n1_unit")(function* (
+    manager: BootServiceManager,
+  ) {
+    if (manager.kind === "systemd") {
+      const legacyUnitPath = path.join(
+        path.dirname(manager.unitPath),
+        LEGACY_BOOT_SERVICE_UNIT_FILE,
+      );
+      const legacyText = yield* fs
+        .readFile(legacyUnitPath)
+        .pipe(Effect.map(decodeServiceUnit), Effect.option);
+      if (Option.isNone(legacyText) || !isLegacyUnitOwnedByN1(legacyText.value)) return false;
+      yield* runSteps([
+        {
+          step: "stopping legacy N1 systemd unit",
+          optional: true,
+          command: "systemctl",
+          args: ["--user", "disable", "--now", LEGACY_BOOT_SERVICE_UNIT_FILE],
+        },
+      ]).pipe(Effect.ignore);
+      yield* fs.remove(legacyUnitPath, { force: true }).pipe(Effect.ignore);
+      yield* runSteps([
+        {
+          step: "reloading systemd after removing legacy N1 unit",
+          optional: true,
+          command: "systemctl",
+          args: ["--user", "daemon-reload"],
+        },
+      ]).pipe(Effect.ignore);
+      return true;
+    }
+    if (manager.kind === "launchd") {
+      const legacyPlistPath = path.join(
+        path.dirname(manager.unitPath),
+        LEGACY_BOOT_SERVICE_PLIST_FILE,
+      );
+      const legacyText = yield* fs
+        .readFile(legacyPlistPath)
+        .pipe(Effect.map(decodeServiceUnit), Effect.option);
+      if (Option.isNone(legacyText) || !isLegacyUnitOwnedByN1(legacyText.value)) return false;
+      yield* runSteps([
+        {
+          step: "unloading legacy N1 launchd service",
+          optional: true,
+          command: "launchctl",
+          args: ["bootout", `gui/${uid}/${LEGACY_BOOT_SERVICE_LAUNCHD_LABEL}`],
+        },
+      ]).pipe(Effect.ignore);
+      yield* fs.remove(legacyPlistPath, { force: true }).pipe(Effect.ignore);
+      return true;
+    }
+    return false;
+  });
   /**
    * Task Scheduler runs its own copy of the task, so an install that starts nothing still
    * registers the new one. A task that was disabled or absent stays stopped.
@@ -1519,6 +1593,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           if (handoff !== undefined) {
             yield* handOffRestart(handoff);
           } else if (start) {
+            yield* cleanupLegacyN1Unit(manager);
             yield* runSteps(manager.activate);
             yield* withSelectionLock(
               statePath,
@@ -1625,12 +1700,13 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
 
   const uninstall: BootService["Service"]["uninstall"] = Effect.gen(function* () {
     const manager = yield* requireManager;
+    const removedLegacy = yield* cleanupLegacyN1Unit(manager);
     if (
       !(yield* fs
         .exists(unitPath)
         .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause }))))
     )
-      return false;
+      return removedLegacy;
     yield* runSteps(manager.deactivate);
     yield* fs
       .remove(unitPath)

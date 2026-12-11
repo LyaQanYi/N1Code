@@ -1359,13 +1359,9 @@ describe("EnvironmentSupervisor", () => {
 
       expect(yield* Ref.get(harness.sessionCount)).toBe(2);
       expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+      // N1 Code hard-disables relay telemetry tracing.
       const attempts = relaySpans.filter((span) => span.name === "relay.connection.attempt");
-      expect(attempts).toHaveLength(2);
-      for (const span of attempts) {
-        expect(span.attributes.get("environment.id")).toBe(RELAY_TARGET.environmentId);
-        expect(span.attributes.get("environment.target.kind")).toBe(RELAY_TARGET._tag);
-        expect(span.attributes.has("environment.label")).toBe(false);
-      }
+      expect(attempts).toHaveLength(0);
     }),
   );
 

@@ -1,5 +1,7 @@
 import * as Option from "effect/Option";
 
+import { DEFAULT_BASE_DIR_NAME } from "@n1code/shared/devHome";
+
 export type JoinPath = (first: string, ...segments: string[]) => string;
 
 function normalizeConfiguredBaseDir(t3Home: Option.Option<string>): Option.Option<string> {
@@ -16,7 +18,7 @@ export function resolveDesktopBaseDir(input: {
   readonly t3Home: Option.Option<string>;
 }): string {
   return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>
-    input.joinPath(input.homeDirectory, ".t3"),
+    input.joinPath(input.homeDirectory, DEFAULT_BASE_DIR_NAME),
   );
 }
 

@@ -28,6 +28,7 @@ import {
   isShownUserMessageItem,
 } from "./modelSwitch.ts";
 import type {
+  OrchestrationMode,
   OrchestrationV2AppThread,
   OrchestrationV2Checkpoint,
   OrchestrationV2CheckpointScope,
@@ -704,6 +705,10 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadShell: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadShell | null, ProjectionStoreV2Error>;
+  /** The thread's orchestration mode without the shell's multi-query transaction; null when the thread is missing or deleted. */
+  readonly getThreadOrchestrationMode: (
+    threadId: ThreadId,
+  ) => Effect.Effect<OrchestrationMode | null, ProjectionStoreV2Error>;
   readonly hasProviderThread: (
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
@@ -10679,6 +10684,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
 
+    const getThreadOrchestrationMode: ProjectionStoreV2Shape["getThreadOrchestrationMode"] = (
+      threadId,
+    ) =>
+      sql<{ readonly orchestration_mode: string | null }>`
+        SELECT json_extract(payload_json, '$.orchestrationMode') AS orchestration_mode
+        FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${threadId} AND deleted_at IS NULL
+      `.pipe(
+        Effect.map((rows) => {
+          const mode = rows[0]?.orchestration_mode;
+          return mode === "solo" || mode === "orchestrate" ? mode : null;
+        }),
+        Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+      );
+
     const readOnReader =
       <Args extends ReadonlyArray<unknown>, A, E, R>(
         method: (...args: Args) => Effect.Effect<A, E, R>,
@@ -10698,6 +10718,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readShellSnapshot: readOnReader(readShellSnapshot),
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
       getThreadShell: readOnReader(getThreadShell),
+      getThreadOrchestrationMode: readOnReader(getThreadOrchestrationMode),
       hasProviderThread: readOnReader(hasProviderThread),
       findGuestShareThreadId: readOnReader(findGuestShareThreadId),
       getThread: readOnReader(getThread),

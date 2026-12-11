@@ -618,12 +618,8 @@ export default function ChatView(props: ChatViewProps) {
   });
   const setThreadOrchestrationMode = useOrchestrationCommand(
     threadEnvironment.setOrchestrationMode,
-    {
-      reportFailure: false,
-    },
   );
-  const [orchestrationPreferences, updateOrchestrationPreferences] = useOrchestrationPreferences();
-  const draftOrchestrationMode = orchestrationPreferences.defaultMode;
+  const [orchestrationPreferences] = useOrchestrationPreferences();
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
@@ -773,6 +769,9 @@ export default function ChatView(props: ChatViewProps) {
   const composerRuntimeMode = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.runtimeMode ?? null,
   );
+  const composerDraftOrchestrationMode = useComposerDraftStore(
+    (store) => store.getComposerDraft(composerDraftTarget)?.orchestrationMode ?? null,
+  );
   const composerActiveProvider = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.activeProvider ?? null,
   );
@@ -803,6 +802,9 @@ export default function ChatView(props: ChatViewProps) {
     return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
   });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
+  const setComposerDraftOrchestrationMode = useComposerDraftStore(
+    (store) => store.setOrchestrationMode,
+  );
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const composerImagesRef = useRef<ComposerImageAttachment[]>([]);
   const composerFilesRef = useRef<ComposerFileAttachment[]>([]);
@@ -3362,20 +3364,25 @@ export default function ChatView(props: ChatViewProps) {
   });
   const activeOrchestrationMode: OrchestrationMode = serverThread
     ? resolveOrchestrationMode(serverThread.orchestrationMode)
-    : draftOrchestrationMode;
+    : (composerDraftOrchestrationMode ?? orchestrationPreferences.defaultMode);
   const showOrchestrationModeToggle = activeThread?.lineage.relationshipToParent !== "subagent";
   const handleOrchestrationModeChangeStable = useStableCallback((mode: OrchestrationMode) => {
-    updateOrchestrationPreferences({ defaultMode: mode });
-    if (serverThread && mode !== serverThread.orchestrationMode) {
-      void setThreadOrchestrationMode({
-        environmentId,
-        input: {
-          threadId: serverThread.id,
-          orchestrationMode: mode,
-          createdAt: new Date().toISOString(),
-        },
-      });
+    // One pane's toggle must not move the global default another pane's drafts fall back to:
+    // a draft keeps its own mode, and a server thread's mode lives on the server.
+    if (serverThread) {
+      if (mode !== serverThread.orchestrationMode) {
+        void setThreadOrchestrationMode({
+          environmentId,
+          input: {
+            threadId: serverThread.id,
+            orchestrationMode: mode,
+            createdAt: new Date().toISOString(),
+          },
+        });
+      }
+      return;
     }
+    setComposerDraftOrchestrationMode(composerDraftTarget, mode);
   });
 
   const { onSend, captureDetachedSend } = useComposerSend({

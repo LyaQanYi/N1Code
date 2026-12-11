@@ -2,11 +2,7 @@
   "applinks": {
     "details": [
       {
-        "appIDs": [
-          "com.n1code.n1code",
-          "com.n1code.n1code.preview",
-          "com.n1code.n1code.dev"
-        ],
+        "appIDs": ["com.n1code.n1code", "com.n1code.n1code.preview", "com.n1code.n1code.dev"],
         "components": [{ "/": "/threads/*" }]
       }
     ]

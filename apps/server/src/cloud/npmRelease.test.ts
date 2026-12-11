@@ -79,7 +79,14 @@ it.effect.each([
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
       command: expect.stringMatching(/[/\\]npm(?:\.cmd)?$/i),
-      args: ["view", "--global", "--json", `t3@${fixture.spec}`, "version", "t3code"],
+      args: [
+        "view",
+        "--global",
+        "--json",
+        `@n1-code/cli@${fixture.spec === "nightly" ? "next" : fixture.spec}`,
+        "version",
+        "t3code",
+      ],
       maxOutputBytes: 256 * 1024,
     });
     yield* TestClock.adjust("1 minute");
@@ -130,7 +137,7 @@ it.effect("falls back to public npm only when npm is not installed", () =>
       () => Effect.die("npm is not installed"),
       HttpClient.make((request) => {
         urls.push(request.url);
-        const response = request.url.endsWith("/nightly")
+        const response = request.url.endsWith("/next")
           ? new Response(JSON.stringify({ version, t3code: { databaseMigration: 42 } }))
           : request.url.endsWith("/latest")
             ? new Response(new ReadableStream())
@@ -145,9 +152,9 @@ it.effect("falls back to public npm only when npm is not installed", () =>
     yield* TestClock.adjust("15 seconds");
     expect(Result.isFailure(yield* Fiber.join(stalled))).toBe(true);
     expect(urls).toEqual([
-      "https://registry.npmjs.org/t3/nightly",
-      "https://registry.npmjs.org/t3/9.9.9",
-      "https://registry.npmjs.org/t3/latest",
+      "https://registry.npmjs.org/@n1-code/cli/next",
+      "https://registry.npmjs.org/@n1-code/cli/9.9.9",
+      "https://registry.npmjs.org/@n1-code/cli/latest",
     ]);
   }),
 );

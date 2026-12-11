@@ -4500,4 +4500,96 @@ describe("OrchestratorMcpService thread stop", () => {
       }).pipe(Effect.provide(layerTest));
     }),
   );
+
+  it.effect(
+    "collect_and_merge refuses mutating calls from a plan-mode or approval-required thread",
+    () =>
+      Effect.gen(function* () {
+        const parentThreadId = ThreadId.make("thread:mcp-cam-parent");
+        const childThreadId = ThreadId.make("thread:mcp-cam-child");
+        const projectId = ProjectId.make("project:mcp-cam");
+        const scope: McpInvocationScope = {
+          environmentId: EnvironmentId.make("environment:mcp-cam"),
+          requestNamespace: "provider-session:mcp-cam",
+          thread: {
+            threadId: parentThreadId,
+            providerSessionId: "provider-session:mcp-cam",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            orchestrationMode: "orchestrate",
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+        let inPlanMode = false;
+        let approvalRequired = false;
+        const layerDependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === parentThreadId
+                  ? ({
+                      thread: {
+                        id: parentThreadId,
+                        projectId,
+                        orchestrationMode: "orchestrate",
+                        runtimeMode: approvalRequired ? "approval-required" : "auto",
+                        interactionMode: inPlanMode ? "plan" : "default",
+                        worktreePath: null,
+                      },
+                      runs: [],
+                    } as unknown as OrchestrationV2ThreadProjection)
+                  : ({ thread: { id: threadId } } as unknown as OrchestrationV2ThreadProjection),
+              ),
+            // The guards pass on to this child lookup, so thread_not_found marks a call allowed through.
+            getThreadShell: () => Effect.succeed(null),
+          }),
+          ServerSettings.layerTest(),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+            list: () => Effect.succeed([]),
+          }),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const collect = (input: {
+            strategy?: "diff_only" | "squash" | "merge";
+            cleanupWorktree?: boolean;
+          }) =>
+            service.collectAndMerge(scope, { childThreadId, ...input }).pipe(
+              Effect.flip,
+              Effect.map((error) => `${error.code}: ${error.message}`),
+            );
+
+          inPlanMode = true;
+          const planRefusal = yield* collect({ strategy: "squash" });
+          assert.include(planRefusal, "capability_denied");
+          assert.include(planRefusal, "plan mode");
+          assert.include(yield* collect({ cleanupWorktree: true }), "capability_denied");
+          // Read-only inspection stays allowed in plan mode.
+          assert.include(yield* collect({ strategy: "diff_only" }), "thread_not_found");
+          assert.include(
+            yield* collect({ strategy: "diff_only", cleanupWorktree: false }),
+            "thread_not_found",
+          );
+
+          inPlanMode = false;
+          approvalRequired = true;
+          const approvalRefusal = yield* collect({ strategy: "squash" });
+          assert.include(approvalRefusal, "capability_denied");
+          assert.include(approvalRefusal, "approval-required");
+          assert.include(yield* collect({ strategy: "diff_only" }), "thread_not_found");
+
+          // A broader thread can merge; it stops only at the missing child fixture.
+          approvalRequired = false;
+          assert.include(yield* collect({ strategy: "squash" }), "thread_not_found");
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+      }),
+  );
 });

@@ -66,58 +66,60 @@ describe("ElectronProtocol", () => {
     }).pipe(Effect.provide(Layer.merge(layerProtocol, NodeServices.layer))),
   );
 
-  it.effect("proxies the stable renderer origin to the current app server without cloud CSP hosts", () =>
-    Effect.gen(function* () {
-      let handler: ((request: Request) => Promise<Response>) | undefined;
-      handleMock.mockImplementation((_scheme, nextHandler) => {
-        handler = nextHandler;
-      });
-      netFetchMock.mockResolvedValue(new Response("ok"));
+  it.effect(
+    "proxies the stable renderer origin to the current app server without cloud CSP hosts",
+    () =>
+      Effect.gen(function* () {
+        let handler: ((request: Request) => Promise<Response>) | undefined;
+        handleMock.mockImplementation((_scheme, nextHandler) => {
+          handler = nextHandler;
+        });
+        netFetchMock.mockResolvedValue(new Response("ok"));
 
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const protocol = yield* ElectronProtocol.ElectronProtocol;
-          yield* protocol.registerDesktopProtocol({
-            scheme: "n1code-dev",
-            targetOrigin: new URL("http://127.0.0.1:3773/"),
-            clerkFrontendApiHostname: "clerk.example.invalid",
-          });
-          assert.isDefined(handler);
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const protocol = yield* ElectronProtocol.ElectronProtocol;
+            yield* protocol.registerDesktopProtocol({
+              scheme: "n1code-dev",
+              targetOrigin: new URL("http://127.0.0.1:3773/"),
+              clerkFrontendApiHostname: "clerk.example.invalid",
+            });
+            assert.isDefined(handler);
 
-          const response = yield* Effect.promise(() =>
-            handler!(
-              new Request("n1code-dev://app/api/health?verbose=1", {
-                headers: {
-                  accept: "application/json",
-                  origin: "n1code-dev://app",
-                  referer: "n1code-dev://app/",
-                  "sec-fetch-site": "same-origin",
-                },
-              }),
-            ),
-          );
-          assert.equal(yield* Effect.promise(() => response.text()), "ok");
-          const csp = response.headers.get("content-security-policy") ?? "";
-          assert.include(csp, "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'");
-          assert.notInclude(csp, "clerk.example.invalid");
-          assert.notInclude(csp, "challenges.cloudflare.com");
-          assert.include(csp, "connect-src 'self' blob: http: https: ws: wss:");
-          assert.include(csp, "img-src 'self' n1code-dev: blob: data: http: https:");
-          assert.include(csp, "font-src 'self' n1code-dev: data:");
-        }),
-      );
+            const response = yield* Effect.promise(() =>
+              handler!(
+                new Request("n1code-dev://app/api/health?verbose=1", {
+                  headers: {
+                    accept: "application/json",
+                    origin: "n1code-dev://app",
+                    referer: "n1code-dev://app/",
+                    "sec-fetch-site": "same-origin",
+                  },
+                }),
+              ),
+            );
+            assert.equal(yield* Effect.promise(() => response.text()), "ok");
+            const csp = response.headers.get("content-security-policy") ?? "";
+            assert.include(csp, "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'");
+            assert.notInclude(csp, "clerk.example.invalid");
+            assert.notInclude(csp, "challenges.cloudflare.com");
+            assert.include(csp, "connect-src 'self' blob: http: https: ws: wss:");
+            assert.include(csp, "img-src 'self' n1code-dev: blob: data: http: https:");
+            assert.include(csp, "font-src 'self' n1code-dev: data:");
+          }),
+        );
 
-      assert.deepEqual(
-        handleMock.mock.calls.map((call) => call[0]),
-        ["n1code-dev"],
-      );
-      assert.equal(netFetchMock.mock.calls[0]?.[0], "http://127.0.0.1:3773/api/health?verbose=1");
-      const forwardedHeaders = new Headers(netFetchMock.mock.calls[0]?.[1]?.headers);
-      assert.equal(forwardedHeaders.get("accept"), "application/json");
-      assert.isNull(forwardedHeaders.get("origin"));
-      assert.isNull(forwardedHeaders.get("referer"));
-      assert.isNull(forwardedHeaders.get("sec-fetch-site"));
-      assert.deepEqual(unhandleMock.mock.calls, [["n1code-dev"]]);
-    }).pipe(Effect.provide(layerProtocol)),
+        assert.deepEqual(
+          handleMock.mock.calls.map((call) => call[0]),
+          ["n1code-dev"],
+        );
+        assert.equal(netFetchMock.mock.calls[0]?.[0], "http://127.0.0.1:3773/api/health?verbose=1");
+        const forwardedHeaders = new Headers(netFetchMock.mock.calls[0]?.[1]?.headers);
+        assert.equal(forwardedHeaders.get("accept"), "application/json");
+        assert.isNull(forwardedHeaders.get("origin"));
+        assert.isNull(forwardedHeaders.get("referer"));
+        assert.isNull(forwardedHeaders.get("sec-fetch-site"));
+        assert.deepEqual(unhandleMock.mock.calls, [["n1code-dev"]]);
+      }).pipe(Effect.provide(layerProtocol)),
   );
 });

@@ -122,6 +122,7 @@ import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTit
 import { firstLineTitle } from "./firstLineTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import { collectAndMergeWorktree } from "../git/WorktreeCollectMergeService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
@@ -1477,6 +1478,17 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  // Present in the production runtime; a Lead-initiated merge refreshes the Git UI through it.
+  const vcsStatusBroadcaster = yield* Effect.serviceOption(
+    VcsStatusBroadcaster.VcsStatusBroadcaster,
+  );
+
+  const refreshGitStatus = (cwd: string) =>
+    Option.isNone(vcsStatusBroadcaster)
+      ? Effect.void
+      : vcsStatusBroadcaster.value
+          .refreshStatus(cwd)
+          .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid);
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -4202,6 +4214,21 @@ const make = Effect.gen(function* () {
             "Worktree collection and merge is disabled while this thread is in Solo mode. Switch the thread to Orchestrate mode.",
           );
         }
+        const resolvedStrategy = input.strategy ?? "diff_only";
+        // diff_only without cleanup only reads; merging or removing the worktree changes the checkouts.
+        const mutating = resolvedStrategy !== "diff_only" || input.cleanupWorktree === true;
+        if (mutating && parent.thread.interactionMode === "plan") {
+          return yield* failure(
+            "capability_denied",
+            "This thread is in plan mode, so collect_and_merge may only inspect the worktree with the read-only diff_only strategy and no worktree cleanup. Switch the thread out of plan mode to merge or clean up.",
+          );
+        }
+        if (mutating && parent.thread.runtimeMode === "approval-required") {
+          return yield* failure(
+            "capability_denied",
+            "This thread runs in approval-required mode, and merging or cleaning up a worktree would change the parent checkout without an approval. Use the read-only diff_only strategy, or switch the thread to a broader runtime mode.",
+          );
+        }
         const childShell = yield* threadManagement
           .getThreadShell(input.childThreadId)
           .pipe(
@@ -4230,7 +4257,6 @@ const make = Effect.gen(function* () {
             `Child thread ${input.childThreadId} does not have an isolated Git worktree.`,
           );
         }
-        const resolvedStrategy = input.strategy ?? "diff_only";
         if (
           childShell.activeRunId !== null &&
           (resolvedStrategy !== "diff_only" || input.cleanupWorktree === true)
@@ -4247,7 +4273,7 @@ const make = Effect.gen(function* () {
             `Parent thread ${parent.thread.id} has no resolvable workspace directory.`,
           );
         }
-        return yield* collectAndMergeWorktree({
+        const result = yield* collectAndMergeWorktree({
           parentCwd,
           childWorktreePath: childShell.worktreePath,
           childBranch: childShell.branch,
@@ -4258,6 +4284,14 @@ const make = Effect.gen(function* () {
             : { cleanupWorktree: input.cleanupWorktree }),
           ...(input.maxDiffBytes === undefined ? {} : { maxDiffBytes: input.maxDiffBytes }),
         });
+        // Mirrors the WS method: refresh parent (and remaining child) Git status after any mutating attempt.
+        if (resolvedStrategy !== "diff_only" || input.cleanupWorktree === true) {
+          yield* refreshGitStatus(parentCwd).pipe(Effect.ignore({ log: true }));
+          if (!result.worktreeCleaned) {
+            yield* refreshGitStatus(childShell.worktreePath).pipe(Effect.ignore({ log: true }));
+          }
+        }
+        return result;
       },
     ),
   });

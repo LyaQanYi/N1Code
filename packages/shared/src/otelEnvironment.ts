@@ -87,7 +87,7 @@ interface ResourceAttributes {
   readonly warning?: string;
 }
 
-const resourceAttributes = Config.Record(
+const _resourceAttributes = Config.Record(
   Schema.StringFromUriComponent,
   Schema.StringFromUriComponent,
   RESOURCE_ATTRIBUTES,
@@ -161,7 +161,7 @@ const EXPORTERS: ReadonlySet<string> = new Set<Exporter>(["otlp", "none"]);
 
 const isExporter = (entry: string): entry is Exporter => EXPORTERS.has(entry);
 
-const exporter = (name: string): Config.Config<Setting<Exporter>> =>
+const _exporter = (name: string): Config.Config<Setting<Exporter>> =>
   Config.String(name).pipe(
     Config.option,
     Config.map((option): Setting<Exporter> => {
@@ -187,7 +187,7 @@ interface Settings {
   readonly headers: Setting<Readonly<Record<string, string>>>;
 }
 
-const settings = (prefix: string): Config.Config<Settings> =>
+const _settings = (prefix: string): Config.Config<Settings> =>
   Config.all({
     endpoint: endpoint(`${prefix}ENDPOINT`),
     protocol: protocol(`${prefix}PROTOCOL`),
@@ -213,7 +213,7 @@ interface ResolvedSignal {
   readonly used: ReadonlyArray<Setting<unknown>>;
 }
 
-const signal = (
+const _signal = (
   name: OtlpSignalName,
   exporter: Setting<Exporter>,
   own: Settings,
@@ -251,7 +251,7 @@ const endpointSignal = (name: OtlpSignalName, own: Settings, generic: Settings):
   };
 };
 
-const sdkFlags = {
+const _sdkFlags = {
   t3: flag(
     "T3CODE_OTEL_SDK_DISABLED",
     T3CODE_TRUE,

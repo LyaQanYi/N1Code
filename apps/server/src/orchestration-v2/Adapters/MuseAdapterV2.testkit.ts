@@ -101,6 +101,11 @@ function replayValueMatches(expected: unknown, actual: unknown): boolean {
     const keys = new Set([...Object.keys(expected), ...Object.keys(actual)]);
     return [...keys].every((key) => replayValueMatches(expected[key], actual[key]));
   }
+  if (typeof expected === "string" && typeof actual === "string") {
+    return (
+      Object.is(expected, actual) || Object.is(expected.replaceAll("T3 Code", "N1 Code"), actual)
+    );
+  }
   return Object.is(expected, actual);
 }
 

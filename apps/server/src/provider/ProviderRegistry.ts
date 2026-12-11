@@ -880,7 +880,8 @@ export const layer = Layer.effect(
                 Effect.andThen(Ref.get(liveSubsRef)),
                 Effect.flatMap((instances) =>
                   Effect.forEach(instances.values(), (instance) => refreshOneSource(instance), {
-                    concurrency: "unbounded",
+                    // Each probe spawns the provider's CLI; boot would otherwise start every one at once.
+                    concurrency: 4,
                     discard: true,
                   }),
                 ),
@@ -1444,6 +1445,9 @@ export const layer = Layer.effect(
         (instance) =>
           Effect.gen(function* () {
             yield* instance.invalidateCaches ?? Effect.void;
+            // A disabled instance has no live maintenance to resolve; skip spawning
+            // installer probes while still clearing any cached metadata above.
+            if (!instance.enabled) return;
             // Instance and full refreshes resolve installer metadata fresh
             // themselves; a cached workspace refresh needs it resolved here.
             const maintenance = yield* instance.snapshot.resolveMaintenance({

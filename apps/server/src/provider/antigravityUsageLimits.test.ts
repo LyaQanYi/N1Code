@@ -169,7 +169,9 @@ describe("Antigravity usage limits", () => {
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
         const hostHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-host-home-" });
+        yield* fs.makeDirectory(path.join(hostHome, ".gemini"), { recursive: true });
         const limits = yield* probeWith({
           signedIn: false,
           environment: {
@@ -194,7 +196,9 @@ describe("Antigravity usage limits", () => {
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
         const hostHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-host-home-" });
+        yield* fs.makeDirectory(path.join(hostHome, ".gemini"), { recursive: true });
         const limits = yield* probeWith({
           signedIn: false,
           environment: { PATH: "/usr/bin:/bin", HOME: hostHome },
@@ -208,20 +212,24 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("reports signed out without spawning when file token and host home are absent", () =>
-      Effect.gen(function* () {
-        if (yield* HostProcess.isWindows) return;
-        const limits = yield* probeWith({
-          signedIn: false,
-          environment: { PATH: "/usr/bin:/bin" },
-          script: "exit 9",
-        });
-        expect(limits.windows).toEqual([]);
-        expect(limits.unavailable).toMatchObject({
-          reason: "unsupported",
-          message: expect.stringContaining("Sign in"),
-        });
-      }).pipe(Effect.scoped),
+    it.effect(
+      "reports signed out without spawning when file token and host config are absent",
+      () =>
+        Effect.gen(function* () {
+          if (yield* HostProcess.isWindows) return;
+          const fs = yield* FileSystem.FileSystem;
+          const hostHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-host-home-" });
+          const limits = yield* probeWith({
+            signedIn: false,
+            environment: { PATH: "/usr/bin:/bin", HOME: hostHome },
+            script: "exit 9",
+          });
+          expect(limits.windows).toEqual([]);
+          expect(limits.unavailable).toMatchObject({
+            reason: "unsupported",
+            message: expect.stringContaining("Sign in"),
+          });
+        }).pipe(Effect.scoped),
     );
   });
 });

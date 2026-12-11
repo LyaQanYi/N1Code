@@ -679,6 +679,13 @@ export const makeQoderDaemonClient = Effect.fn("QoderDaemon.makeClient")(functio
 
   const shutdown: QoderDaemonClient["shutdown"] = (timeoutMs = DEFAULT_SHUTDOWN_TIMEOUT_MS) =>
     sendControlRequestRaw({ type: "daemon.shutdown" }, { timeoutMs }).pipe(
+      // Give the daemon a grace window to finish exiting cleanly after acknowledging
+      // `daemon.shutdown` so `terminate` does not race `process.exit(0)` with `SIGTERM`.
+      Effect.andThen(
+        Deferred.await(exitDeferred).pipe(
+          Effect.timeoutOption(Duration.millis(Math.max(250, timeoutMs))),
+        ),
+      ),
       Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
       Effect.ignore,
       Effect.andThen(terminate),

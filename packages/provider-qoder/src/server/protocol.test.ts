@@ -111,14 +111,13 @@ describe("Qoder settings & client metadata", () => {
       resolveQoderAuthPayload("global", { QODER_PERSONAL_ACCESS_TOKEN: "pat-global" }),
       { type: "accessToken", accessToken: "pat-global" },
     );
-    assert.deepEqual(
-      resolveQoderAuthPayload("cn", { QODER_PERSONAL_ACCESS_TOKEN: "pat-global" }),
-      { type: "qodercli" },
-    );
-    assert.deepEqual(
-      resolveQoderAuthPayload("cn", { QODERCN_PERSONAL_ACCESS_TOKEN: "pat-cn" }),
-      { type: "accessToken", accessToken: "pat-cn" },
-    );
+    assert.deepEqual(resolveQoderAuthPayload("cn", { QODER_PERSONAL_ACCESS_TOKEN: "pat-global" }), {
+      type: "qodercli",
+    });
+    assert.deepEqual(resolveQoderAuthPayload("cn", { QODERCN_PERSONAL_ACCESS_TOKEN: "pat-cn" }), {
+      type: "accessToken",
+      accessToken: "pat-cn",
+    });
     assert.deepEqual(
       resolveQoderAuthPayload("global", { QODERCN_PERSONAL_ACCESS_TOKEN: "pat-cn" }),
       { type: "qodercli" },
@@ -390,12 +389,15 @@ describe("Qoder control frames, initialize parsing & model catalog", () => {
           isEnabled: false,
         },
       ],
-      commands: [
-        { name: "review", description: "Review code", argumentHint: "[scope]" },
-      ],
+      commands: [{ name: "review", description: "Review code", argumentHint: "[scope]" }],
       skills: [
         { name: "simplify", description: "Simplify diff", source: "built-in" },
-        { name: "custom", description: "Custom skill", source: "project", path: "/repo/.qoder/skills/custom/SKILL.md" },
+        {
+          name: "custom",
+          description: "Custom skill",
+          source: "project",
+          path: "/repo/.qoder/skills/custom/SKILL.md",
+        },
       ],
       account: {
         userId: "u-1",

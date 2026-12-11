@@ -762,7 +762,8 @@ it.effect(
 
       const onTunnel = yield* handoff("box.example.ts.net");
       const hosted = new URL(onTunnel.location);
-      expect(`${hosted.origin}${hosted.pathname}`).toBe("https://app.t3.codes/approve-agent");
+      // N1 Code runs pure-local with no hosted app.t3.codes origin, so approval stays on loopback.
+      expect(`${hosted.origin}${hosted.pathname}`).toBe("http://127.0.0.1/approve-agent");
       expect(hosted.searchParams.get("environment")).toEqual(expect.any(String));
       hosted.searchParams.delete("environment");
       expect(hosted.searchParams.toString()).toBe(onTunnel.query);

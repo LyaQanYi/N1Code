@@ -4,7 +4,6 @@ import {
   DEFAULT_HOSTED_APP_URL,
 } from "@n1code/shared/connectAuth";
 import { clerkFrontendApiUrlFromPublishableKey } from "@n1code/shared/relayAuth";
-import { isRelayTracingEnabled } from "@n1code/shared/otelEnvironment";
 import { normalizeSecureRelayUrl } from "@n1code/shared/relayUrl";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -40,15 +39,6 @@ function validateRelayUrl(value: string) {
 
 function readBuildTimeValue(value: string | undefined): string {
   return typeof value === "undefined" ? "" : value.trim();
-}
-
-function normalizeSecureUrl(value: string): string | null {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" ? url.toString() : null;
-  } catch {
-    return null;
-  }
 }
 
 const buildTimeRelayUrl =

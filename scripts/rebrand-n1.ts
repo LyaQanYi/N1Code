@@ -9,7 +9,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
+
+class RebrandCheckError extends Schema.TaggedError<RebrandCheckError>()("RebrandCheckError", {
+  message: Schema.String,
+}) {}
 
 const SCAN_DIRS = [
   "apps",
@@ -99,6 +104,13 @@ function isExcludedDirName(name: string): boolean {
 
 function isI18nTranslationJson(relPath: string): boolean {
   return relPath.endsWith(".json") && relPath.includes("/i18n/translations/");
+}
+
+function isTaskGraphFile(relPath: string): boolean {
+  if (relPath.startsWith(".github/workflows/") && relPath.endsWith(".yml")) {
+    return true;
+  }
+  return relPath.startsWith("apps/") && relPath.endsWith("/vite.config.ts");
 }
 
 function hasAllowedExtension(relPath: string): boolean {
@@ -191,13 +203,10 @@ function applyRules(
 
     if (!text.includes('"publishConfig"')) {
       let publishConfigCount = 0;
-      text = text.replace(
-        /^(\s*"license":\s*"MIT",?\s*)$/m,
-        (_match, line: string) => {
-          publishConfigCount += 1;
-          return `${line}\n  "publishConfig": {\n    "access": "public"\n  },`;
-        },
-      );
+      text = text.replace(/^(\s*"license":\s*"MIT",?\s*)$/m, (_match, line: string) => {
+        publishConfigCount += 1;
+        return `${line}\n  "publishConfig": {\n    "access": "public"\n  },`;
+      });
       counts["server-manifest"] += publishConfigCount;
     }
   }
@@ -233,7 +242,8 @@ function applyRules(
   }
 
   // Rule 4: Vite+ task-graph references (`t3#build`/`n1code#build` -> `@n1-code/cli#build`).
-  if (relPath === "apps/desktop/vite.config.ts" || relPath === ".github/workflows/release.yml") {
+  // Covers every apps/**/vite.config.ts and .github/workflows/*.yml, not two hardcoded paths.
+  if (isTaskGraphFile(relPath)) {
     const res = replaceWithCount(text, /\b(?:t3|n1code)#build\b/g, "@n1-code/cli#build");
     text = res.next;
     counts["task-graph"] += res.count;
@@ -395,6 +405,13 @@ const rebrandN1 = Effect.fn("rebrandN1")(function* (input: {
         .join(", ");
       yield* Console.log(`    * ${item.relPath} (${details})`);
     }
+  }
+
+  if (input.check && changed.length > 0) {
+    const paths = changed.map((item) => `    * ${item.relPath}`).join("\n");
+    return yield* new RebrandCheckError({
+      message: `[rebrand-n1] --check found ${changed.length} file(s) that still need rebranding:\n${paths}`,
+    });
   }
 });
 

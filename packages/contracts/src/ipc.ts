@@ -1435,12 +1435,8 @@ export interface DesktopBridge {
   transferPane?: (request: PaneTransferRequest) => Promise<PaneTransferResult>;
   acknowledgePaneTransfer?: (ack: PaneTransferTargetAck) => Promise<boolean>;
   claimPendingPaneTransfers?: () => Promise<ReadonlyArray<PaneTransferIncomingPayload>>;
-  onPaneTransferReceive?: (
-    listener: (payload: PaneTransferIncomingPayload) => void,
-  ) => () => void;
-  onPaneTransferRollback?: (
-    listener: (payload: PaneTransferRollbackPayload) => void,
-  ) => () => void;
+  onPaneTransferReceive?: (listener: (payload: PaneTransferIncomingPayload) => void) => () => void;
+  onPaneTransferRollback?: (listener: (payload: PaneTransferRollbackPayload) => void) => () => void;
   closeCurrentWindow?: () => Promise<void>;
   getAlwaysOnTop: () => Promise<boolean>;
   setAlwaysOnTop: (alwaysOnTop: boolean) => Promise<boolean>;
@@ -1790,9 +1786,7 @@ export interface LocalApi {
     transferPane: (request: PaneTransferRequest) => Promise<PaneTransferResult>;
     acknowledgePaneTransfer: (ack: PaneTransferTargetAck) => Promise<boolean>;
     claimPendingPaneTransfers: () => Promise<ReadonlyArray<PaneTransferIncomingPayload>>;
-    onPaneTransferReceive: (
-      listener: (payload: PaneTransferIncomingPayload) => void,
-    ) => () => void;
+    onPaneTransferReceive: (listener: (payload: PaneTransferIncomingPayload) => void) => () => void;
     onPaneTransferRollback: (
       listener: (payload: PaneTransferRollbackPayload) => void,
     ) => () => void;

@@ -134,13 +134,16 @@ const buildWeb = Effect.fn("clientMetrics.buildWeb")(function* (checkout: string
   const environment = yield* HostProcess.Environment;
   const web = path.join(checkout, "apps/web");
   yield* Console.error(`building ${web} for production...`);
-  const env = Object.fromEntries(
-    Object.entries(environment).filter(
-      (entry): entry is [string, string] =>
-        entry[1] !== undefined &&
-        !["T3CODE_WEB_SOURCEMAP", "VITE_HTTP_URL", "VITE_WS_URL"].includes(entry[0]),
+  const env = {
+    ...Object.fromEntries(
+      Object.entries(environment).filter(
+        (entry): entry is [string, string] =>
+          entry[1] !== undefined &&
+          !["T3CODE_WEB_SOURCEMAP", "VITE_HTTP_URL", "VITE_WS_URL"].includes(entry[0]),
+      ),
     ),
-  );
+    T3CODE_WEB_SOURCEMAP: "1",
+  };
   yield* run("vp", minify ? ["build"] : ["build", "--minify", "false"], { cwd: web, env });
   if (!(yield* fs.exists(path.join(web, "dist/index.html")))) {
     return yield* new MetricsError({ message: `${web}/dist has no index.html after the build` });

@@ -70,7 +70,7 @@ describe("presentConnectionDiagnosis", () => {
         cause: new TypeError("Failed to fetch"),
       }),
     );
-    expect(diagnose(backoff(failure))?.headline).toBe("This device can't reach T3 Connect");
+    expect(diagnose(backoff(failure))?.headline).toBe("This device can't reach N1 Connect");
     expect(results(backoff(failure))).toEqual([
       "device:ok",
       "relay:failed",

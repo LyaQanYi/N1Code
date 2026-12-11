@@ -26,10 +26,7 @@ import {
   ScheduledTaskSchedule,
   ScheduledTaskUpsertSchedule,
 } from "./scheduledTask.ts";
-import {
-  GitCollectAndMergeStrategy,
-  GitCollectAndMergeWorktreeResult,
-} from "./git.ts";
+import { GitCollectAndMergeStrategy, GitCollectAndMergeWorktreeResult } from "./git.ts";
 import { ProviderInteractionMode, ProviderRequestKind, RuntimeMode } from "./providerPolicy.ts";
 import { PullRequestState } from "./pullRequest.ts";
 import {

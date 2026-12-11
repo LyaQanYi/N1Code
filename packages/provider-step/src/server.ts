@@ -6,8 +6,4 @@ export {
   type StepAdapterV2DriverEnv,
   type StepAdapterV2Options,
 } from "./server/adapter.ts";
-export {
-  StepDriver,
-  stepContinuationIdentity,
-  type StepDriverEnv,
-} from "./server/driver.ts";
+export { StepDriver, stepContinuationIdentity, type StepDriverEnv } from "./server/driver.ts";

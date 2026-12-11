@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -25,6 +26,7 @@ import {
   OrchestratorMcpFailure,
   PreviewAutomationError,
   ProviderInteractionMode,
+  type OrchestrationMode,
   type RunId,
   RuntimeMode,
   OrchestrationV2LinkedSender,
@@ -304,6 +306,83 @@ const linkedEnvironmentsOff = HttpServerResponse.jsonUnsafe(
 // Unanswered by then, the request goes on with forge tools listed, as when the lookup fails.
 const FORGE_LOOKUP_WAIT = Duration.seconds(1);
 
+/**
+ * Scoped cache shared between `/mcp` auth middleware and `layerOrchestrationModeSync`
+ * inside `layerMcpTransport`, avoiding module-global state and never caching transient DB errors.
+ */
+class McpOrchestrationModeCache extends Context.Service<
+  McpOrchestrationModeCache,
+  {
+    readonly get: (threadId: ThreadId) => Effect.Effect<OrchestrationMode | undefined>;
+    readonly set: (threadId: ThreadId, mode: OrchestrationMode | null) => Effect.Effect<void>;
+  }
+>()("@n1-code/cli/mcp/McpHttpServer/McpOrchestrationModeCache") {}
+
+const makeOrchestrationModeCache = Effect.gen(function* () {
+  const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const cache = yield* Cache.makeWith(
+    (threadId: ThreadId) =>
+      Option.isNone(projections)
+        ? Effect.succeed<OrchestrationMode | null>(null)
+        : projections.value.getThreadOrchestrationMode(threadId),
+    {
+      capacity: 1_000,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.minutes(1) : Duration.zero),
+    },
+  );
+  const get = Effect.fn("McpOrchestrationModeCache.get")(function* (threadId: ThreadId) {
+    // Transient DB lookup errors use `Duration.zero` TTL above so they are not cached,
+    // and fail closed to `"solo"` so Solo-gated tools are never exposed on a read failure.
+    return yield* Cache.get(cache, threadId).pipe(
+      Effect.map((mode) => (mode === null ? undefined : mode)),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("failed to read thread orchestration mode for /mcp auth", {
+          threadId,
+          cause: Cause.pretty(cause),
+        }).pipe(Effect.as<OrchestrationMode | undefined>("solo")),
+      ),
+    );
+  });
+  const set = Effect.fn("McpOrchestrationModeCache.set")(function* (
+    threadId: ThreadId,
+    mode: OrchestrationMode | null,
+  ) {
+    return yield* Cache.set(cache, threadId, mode);
+  });
+  return McpOrchestrationModeCache.of({ get, set });
+});
+
+const layerOrchestrationModeCache = Layer.effect(
+  McpOrchestrationModeCache,
+  makeOrchestrationModeCache,
+);
+
+const makeOrchestrationModeSync = Effect.gen(function* () {
+  const server = yield* McpServer.McpServer;
+  const announce = Effect.ignore(server.notifications["notifications/tools/list_changed"]({}));
+  const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
+  if (Option.isNone(threads)) return;
+  const cache = yield* Effect.serviceOption(McpOrchestrationModeCache);
+  const scope = yield* Effect.scope;
+  yield* Stream.runForEach(threads.value.streamDomainEvents, (event) =>
+    event.type === "thread.orchestration-mode-updated"
+      ? Effect.andThen(
+          Option.isNone(cache)
+            ? Effect.void
+            : cache.value.set(event.threadId, event.payload.orchestrationMode ?? null),
+          announce,
+        )
+      : Effect.void,
+  ).pipe(Effect.forkIn(scope));
+});
+
+/**
+ * A Solo ↔ Orchestrate switch changes which tools a thread's sessions may
+ * list, so tell active MCP clients to refetch and refresh the mode `/mcp` auth
+ * caches per request.
+ */
+export const layerOrchestrationModeSync = Layer.effectDiscard(makeOrchestrationModeSync);
+
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
@@ -324,6 +403,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
+  const orchestrationModesCache = yield* Effect.serviceOption(McpOrchestrationModeCache);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
   // `notifications/events/terminated`, which cutting the body here would lose.
@@ -410,11 +490,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           );
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     const threadOrchestrationMode =
-      limited.thread !== undefined && Option.isSome(projections)
-        ? yield* projections.value.getThreadShell(limited.thread.threadId).pipe(
-            Effect.map((shell) => shell?.orchestrationMode),
-            Effect.orElseSucceed(() => undefined),
-          )
+      limited.thread !== undefined && Option.isSome(orchestrationModesCache)
+        ? yield* orchestrationModesCache.value.get(limited.thread.threadId)
         : undefined;
     const thread =
       limited.thread === undefined
@@ -1653,7 +1730,9 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     protocols: mcpProtocols,
     allowSessionTermination: true,
     registrations,
-  }).pipe(Layer.provide(layerMcpAuthMiddleware));
+  }).pipe(
+    Layer.provide(layerMcpAuthMiddleware.pipe(Layer.provideMerge(layerOrchestrationModeCache))),
+  );
 
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
@@ -1933,7 +2012,10 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
-    Layer.provide(ToolFailures.layer),
-  ),
+  Layer.mergeAll(
+    layerTools,
+    layerToolSearch,
+    layerMilestoneEvents,
+    layerOrchestrationModeSync,
+  ).pipe(Layer.provide(ToolFailures.layer)),
 );

@@ -8,9 +8,9 @@ import {
 
 describe("resolveOrchestrationToggleCompact", () => {
   it("collapses to icon-only below the collapse width threshold", () => {
-    expect(resolveOrchestrationToggleCompact(ORCHESTRATION_TOGGLE_COLLAPSE_WIDTH_PX - 1, false)).toBe(
-      true,
-    );
+    expect(
+      resolveOrchestrationToggleCompact(ORCHESTRATION_TOGGLE_COLLAPSE_WIDTH_PX - 1, false),
+    ).toBe(true);
     expect(resolveOrchestrationToggleCompact(320, false)).toBe(true);
   });
 

@@ -1124,4 +1124,34 @@ describe("makeManagedServerProvider", () => {
         }),
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
+
+  it.effect("skips fresh maintenance resolution when refreshing a disabled provider", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const freshMaintenanceCalls = yield* Ref.make(0);
+        const disabledSnapshot = {
+          ...initialSnapshot,
+          enabled: false,
+          status: "disabled" as const,
+        };
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: (options) =>
+            (options?.fresh
+              ? Ref.update(freshMaintenanceCalls, (count) => count + 1)
+              : Effect.void
+            ).pipe(Effect.as(maintenanceCapabilities)),
+          getSettings: Effect.succeed({ enabled: false }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(disabledSnapshot),
+          checkProvider: Effect.succeed(disabledSnapshot),
+          refreshOnInterval: false,
+        });
+
+        const refreshed = yield* provider.refresh;
+        assert.strictEqual(refreshed.enabled, false);
+        assert.strictEqual(yield* Ref.get(freshMaintenanceCalls), 0);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
 });

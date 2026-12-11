@@ -281,7 +281,6 @@ import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
-import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
@@ -1874,6 +1873,9 @@ function OpenCommandPaletteDialog(props: {
       title: gt`Use N1 Code in another app (MCP)`,
       icon: <PlugIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
+        // Dynamic import: this module statically imports @clerk/react, and this action only
+        // exists for cloud builds, so pure-local entries never pull the chunk in.
+        const { openUseInAnotherApp } = await import("./mcp/UseInAnotherAppDialog");
         openUseInAnotherApp(
           currentProjectEnvironmentId ??
             (paletteRouteTarget?.kind === "server"

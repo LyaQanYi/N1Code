@@ -232,10 +232,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "capabilities",
   ),
   delegate_task: tool(["Delegate", "Delegating", "Delegated", "a child task"], "delegate"),
-  collect_and_merge: tool(
-    ["Merge", "Merging", "Merged", "a delegated worktree"],
-    "worktree-merge",
-  ),
+  collect_and_merge: tool(["Merge", "Merging", "Merged", "a delegated worktree"], "worktree-merge"),
   task_status: tool(["Get", "Getting", "Got", "delegated task status"], "task-status"),
   task_cancel: tool(
     ["Cancel", "Canceling", "Requested cancellation of", "a delegated task"],

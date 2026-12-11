@@ -603,4 +603,40 @@ describe("skipUnchangedThreadShells", () => {
         expect(sent).toEqual([1, 3]);
       }),
   );
+
+  it("drops assistant message deltas and shell-transparent events on root threads while keeping user messages", () => {
+    const subagents = new Set<string>();
+    const rootThreadId = ThreadId.make("root-thread");
+    expect(
+      shouldPublishShellApplicationEvent(
+        {
+          sequence: 1,
+          event: {
+            threadId: rootThreadId,
+            type: "message.updated",
+            payload: { role: "assistant" },
+          },
+        } as ApplicationStoredEvent,
+        subagents,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(
+        {
+          sequence: 2,
+          event: { threadId: rootThreadId, type: "message.updated", payload: { role: "user" } },
+        } as ApplicationStoredEvent,
+        subagents,
+      ),
+    ).toBe(true);
+    expect(
+      shouldPublishShellApplicationEvent(
+        {
+          sequence: 3,
+          event: { threadId: rootThreadId, type: "node.updated", payload: {} },
+        } as ApplicationStoredEvent,
+        subagents,
+      ),
+    ).toBe(false);
+  });
 });

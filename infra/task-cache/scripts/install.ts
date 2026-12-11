@@ -65,9 +65,9 @@ if (process.argv.includes("--uninstall")) {
   process.exit(0);
 }
 
-const { endpoint: defaultEndpoint } = JSON.parse(
-  await NodeFSP.readFile(NodePath.join(root, ".task-cache.json"), "utf8"),
-);
+const defaultEndpoint = await NodeFSP.readFile(NodePath.join(root, ".task-cache.json"), "utf8")
+  .then((text) => (JSON.parse(text) as { endpoint?: string }).endpoint ?? "")
+  .catch(() => "");
 let credentials: Record<string, { name: string; token: string }> = {};
 try {
   credentials = JSON.parse(

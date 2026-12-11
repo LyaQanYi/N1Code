@@ -85,6 +85,8 @@ interface StubbedDesktop {
   readonly flushRendererHistory?: Effect.Effect<void>;
   readonly tokenRequested?: Deferred.Deferred<void>;
   readonly activationStarted?: Deferred.Deferred<void>;
+  readonly canListenOnHost?: (port: number, host: string) => Effect.Effect<boolean>;
+  readonly onSelectedPort?: (port: number) => void;
 }
 
 const runStubbedDesktop = (stub: StubbedDesktop) =>
@@ -184,7 +186,11 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           list: Effect.succeed(stub.backends ?? []),
         } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]),
         Effect.provideService(DesktopServerExposure.DesktopServerExposure, {
-          configureFromSettings: () => Effect.succeed({ mode: "local-only" }),
+          configureFromSettings: ({ port }: { readonly port: number }) =>
+            Effect.sync(() => {
+              stub.onSelectedPort?.(port);
+              return { mode: "local-only" };
+            }),
           backendConfig: Effect.succeed({ httpBaseUrl: new URL("http://127.0.0.1:3773") }),
         } as unknown as DesktopServerExposure.DesktopServerExposure["Service"]),
         Effect.provideService(DesktopWslBackend.DesktopWslBackend, {
@@ -241,7 +247,10 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
             },
           }),
           stub.fileSystem,
-          Layer.mock(NetService.NetService, {}),
+          Layer.mock(
+            NetService.NetService,
+            stub.canListenOnHost ? { canListenOnHost: stub.canListenOnHost } : {},
+          ),
           Path.layer,
           Layer.succeed(
             HttpClient.HttpClient,
@@ -385,4 +394,73 @@ it.effect(
         "startup left the t3 <dir> control socket closed",
       );
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
+);
+
+it.effect(
+  "scans fallback backend ports in parallel batches while probing each port's hosts serially",
+  () =>
+    Effect.gen(function* () {
+      const windowStarted = yield* Deferred.make<void>();
+      const port3775Started = yield* Deferred.make<void>();
+      const port3776Started = yield* Deferred.make<void>();
+      const releasePort3775 = yield* Deferred.make<void>();
+      const activeHostsByPort = new Map<number, number>();
+      let maxConcurrentDistinctPorts = 0;
+      let maxConcurrentSamePortHosts = 0;
+      let selectedPort: number | null = null;
+
+      const app = yield* runStubbedDesktop({
+        localEnvironmentEnabled: true,
+        environment: {
+          configuredBackendPort: Option.none(),
+        },
+        fileSystem: FileSystem.layerNoop({}),
+        record: () => Effect.void,
+        windowStarted,
+        registerLinuxUrlHandler: Effect.void,
+        onSelectedPort: (port) => {
+          selectedPort = port;
+        },
+        canListenOnHost: (port, host) =>
+          Effect.gen(function* () {
+            const nextForPort = (activeHostsByPort.get(port) ?? 0) + 1;
+            activeHostsByPort.set(port, nextForPort);
+            maxConcurrentSamePortHosts = Math.max(maxConcurrentSamePortHosts, nextForPort);
+            maxConcurrentDistinctPorts = Math.max(
+              maxConcurrentDistinctPorts,
+              activeHostsByPort.size,
+            );
+            return yield* Effect.ensuring(
+              Effect.gen(function* () {
+                if (port === 3773 || port === 3774) return false;
+                if (port === 3775 && host === "127.0.0.1") {
+                  yield* Deferred.succeed(port3775Started, undefined);
+                  yield* Deferred.await(releasePort3775);
+                }
+                if (port === 3776 && host === "127.0.0.1") {
+                  yield* Deferred.succeed(port3776Started, undefined);
+                }
+                return true;
+              }),
+              Effect.sync(() => {
+                const remaining = (activeHostsByPort.get(port) ?? 1) - 1;
+                if (remaining <= 0) activeHostsByPort.delete(port);
+                else activeHostsByPort.set(port, remaining);
+              }),
+            );
+          }),
+      });
+
+      // Both 3775 and 3776 must start concurrently before 3775 is released.
+      yield* Deferred.await(port3775Started);
+      yield* Deferred.await(port3776Started);
+      yield* Deferred.succeed(releasePort3775, undefined);
+      yield* Deferred.await(windowStarted);
+      yield* (yield* DesktopShutdown.DesktopShutdown).request;
+      yield* Fiber.join(app);
+
+      assert.equal(selectedPort, 3775);
+      assert.isAtLeast(maxConcurrentDistinctPorts, 2);
+      assert.equal(maxConcurrentSamePortHosts, 1);
+    }).pipe(Effect.provide(DesktopShutdown.layer)),
 );

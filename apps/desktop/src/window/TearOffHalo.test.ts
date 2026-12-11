@@ -101,167 +101,173 @@ describe("TearOffHalo", () => {
     assert.notInclude(html, "T3");
   });
 
-  it.effect("creates an auxiliary non-focusable transparent halo, tracks cursor/coords, toggles armed, and destroys on end", () =>
-    Effect.gen(function* () {
-      getCursorScreenPointMock.mockReturnValue({ x: 600, y: 400 });
-      const createdOptions: Array<{
-        readonly options: Electron.BrowserWindowConstructorOptions;
-        readonly behavior?: { readonly auxiliary?: boolean };
-      }> = [];
-      const fake = makeFakeHaloWindow();
+  it.effect(
+    "creates an auxiliary non-focusable transparent halo, tracks cursor/coords, toggles armed, and destroys on end",
+    () =>
+      Effect.gen(function* () {
+        getCursorScreenPointMock.mockReturnValue({ x: 600, y: 400 });
+        const createdOptions: Array<{
+          readonly options: Electron.BrowserWindowConstructorOptions;
+          readonly behavior?: { readonly auxiliary?: boolean };
+        }> = [];
+        const fake = makeFakeHaloWindow();
 
-      const layer = Layer.mergeAll(
-        DesktopState.layer,
-        Layer.succeed(ElectronTheme.ElectronTheme, {
-          shouldUseDarkColors: Effect.succeed(true),
-          setSource: () => Effect.void,
-          onUpdated: () => Effect.void,
-        }),
-        Layer.mock(ElectronWindow.ElectronWindow)({
-          create: (options, behavior) =>
-            Effect.sync(() => {
-              createdOptions.push({ options, ...(behavior !== undefined ? { behavior } : {}) });
-              return fake.window;
-            }),
-        }),
-      );
+        const layer = Layer.mergeAll(
+          DesktopState.layer,
+          Layer.succeed(ElectronTheme.ElectronTheme, {
+            shouldUseDarkColors: Effect.succeed(true),
+            setSource: () => Effect.void,
+            onUpdated: () => Effect.void,
+          }),
+          Layer.mock(ElectronWindow.ElectronWindow)({
+            create: (options, behavior) =>
+              Effect.sync(() => {
+                createdOptions.push({ options, ...(behavior !== undefined ? { behavior } : {}) });
+                return fake.window;
+              }),
+          }),
+        );
 
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const halo = yield* TearOffHalo.makeTearOffHaloController({ platform: "darwin" });
-          yield* halo.begin({ title: "Refactor IPC", subtitle: "main" });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const halo = yield* TearOffHalo.makeTearOffHaloController({ platform: "darwin" });
+            yield* halo.begin({ title: "Refactor IPC", subtitle: "main" });
 
-          assert.equal(createdOptions.length, 1);
-          assert.equal(createdOptions[0]?.behavior?.auxiliary, true);
-          assert.equal(createdOptions[0]?.options.frame, false);
-          assert.equal(createdOptions[0]?.options.transparent, true);
-          assert.equal(createdOptions[0]?.options.focusable, false);
-          assert.equal(createdOptions[0]?.options.skipTaskbar, true);
-          assert.equal(createdOptions[0]?.options.hasShadow, false);
-          assert.equal(createdOptions[0]?.options.alwaysOnTop, true);
-          assert.equal(createdOptions[0]?.options.width, 224);
-          assert.equal(createdOptions[0]?.options.height, 148);
-          assert.equal(fake.setIgnoreMouseEvents.mock.calls[0]?.[0], true);
-          assert.equal(fake.showInactive.mock.calls.length, 1);
+            assert.equal(createdOptions.length, 1);
+            assert.equal(createdOptions[0]?.behavior?.auxiliary, true);
+            assert.equal(createdOptions[0]?.options.frame, false);
+            assert.equal(createdOptions[0]?.options.transparent, true);
+            assert.equal(createdOptions[0]?.options.focusable, false);
+            assert.equal(createdOptions[0]?.options.skipTaskbar, true);
+            assert.equal(createdOptions[0]?.options.hasShadow, false);
+            assert.equal(createdOptions[0]?.options.alwaysOnTop, true);
+            assert.equal(createdOptions[0]?.options.width, 224);
+            assert.equal(createdOptions[0]?.options.height, 148);
+            assert.equal(fake.setIgnoreMouseEvents.mock.calls[0]?.[0], true);
+            assert.equal(fake.showInactive.mock.calls.length, 1);
 
-          // Polling cursor moves the halo automatically.
-          getCursorScreenPointMock.mockReturnValue({ x: 700, y: 450 });
-          yield* TestClock.adjust("16 millis");
-          assert.deepEqual(fake.setBounds.mock.lastCall?.[0], {
-            x: 588,
-            y: 422,
-            width: 224,
-            height: 148,
-          });
+            // Polling cursor moves the halo automatically.
+            getCursorScreenPointMock.mockReturnValue({ x: 700, y: 450 });
+            yield* TestClock.adjust("16 millis");
+            assert.deepEqual(fake.setBounds.mock.lastCall?.[0], {
+              x: 588,
+              y: 422,
+              width: 224,
+              height: 148,
+            });
 
-          // Explicit screenX/screenY moves the halo directly and arms it once loaded.
-          yield* halo.update({ armed: true, screenX: 900, screenY: 500 });
-          assert.deepEqual(fake.setBounds.mock.lastCall?.[0], {
-            x: 788,
-            y: 472,
-            width: 224,
-            height: 148,
-          });
-          fake.fireFinishLoad();
-          assert.include(String(fake.executeJavaScript.mock.lastCall?.[0]), '"true"');
+            // Explicit screenX/screenY moves the halo directly and arms it once loaded.
+            yield* halo.update({ armed: true, screenX: 900, screenY: 500 });
+            assert.deepEqual(fake.setBounds.mock.lastCall?.[0], {
+              x: 788,
+              y: 472,
+              width: 224,
+              height: 148,
+            });
+            fake.fireFinishLoad();
+            assert.include(String(fake.executeJavaScript.mock.lastCall?.[0]), '"true"');
 
-          yield* halo.update({ armed: false, screenX: 850, screenY: 480 });
-          assert.include(String(fake.executeJavaScript.mock.lastCall?.[0]), '"false"');
+            yield* halo.update({ armed: false, screenX: 850, screenY: 480 });
+            assert.include(String(fake.executeJavaScript.mock.lastCall?.[0]), '"false"');
 
-          yield* halo.end;
-          assert.equal(fake.hide.mock.calls.length, 1);
-          assert.equal(fake.destroy.mock.calls.length, 1);
-        }),
-      ).pipe(Effect.provide(layer));
-    }),
+            yield* halo.end;
+            assert.equal(fake.hide.mock.calls.length, 1);
+            assert.equal(fake.destroy.mock.calls.length, 1);
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
   );
 
-  it.effect("destroys the halo cleanly on quit inside cursorFollowFiber without self-interruption", () =>
-    Effect.gen(function* () {
-      getCursorScreenPointMock.mockReturnValue({ x: 500, y: 400 });
-      const fake = makeFakeHaloWindow();
-      const layer = Layer.mergeAll(
-        DesktopState.layer,
-        Layer.succeed(ElectronTheme.ElectronTheme, {
-          shouldUseDarkColors: Effect.succeed(true),
-          setSource: () => Effect.void,
-          onUpdated: () => Effect.void,
-        }),
-        Layer.mock(ElectronWindow.ElectronWindow)({
-          create: () => Effect.succeed(fake.window),
-        }),
-      );
+  it.effect(
+    "destroys the halo cleanly on quit inside cursorFollowFiber without self-interruption",
+    () =>
+      Effect.gen(function* () {
+        getCursorScreenPointMock.mockReturnValue({ x: 500, y: 400 });
+        const fake = makeFakeHaloWindow();
+        const layer = Layer.mergeAll(
+          DesktopState.layer,
+          Layer.succeed(ElectronTheme.ElectronTheme, {
+            shouldUseDarkColors: Effect.succeed(true),
+            setSource: () => Effect.void,
+            onUpdated: () => Effect.void,
+          }),
+          Layer.mock(ElectronWindow.ElectronWindow)({
+            create: () => Effect.succeed(fake.window),
+          }),
+        );
 
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const state = yield* DesktopState.DesktopState;
-          const halo = yield* TearOffHalo.makeTearOffHaloController({ platform: "darwin" });
-          yield* halo.begin({ title: "Active Drag" });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const state = yield* DesktopState.DesktopState;
+            const halo = yield* TearOffHalo.makeTearOffHaloController({ platform: "darwin" });
+            yield* halo.begin({ title: "Active Drag" });
 
-          yield* Ref.set(state.quitting, true);
-          yield* TestClock.adjust("16 millis");
+            yield* Ref.set(state.quitting, true);
+            yield* TestClock.adjust("16 millis");
 
-          assert.equal(fake.hide.mock.calls.length, 1);
-          assert.equal(fake.destroy.mock.calls.length, 1);
+            assert.equal(fake.hide.mock.calls.length, 1);
+            assert.equal(fake.destroy.mock.calls.length, 1);
 
-          // Subsequent ticks do not move or touch the destroyed window.
-          const boundsCallsBefore = fake.setBounds.mock.calls.length;
-          yield* TestClock.adjust("64 millis");
-          assert.equal(fake.setBounds.mock.calls.length, boundsCallsBefore);
-        }),
-      ).pipe(Effect.provide(layer));
-    }),
+            // Subsequent ticks do not move or touch the destroyed window.
+            const boundsCallsBefore = fake.setBounds.mock.calls.length;
+            yield* TestClock.adjust("64 millis");
+            assert.equal(fake.setBounds.mock.calls.length, boundsCallsBefore);
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
   );
 
-  it.effect("destroys a stale halo window when overlapping begin() calls race across create()", () =>
-    Effect.gen(function* () {
-      const firstGate = yield* Deferred.make<void>();
-      const firstHalo = makeFakeHaloWindow();
-      const secondHalo = makeFakeHaloWindow();
-      let createCount = 0;
+  it.effect(
+    "destroys a stale halo window when overlapping begin() calls race across create()",
+    () =>
+      Effect.gen(function* () {
+        const firstGate = yield* Deferred.make<void>();
+        const firstHalo = makeFakeHaloWindow();
+        const secondHalo = makeFakeHaloWindow();
+        let createCount = 0;
 
-      const layer = Layer.mergeAll(
-        DesktopState.layer,
-        Layer.succeed(ElectronTheme.ElectronTheme, {
-          shouldUseDarkColors: Effect.succeed(false),
-          setSource: () => Effect.void,
-          onUpdated: () => Effect.void,
-        }),
-        Layer.mock(ElectronWindow.ElectronWindow)({
-          create: () => {
-            createCount += 1;
-            if (createCount === 1) {
-              return Deferred.await(firstGate).pipe(Effect.as(firstHalo.window));
-            }
-            return Effect.succeed(secondHalo.window);
-          },
-        }),
-      );
+        const layer = Layer.mergeAll(
+          DesktopState.layer,
+          Layer.succeed(ElectronTheme.ElectronTheme, {
+            shouldUseDarkColors: Effect.succeed(false),
+            setSource: () => Effect.void,
+            onUpdated: () => Effect.void,
+          }),
+          Layer.mock(ElectronWindow.ElectronWindow)({
+            create: () => {
+              createCount += 1;
+              if (createCount === 1) {
+                return Deferred.await(firstGate).pipe(Effect.as(firstHalo.window));
+              }
+              return Effect.succeed(secondHalo.window);
+            },
+          }),
+        );
 
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const halo = yield* TearOffHalo.makeTearOffHaloController({ platform: "darwin" });
-          const firstFiber = yield* halo
-            .begin({ title: "First" })
-            .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const halo = yield* TearOffHalo.makeTearOffHaloController({ platform: "darwin" });
+            const firstFiber = yield* halo
+              .begin({ title: "First" })
+              .pipe(Effect.forkChild({ startImmediately: true }));
 
-          // Second begin completes while first create() is still pending.
-          yield* halo.begin({ title: "Second" });
-          assert.equal(secondHalo.showInactive.mock.calls.length, 1);
-          assert.equal(secondHalo.destroy.mock.calls.length, 0);
+            // Second begin completes while first create() is still pending.
+            yield* halo.begin({ title: "Second" });
+            assert.equal(secondHalo.showInactive.mock.calls.length, 1);
+            assert.equal(secondHalo.destroy.mock.calls.length, 0);
 
-          // Now unblock the stale first create(): it must immediately destroy firstHalo without showing it.
-          yield* Deferred.succeed(firstGate, undefined);
-          yield* Fiber.join(firstFiber);
+            // Now unblock the stale first create(): it must immediately destroy firstHalo without showing it.
+            yield* Deferred.succeed(firstGate, undefined);
+            yield* Fiber.join(firstFiber);
 
-          assert.equal(firstHalo.showInactive.mock.calls.length, 0);
-          assert.equal(firstHalo.destroy.mock.calls.length, 1);
-          assert.equal(secondHalo.destroy.mock.calls.length, 0);
+            assert.equal(firstHalo.showInactive.mock.calls.length, 0);
+            assert.equal(firstHalo.destroy.mock.calls.length, 1);
+            assert.equal(secondHalo.destroy.mock.calls.length, 0);
 
-          yield* halo.end;
-          assert.equal(secondHalo.destroy.mock.calls.length, 1);
-        }),
-      ).pipe(Effect.provide(layer));
-    }),
+            yield* halo.end;
+            assert.equal(secondHalo.destroy.mock.calls.length, 1);
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
   );
 });

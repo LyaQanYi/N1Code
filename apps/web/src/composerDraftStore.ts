@@ -23,6 +23,7 @@ import {
   PastedTextAttachmentSource,
   type PreviewAnnotationPayload,
   RuntimeMode,
+  OrchestrationMode,
   ThreadContextRecord,
   EnvironmentContextRecord,
   type ServerProvider,
@@ -108,6 +109,7 @@ import { UnifiedSettings } from "@n1code/contracts/settings";
 const isElementContextDetails = Schema.is(ElementContextDetails);
 import { ReviewCommentContextSchema, type ReviewCommentContext } from "./reviewCommentContext";
 const isRuntimeMode = Schema.is(RuntimeMode);
+const isOrchestrationMode = Schema.is(OrchestrationMode);
 const isProviderDriverKind = Schema.is(ProviderDriverKind);
 const isReviewCommentContext = Schema.is(ReviewCommentContextSchema);
 const isThreadContextRecord = Schema.is(ThreadContextRecord);
@@ -351,6 +353,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   modelSelectionExplicit: Schema.optionalKey(Schema.Boolean),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   interactionMode: Schema.optionalKey(ProviderInteractionMode),
+  orchestrationMode: Schema.optionalKey(OrchestrationMode),
 });
 type PersistedComposerThreadDraftState = typeof PersistedComposerThreadDraftState.Type;
 
@@ -482,6 +485,8 @@ export interface ComposerThreadDraftState {
   modelSelectionExplicit?: boolean;
   runtimeMode: RuntimeMode | null;
   interactionMode: ProviderInteractionMode | null;
+  /** This draft's own Solo/Orchestrate pick; `null` falls back to orchestrationPreferences.defaultMode. */
+  orchestrationMode: OrchestrationMode | null;
 }
 
 export function composerDraftHasUserContent(
@@ -698,6 +703,11 @@ interface ComposerDraftStoreState {
   setInteractionMode: (
     threadRef: ComposerThreadTarget,
     interactionMode: ProviderInteractionMode | null | undefined,
+  ) => void;
+  /** The draft's own Solo/Orchestrate pick; `null` falls back to orchestrationPreferences.defaultMode. */
+  setOrchestrationMode: (
+    threadRef: ComposerThreadTarget,
+    orchestrationMode: OrchestrationMode | null | undefined,
   ) => void;
   addImage: (threadRef: ComposerThreadTarget, image: ComposerImageAttachment) => boolean;
   addImages: (
@@ -960,6 +970,7 @@ const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
   activeProvider: null,
   runtimeMode: null,
   interactionMode: null,
+  orchestrationMode: null,
 });
 
 function createEmptyThreadDraft(): ComposerThreadDraftState {
@@ -979,6 +990,7 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
     activeProvider: null,
     runtimeMode: null,
     interactionMode: null,
+    orchestrationMode: null,
   };
 }
 
@@ -989,6 +1001,7 @@ function composerDraftContent({
   modelSelectionExplicit: _modelSelectionExplicit,
   runtimeMode: _runtimeMode,
   interactionMode: _interactionMode,
+  orchestrationMode: _orchestrationMode,
   ...content
 }: ComposerThreadDraftState) {
   return content;
@@ -1092,7 +1105,8 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     Object.keys(draft.modelSelectionByProvider).length === 0 &&
     draft.activeProvider === null &&
     draft.runtimeMode === null &&
-    draft.interactionMode === null
+    draft.interactionMode === null &&
+    draft.orchestrationMode === null
   );
 }
 
@@ -2265,6 +2279,9 @@ function normalizePersistedDraftsByThreadId(
       draftCandidate.interactionMode === "plan" || draftCandidate.interactionMode === "default"
         ? draftCandidate.interactionMode
         : null;
+    const orchestrationMode = isOrchestrationMode(draftCandidate.orchestrationMode)
+      ? draftCandidate.orchestrationMode
+      : null;
     const contextIds = new Map<string, string>();
     for (const [kind, entries] of [
       ["image", attachments],
@@ -2356,7 +2373,8 @@ function normalizePersistedDraftsByThreadId(
       replyTo === null &&
       !hasModelData &&
       !runtimeMode &&
-      !interactionMode
+      !interactionMode &&
+      !orchestrationMode
     ) {
       continue;
     }
@@ -2391,6 +2409,7 @@ function normalizePersistedDraftsByThreadId(
         : {}),
       ...(runtimeMode ? { runtimeMode } : {}),
       ...(interactionMode ? { interactionMode } : {}),
+      ...(orchestrationMode ? { orchestrationMode } : {}),
     };
   }
 
@@ -2431,7 +2450,9 @@ function stripLegacyModelSeedsFromEmptyDraftSessions(
         modelSelectionExplicit: _modelSelectionExplicit,
         ...retained
       } = draft;
-      return retained.runtimeMode || retained.interactionMode ? [[threadKey, retained]] : [];
+      return retained.runtimeMode || retained.interactionMode || retained.orchestrationMode
+        ? [[threadKey, retained]]
+        : [];
     }),
   );
 }
@@ -2490,7 +2511,8 @@ export function partializeComposerDraftStoreState(
       draft.replyTo === null &&
       !hasModelData &&
       draft.runtimeMode === null &&
-      draft.interactionMode === null
+      draft.interactionMode === null &&
+      draft.orchestrationMode === null
     ) {
       continue;
     }
@@ -2560,6 +2582,7 @@ export function partializeComposerDraftStoreState(
         : {}),
       ...(draft.runtimeMode ? { runtimeMode: draft.runtimeMode } : {}),
       ...(draft.interactionMode ? { interactionMode: draft.interactionMode } : {}),
+      ...(draft.orchestrationMode ? { orchestrationMode: draft.orchestrationMode } : {}),
     };
     persistedDraftsByThreadKey[threadKey] = persistedDraft;
   }
@@ -2838,6 +2861,7 @@ function toHydratedThreadDraft(
     ...(persistedDraft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
     runtimeMode: persistedDraft.runtimeMode ?? null,
     interactionMode: persistedDraft.interactionMode ?? null,
+    orchestrationMode: persistedDraft.orchestrationMode ?? null,
   };
 }
 
@@ -3695,6 +3719,36 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = {
               ...base,
               interactionMode: nextInteractionMode,
+            };
+            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+            if (shouldRemoveDraft(nextDraft)) {
+              delete nextDraftsByThreadKey[threadKey];
+            } else {
+              nextDraftsByThreadKey[threadKey] = nextDraft;
+            }
+            return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
+        setOrchestrationMode: (threadRef, orchestrationMode) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
+          if (threadKey.length === 0) {
+            return;
+          }
+          const nextOrchestrationMode = isOrchestrationMode(orchestrationMode)
+            ? orchestrationMode
+            : null;
+          set((state) => {
+            const existing = state.draftsByThreadKey[threadKey];
+            if (!existing && nextOrchestrationMode === null) {
+              return state;
+            }
+            const base = existing ?? createEmptyThreadDraft();
+            if (base.orchestrationMode === nextOrchestrationMode) {
+              return state;
+            }
+            const nextDraft: ComposerThreadDraftState = {
+              ...base,
+              orchestrationMode: nextOrchestrationMode,
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
@@ -5135,7 +5189,8 @@ function serializeDraftForTransfer(
     draft.replyTo === null &&
     !hasModelData &&
     draft.runtimeMode === null &&
-    draft.interactionMode === null
+    draft.interactionMode === null &&
+    draft.orchestrationMode === null
   ) {
     return { serialized: null, unrecoverableAttachments };
   }
@@ -5186,6 +5241,7 @@ function serializeDraftForTransfer(
       : {}),
     ...(draft.runtimeMode ? { runtimeMode: draft.runtimeMode } : {}),
     ...(draft.interactionMode ? { interactionMode: draft.interactionMode } : {}),
+    ...(draft.orchestrationMode ? { orchestrationMode: draft.orchestrationMode } : {}),
   };
 
   return { serialized, unrecoverableAttachments };

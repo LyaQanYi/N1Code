@@ -303,7 +303,18 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
 
   const layer = DesktopUpdates.layer.pipe(
     Layer.provide(layerFileSystem),
-    Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
+    // Production `DesktopUpdatePolicy.layer` is hard-locked to `mode: "off"` in N1 Code;
+    // the updater state-machine harness explicitly opts into `mode: "auto"` unless overridden.
+    Layer.provide(
+      DesktopUpdatePolicy.layerTest(
+        options.policy ?? {
+          mode: "auto",
+          feedUrl: undefined,
+          allowNightly: true,
+          message: null,
+        },
+      ),
+    ),
     Layer.provideMerge(layerUpdater),
     Layer.provideMerge(layerPowerMonitor),
     Layer.provideMerge(layerWindow),

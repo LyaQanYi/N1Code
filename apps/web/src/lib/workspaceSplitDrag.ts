@@ -47,7 +47,10 @@ function handleTrackedPointerEvent(event: PointerEvent) {
 export function startTrackingDragPointerScreenCoords(): void {
   if (typeof window === "undefined" || trackingScreenPointer) return;
   trackingScreenPointer = true;
-  window.addEventListener("pointermove", handleTrackedPointerEvent, { capture: true, passive: true });
+  window.addEventListener("pointermove", handleTrackedPointerEvent, {
+    capture: true,
+    passive: true,
+  });
   window.addEventListener("pointerup", handleTrackedPointerEvent, { capture: true, passive: true });
 }
 
@@ -159,11 +162,7 @@ export function clearSplitDragVisual(): void {
     haloActive = false;
     readLocalApi()?.window.endTearOffHalo();
   }
-  if (
-    snapshot.overlay === null &&
-    snapshot.ghost === null &&
-    snapshot.draggingPaneId === null
-  ) {
+  if (snapshot.overlay === null && snapshot.ghost === null && snapshot.draggingPaneId === null) {
     return;
   }
   snapshot = EMPTY_SNAPSHOT;
@@ -221,7 +220,5 @@ export function readSplitHostGeometry(): {
 
 export function isPointOverThreadContextDropTarget(point: { x: number; y: number }): boolean {
   if (typeof document === "undefined") return false;
-  return (
-    document.elementFromPoint(point.x, point.y)?.closest("[data-thread-context-drop]") != null
-  );
+  return document.elementFromPoint(point.x, point.y)?.closest("[data-thread-context-drop]") != null;
 }
