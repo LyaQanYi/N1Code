@@ -255,6 +255,8 @@ it.layer(NodeServices.layer)("build-npm-launcher", (it) => {
         yield* fs.writeFileString(path.join(peerDir, "t3"), '#!/bin/sh\necho "peer $*"\nexit 7\n');
         yield* fs.chmod(path.join(peerDir, "t3"), 0o755);
         yield* fs.writeFileString(path.join(peerDir, ".install-complete"), `${VERSION}\n`);
+        // A peer N1 launcher verified its copy before publishing it.
+        yield* fs.writeFileString(path.join(peerDir, ".n1-identity-verified"), `${VERSION}\n`);
         yield* fs.writeFileString(path.join(peerDir, "sidecar"), "peer sidecar");
         const peerChecks = path.join(root, "peer-checks.txt");
         // The peer publishes after the launcher's rename fails and it reads the marker.
@@ -421,6 +423,59 @@ fs.readFileSync = (file, ...rest) => {
           yield* fs.exists(
             path.join(upstreamHome, "runtime/versions", VERSION, ".install-complete"),
           ),
+        );
+
+        // A completed upstream runtime already in a shared T3CODE_HOME is never run.
+        const sharedHome = path.join(root, "shared-upstream-home");
+        const sharedDir = path.join(sharedHome, "runtime/versions", VERSION);
+        const sharedCalls = path.join(root, "shared-calls");
+        yield* fs.makeDirectory(sharedDir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(sharedDir, "t3"),
+          `#!/bin/sh\necho "$*" >> "${sharedCalls}"\necho "t3 v${VERSION}"\n`,
+        );
+        yield* fs.chmod(path.join(sharedDir, "t3"), 0o755);
+        yield* fs.writeFileString(path.join(sharedDir, ".install-complete"), `${VERSION}\n`);
+        const requestsBeforeShared = release.requests.length;
+        const rejectedCached = yield* run(process.execPath, [launcher, "serve"], {
+          cwd: root,
+          env: { ...env, T3CODE_HOME: sharedHome },
+        });
+        assert.equal(rejectedCached.exitCode, 1);
+        assert.include(rejectedCached.stderr, "unexpected --version output");
+        assert.deepStrictEqual((yield* fs.readFileString(sharedCalls)).trim().split("\n"), [
+          "--version",
+        ]);
+        assert.equal(release.requests.length, requestsBeforeShared);
+        assert.isFalse(yield* fs.exists(path.join(sharedDir, ".n1-identity-verified")));
+
+        // A completed N1 runtime this launcher did not download (`n1 update`, SSH setup) is
+        // verified once, then trusted.
+        const adoptedHome = path.join(root, "adopted-home");
+        const adoptedDir = path.join(adoptedHome, "runtime/versions", VERSION);
+        const adoptedCalls = path.join(root, "adopted-calls");
+        yield* fs.makeDirectory(adoptedDir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(adoptedDir, "t3"),
+          `#!/bin/sh\necho "$*" >> "${adoptedCalls}"\nif [ "$1" = "--version" ]; then echo "n1 v${VERSION}"; exit 0; fi\nexit 5\n`,
+        );
+        yield* fs.chmod(path.join(adoptedDir, "t3"), 0o755);
+        yield* fs.writeFileString(path.join(adoptedDir, ".install-complete"), `${VERSION}\n`);
+        for (const _attempt of [1, 2]) {
+          const adopted = yield* run(process.execPath, [launcher, "serve"], {
+            cwd: root,
+            env: { ...env, T3CODE_HOME: adoptedHome },
+          });
+          assert.equal(adopted.exitCode, 5, adopted.stderr);
+        }
+        assert.deepStrictEqual((yield* fs.readFileString(adoptedCalls)).trim().split("\n"), [
+          "--version",
+          "serve",
+          "serve",
+        ]);
+        assert.equal(
+          yield* fs.readFileString(path.join(adoptedDir, ".n1-identity-verified")),
+          `${VERSION}\n`,
         );
       }),
   );

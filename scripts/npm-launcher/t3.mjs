@@ -15,6 +15,8 @@ const DEFAULT_RELEASE_BASE_URL = `https://github.com/${REPO}/releases/download`;
 const SUPPORTED = ["darwin-arm64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"];
 // Well inside launchd's 20 s ExitTimeOut, which SIGKILLs only the launcher and orphans the runtime.
 const TERMINATE_GRACE_MS = 5_000;
+// Written beside `.install-complete` once `--version` proved the runtime is N1 Code.
+const IDENTITY_MARKER = ".n1-identity-verified";
 
 function n1Home() {
   const raw = (process.env.T3CODE_HOME || "").trim();
@@ -116,23 +118,8 @@ async function install(dir, key) {
     });
     if (extract.status !== 0) throw new Error(`could not extract ${archive}`);
     fs.rmSync(file);
-    const validate = spawnSync(runtimeExecutable(staging), ["--version"], {
-      stdio: ["ignore", "pipe", "pipe"],
-      encoding: "utf8",
-      timeout: 30_000,
-      killSignal: "SIGKILL",
-    });
-    const observedVersion = (validate.stdout || "").trim();
-    if (validate.status !== 0 || observedVersion !== `n1 v${version}`) {
-      throw executableError(
-        key,
-        validate.error?.message ||
-          validate.stderr?.trim() ||
-          (validate.status === 0
-            ? `unexpected --version output "${observedVersion}" (expected "n1 v${version}")`
-            : `--version exited with ${validate.signal || validate.status}`),
-      );
-    }
+    verifyIdentity(staging, key);
+    fs.writeFileSync(path.join(staging, IDENTITY_MARKER), `${version}\n`);
     fs.writeFileSync(path.join(staging, ".install-complete"), `${version}\n`);
     publish(staging, dir);
   } finally {
@@ -147,6 +134,42 @@ const isComplete = (dir) => {
     return false;
   }
 };
+
+/** Rejects a runtime whose `--version` is not `n1 v<version>`, such as upstream T3 Code's `t3`. */
+function verifyIdentity(dir, key) {
+  const validate = spawnSync(runtimeExecutable(dir), ["--version"], {
+    stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8",
+    timeout: 30_000,
+    killSignal: "SIGKILL",
+  });
+  const observedVersion = (validate.stdout || "").trim();
+  if (validate.status !== 0 || observedVersion !== `n1 v${version}`) {
+    throw executableError(
+      key,
+      validate.error?.message ||
+        validate.stderr?.trim() ||
+        (validate.status === 0
+          ? `unexpected --version output "${observedVersion}" (expected "n1 v${version}")`
+          : `--version exited with ${validate.signal || validate.status}`),
+    );
+  }
+}
+
+/**
+ * A cached runtime may come from somewhere other than this launcher's verified download: a peer's
+ * publish, `n1 update`, or an upstream T3 Code home shared through T3CODE_HOME. Verify it once,
+ * then remember the result so later launches skip the extra spawn.
+ */
+function ensureIdentity(dir, key) {
+  try {
+    if (fs.readFileSync(path.join(dir, IDENTITY_MARKER), "utf8").trim() === version) return;
+  } catch {}
+  verifyIdentity(dir, key);
+  try {
+    fs.writeFileSync(path.join(dir, IDENTITY_MARKER), `${version}\n`);
+  } catch {}
+}
 
 /** Preserve concurrently published complete installs; replace only incomplete folders without the completion marker. */
 function publish(staging, dir) {
@@ -195,6 +218,7 @@ async function main() {
   }
   const dir = path.join(n1Home(), "runtime", "versions", version);
   if (!isComplete(dir)) await install(dir, key);
+  ensureIdentity(dir, key);
 
   // Service IPC and signals must reach the child; terminal Ctrl-C already does, so do not forward SIGINT twice.
   const ipc = process.send !== undefined;

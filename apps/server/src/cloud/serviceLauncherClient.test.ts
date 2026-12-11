@@ -284,6 +284,72 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
     }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
 
+  it.effect("moves the n1 launchers the bootstrap installers wrote alongside t3 ones", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n1-update-" });
+      const baseDir = path.join(root, ".n1");
+      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t3");
+      const installedN1 = path.join(root, ".local/bin/n1");
+      const installedT3 = path.join(root, ".local/bin/t3");
+      const onPathN1 = path.join(root, "bin/n1");
+      for (const file of [exe("1.0.0"), exe("2.0.0")]) {
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        yield* fs.writeFileString(file, "");
+      }
+      yield* fs.makeDirectory(path.dirname(installedN1), { recursive: true });
+      yield* fs.writeFileString(installedN1, posixLauncherScript(exe("1.0.0")), { mode: 0o755 });
+      yield* fs.writeFileString(installedT3, posixLauncherScript(exe("1.0.0")), { mode: 0o755 });
+      yield* fs.makeDirectory(path.dirname(onPathN1), { recursive: true });
+      yield* fs.writeFileString(onPathN1, posixLauncherScript(exe("1.0.0")), { mode: 0o755 });
+
+      yield* ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion: "2.0.0" }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          HOME: root,
+          PATH: path.dirname(onPathN1),
+        }),
+      );
+
+      for (const launcher of [installedN1, installedT3, onPathN1]) {
+        assert.equal(yield* fs.readFileString(launcher), posixLauncherScript(exe("2.0.0")));
+      }
+    }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
+  it.effect("moves the Windows n1.cmd shim the installer recorded to the new runtime", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n1-update-" });
+      const baseDir = path.join(root, ".n1");
+      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t3.exe");
+      const recordedShim = path.join(root, "custom-bin/n1.cmd");
+      const onPathShim = path.join(root, ".local/bin/n1.cmd");
+      for (const file of [exe("1.0.0"), exe("2.0.0")]) {
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        yield* fs.writeFileString(file, "");
+      }
+      for (const shim of [recordedShim, onPathShim]) {
+        yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
+        yield* fs.writeFileString(shim, `@echo off\r\n"${exe("1.0.0")}" %*`);
+      }
+      // The service sees neither the custom bin dir nor its PATH; only the installer's record.
+      yield* fs.writeFileString(path.join(baseDir, "runtime/launchers"), `${recordedShim}\n`);
+
+      yield* ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion: "2.0.0" }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          USERPROFILE: root,
+          PATH: path.dirname(onPathShim),
+        }),
+      );
+
+      for (const shim of [recordedShim, onPathShim]) {
+        assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${exe("2.0.0")}" %*`);
+      }
+    }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
   it.effect("leaves unowned install files and PATH symlinks untouched after self-update", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
