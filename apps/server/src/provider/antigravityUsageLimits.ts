@@ -150,10 +150,13 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     if (!hasFileToken) {
       yield* fs.remove(usageTokenPath, { force: true });
       const candidateHome = input.environment.HOME?.trim() || input.environment.USERPROFILE?.trim();
-      if (
-        candidateHome &&
-        (yield* fs.exists(candidateHome).pipe(Effect.orElseSucceed(() => false)))
-      ) {
+      const hasHostAntigravityConfig =
+        candidateHome !== undefined &&
+        candidateHome.length > 0 &&
+        (yield* fs
+          .exists(path.join(candidateHome, ".gemini"))
+          .pipe(Effect.orElseSucceed(() => false)));
+      if (hasHostAntigravityConfig) {
         hostHome = candidateHome;
       } else {
         return makeUnavailableUsageLimits({

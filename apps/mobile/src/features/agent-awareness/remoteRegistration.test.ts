@@ -83,6 +83,23 @@ const registrationRecordStore = vi.hoisted(() => ({
   } | null,
 }));
 
+vi.mock("../cloud/publicConfig", async () => {
+  const expoConstants = await import("expo-constants");
+  return {
+    resolveCloudPublicConfig: () => {
+      const extra = expoConstants.default.expoConfig?.extra as
+        | { readonly relay?: { readonly url?: string } }
+        | undefined;
+      const rawUrl = extra?.relay?.url?.trim();
+      return {
+        clerk: { publishableKey: null, jwtTemplate: null },
+        relay: { url: rawUrl ? rawUrl.replace(/\/+$/u, "") : null },
+        observability: { tracesUrl: null, tracesDataset: null, tracesToken: null },
+      };
+    },
+  };
+});
+
 vi.mock("expo-constants", () => ({
   default: {
     expoConfig: {

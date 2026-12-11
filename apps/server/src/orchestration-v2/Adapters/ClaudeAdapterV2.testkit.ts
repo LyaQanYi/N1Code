@@ -697,12 +697,34 @@ function makeReplayQueryRunner(
       typeof message === "object" && message !== null ? Reflect.get(message, "uuid") : undefined;
     return typeof uuid === "string" ? uuid : undefined;
   };
-  const withoutPromptOfferUuid = (frame: unknown): unknown => {
-    if (promptOfferUuid(frame) === undefined || typeof frame !== "object" || frame === null) {
+  const normalizePromptOfferForReplay = (frame: unknown): unknown => {
+    if (
+      typeof frame !== "object" ||
+      frame === null ||
+      Reflect.get(frame, "type") !== "prompt.offer"
+    ) {
       return frame;
     }
-    const message = Reflect.get(frame, "message") as Record<string, unknown>;
+    const message = Reflect.get(frame, "message") as Record<string, unknown> | undefined;
+    if (message === undefined || typeof message !== "object" || message === null) {
+      return frame;
+    }
     const { uuid: _uuid, ...rest } = message;
+    const inner = rest.message;
+    if (
+      typeof inner === "object" &&
+      inner !== null &&
+      typeof Reflect.get(inner, "content") === "string"
+    ) {
+      const content = (Reflect.get(inner, "content") as string).replaceAll(
+        "Note: the T3 server restarted",
+        "Note: the N1 server restarted",
+      );
+      return {
+        ...frame,
+        message: { ...rest, message: { ...(inner as Record<string, unknown>), content } },
+      };
+    }
     return { ...frame, message: rest };
   };
 
@@ -735,7 +757,7 @@ function makeReplayQueryRunner(
     const expectedUuid = promptOfferUuid(expected);
     const actualUuid = promptOfferUuid(actual);
     if (
-      !sameFrame(withoutPromptOfferUuid(expected), withoutPromptOfferUuid(actual)) ||
+      !sameFrame(normalizePromptOfferForReplay(expected), normalizePromptOfferForReplay(actual)) ||
       (expectedUuid !== undefined && actualUuid === undefined)
     ) {
       fail(
