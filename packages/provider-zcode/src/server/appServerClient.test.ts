@@ -390,7 +390,11 @@ describe("ZcodeAppServerClient (real Node child mock app-server)", () => {
           assert.equal(targetHelperElectron.envOverrides["ELECTRON_RUN_AS_NODE"], "1");
           assert.equal(targetHelperElectron.prefixArgs[0], "--import");
         }
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provide(NodeServices.layer),
+      ),
   );
 
   it.live(
