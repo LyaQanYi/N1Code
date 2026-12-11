@@ -171,7 +171,7 @@ case "$(uname -m)" in
   *) fail "unsupported architecture $(uname -m)" ;;
 esac
 if [ "${platform}-${arch}" = darwin-x64 ]; then
-  fail "there is no n1 CLI for Intel Macs. Install the desktop app from https://github.com/${repo}/releases, or run a server from source: https://github.com/${repo}/blob/main/docs/user/install.md#intel-macs"
+  fail "there is no n1 CLI for Intel Macs. Install the desktop app from https://github.com/${repo}/releases, or run a server from source: https://github.com/${repo}/blob/main/docs/user/install.md#build-from-source"
 fi
 command -v tar >/dev/null 2>&1 || fail "tar is required"
 if command -v sha256sum >/dev/null 2>&1; then
@@ -236,7 +236,18 @@ resolve_runtime_bin() {
   fi
 }
 
+verify_runtime_identity() {
+  staged_status=0
+  staged_version="$("$1" --version)" || staged_status=$?
+  [ "$staged_status" -eq 0 ] || fail "$2 does not run (exit ${staged_status})"
+  [ "$staged_version" = "n1 v${version}" ] || fail "$2 failed N1 Code identity verification (expected \"n1 v${version}\", got \"${staged_version}\")"
+}
+
 if [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-complete")" = "$version" ]; then
+  existing_bin="$(resolve_runtime_bin "$target_dir")"
+  if [ -x "$existing_bin" ]; then
+    verify_runtime_identity "$existing_bin" "the existing executable at ${existing_bin}"
+  fi
   step "Version ${version} is already downloaded."
 else
   mkdir -p "$versions_dir"
@@ -269,8 +280,7 @@ else
   rm -f "${staging}/${archive}" "${staging}/SHA256SUMS"
   staged_bin="$(resolve_runtime_bin "$staging")"
   [ -x "$staged_bin" ] || fail "the downloaded archive does not contain an n1 executable"
-  staged_version="$("$staged_bin" --version 2>/dev/null || true)"
-  [ "$staged_version" = "n1 v${version}" ] || fail "the downloaded executable failed N1 Code identity verification (expected \"n1 v${version}\", got \"${staged_version}\")"
+  verify_runtime_identity "$staged_bin" "the downloaded executable"
   printf '%s\n' "$version" > "${staging}/.install-complete"
 
   rm -rf "$target_dir"
@@ -284,7 +294,7 @@ target_bin="$(resolve_runtime_bin "$target_dir")"
 step "Setting up the n1 command..."
 mkdir -p "$bin_dir"
 # Exec by absolute path: through a symlink, argv0 is the link, and the Cursor SDK looks for its
-# helpers beside it. n1 update and n1 install write the same script.
+# helpers beside it. `n1 update` rewrites this same script format (runtime `install` still names it t3).
 nl='
 '
 launcher_head="#!/bin/sh${nl}exec '"

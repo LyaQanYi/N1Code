@@ -253,6 +253,49 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
     ),
   );
 
+  it.effect("repoints a Windows n1.cmd launcher both when recorded and when found on PATH", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const baseDir = path.join(root, "home");
+      const runtimeDir = path.join(baseDir, "runtime");
+      const v1 = path.join(runtimeDir, "versions", "1.0.0", "t3.exe");
+      const v2 = path.join(runtimeDir, "versions", "2.0.0", "t3.exe");
+      const v3 = path.join(runtimeDir, "versions", "3.0.0", "t3.exe");
+
+      // Case 1: recorded n1.cmd outside PATH (e.g. written by install.ps1).
+      const recordedShim = path.join(root, "recorded bin", "n1.cmd");
+      yield* fs.makeDirectory(runtimeDir, { recursive: true });
+      yield* fs.makeDirectory(path.dirname(recordedShim), { recursive: true });
+      yield* fs.writeFileString(recordedShim, `@echo off\r\n"${v1}" %*`);
+      yield* fs.writeFileString(path.join(runtimeDir, "launchers"), `${recordedShim}\r\n`);
+
+      const repointedRecorded = yield* repointLauncher({
+        launchedAs: v1,
+        baseDir,
+        targetEntryPath: v2,
+      }).pipe(Effect.provideService(HostProcess.Environment, { PATH: "" }));
+      assert.equal(Option.getOrUndefined(repointedRecorded), recordedShim);
+      assert.equal(yield* fs.readFileString(recordedShim), `@echo off\r\n"${v2}" %*`);
+
+      // Case 2: unrecorded n1.cmd discovered via PATH.
+      const pathBin = path.join(root, "path bin");
+      const pathShim = path.join(pathBin, "n1.cmd");
+      yield* fs.makeDirectory(pathBin, { recursive: true });
+      yield* fs.writeFileString(pathShim, `@echo off\r\n"${v2}" %*`);
+      yield* fs.writeFileString(path.join(runtimeDir, "launchers"), "");
+
+      const repointedOnPath = yield* repointLauncher({
+        launchedAs: v2,
+        baseDir,
+        targetEntryPath: v3,
+      }).pipe(Effect.provideService(HostProcess.Environment, { PATH: pathBin }));
+      assert.equal(Option.getOrUndefined(repointedOnPath), pathShim);
+      assert.equal(yield* fs.readFileString(pathShim), `@echo off\r\n"${v3}" %*`);
+    }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "finds the script that ran this executable and rewrites it, keeping aliases and arguments",
     () =>

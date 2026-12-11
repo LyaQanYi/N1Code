@@ -49,29 +49,39 @@ const run = Effect.fn("test.run")(function* (
 
 const serveFakeRelease = Effect.fn("test.serveFakeRelease")(function* (
   root: string,
-  executable = `#!/bin/sh
+  options?: {
+    readonly binName?: "t3" | "n1";
+    readonly executable?: string;
+    readonly dirName?: string;
+  },
+) {
+  // Real `build-cli-archive.ts` packages the internal binary as `t3` inside `n1-*` archives.
+  const binName = options?.binName ?? "t3";
+  const dirName = options?.dirName ?? "release";
+  const executable =
+    options?.executable ??
+    `#!/bin/sh
 if [ -n "$T3CODE_TEST_CALLS" ]; then echo "$*|$T3CODE_NPM_LAUNCHER_PATH" >> "$T3CODE_TEST_CALLS"; fi
 if [ "$1" = "--version" ]; then echo "n1 v${VERSION}"; exit 0; fi
 echo "stub $* launcher=$T3CODE_NPM_LAUNCHER_PATH"
 exit 7
-`,
-) {
+`;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const key = `${yield* HostProcess.Platform}-${yield* HostProcess.Architecture}`;
   const stem = `n1-${VERSION}-${key}`;
   const archiveName = `${stem}.tar.gz`;
-  yield* fs.makeDirectory(path.join(root, "release", stem, "node_modules/native"), {
+  yield* fs.makeDirectory(path.join(root, dirName, stem, "node_modules/native"), {
     recursive: true,
   });
-  yield* fs.writeFileString(path.join(root, "release", stem, "n1"), executable);
-  yield* fs.chmod(path.join(root, "release", stem, "n1"), 0o755);
+  yield* fs.writeFileString(path.join(root, dirName, stem, binName), executable);
+  yield* fs.chmod(path.join(root, dirName, stem, binName), 0o755);
   const tar = yield* run("tar", ["-czf", archiveName, stem], {
-    cwd: path.join(root, "release"),
+    cwd: path.join(root, dirName),
     env: { PATH: (yield* HostProcess.Environment).PATH },
   });
   assert.equal(tar.exitCode, 0, tar.stderr);
-  const archive = yield* fs.readFile(path.join(root, "release", archiveName));
+  const archive = yield* fs.readFile(path.join(root, dirName, archiveName));
   let checksum = NodeCrypto.createHash("sha256").update(archive).digest("hex");
   const requests: Array<string> = [];
   const failures: Array<number> = [];
@@ -188,7 +198,7 @@ it.layer(NodeServices.layer)("build-npm-launcher", (it) => {
           ["--version|", `serve a b|${launcher}`, `--version|${launcher}`],
         );
 
-        yield* fs.writeFileString(path.join(versionDir, "n1"), "#!/t3-test-missing-loader\n");
+        yield* fs.writeFileString(path.join(versionDir, "t3"), "#!/t3-test-missing-loader\n");
         for (const _attempt of [1, 2]) {
           const cached = yield* run(process.execPath, [launcher, "serve"], { cwd: root, env });
           assert.equal(cached.exitCode, 1, cached.stderr);
@@ -200,7 +210,7 @@ it.layer(NodeServices.layer)("build-npm-launcher", (it) => {
           );
         }
 
-        const ipcServer = path.join(home, "runtime/versions", VERSION, "n1");
+        const ipcServer = path.join(home, "runtime/versions", VERSION, "t3");
         yield* fs.writeFileString(
           ipcServer,
           `#!${process.execPath}\nprocess.on("SIGTERM", () => process.exit(23));\nprocess.on("message", (m) => process.send({ reply: m }));\nprocess.send({ args: process.argv.slice(2) });\n`,
@@ -240,10 +250,10 @@ it.layer(NodeServices.layer)("build-npm-launcher", (it) => {
         const staleDir = path.join(staleHome, "runtime/versions", VERSION);
         const peerDir = path.join(root, "peer-runtime");
         yield* fs.makeDirectory(staleDir, { recursive: true });
-        yield* fs.writeFileString(path.join(staleDir, "n1"), "");
+        yield* fs.writeFileString(path.join(staleDir, "t3"), "");
         yield* fs.makeDirectory(peerDir);
-        yield* fs.writeFileString(path.join(peerDir, "n1"), '#!/bin/sh\necho "peer $*"\nexit 7\n');
-        yield* fs.chmod(path.join(peerDir, "n1"), 0o755);
+        yield* fs.writeFileString(path.join(peerDir, "t3"), '#!/bin/sh\necho "peer $*"\nexit 7\n');
+        yield* fs.chmod(path.join(peerDir, "t3"), 0o755);
         yield* fs.writeFileString(path.join(peerDir, ".install-complete"), `${VERSION}\n`);
         yield* fs.writeFileString(path.join(peerDir, "sidecar"), "peer sidecar");
         const peerChecks = path.join(root, "peer-checks.txt");
@@ -258,7 +268,7 @@ const { readFileSync, renameSync, rmSync } = fs;
 let checking = false;
 let published = false;
 const checkPeer = () => {
-  const child = spawnSync(dir + "/n1", ["--version"], { encoding: "utf8" });
+  const child = spawnSync(dir + "/t3", ["--version"], { encoding: "utf8" });
   let sidecar;
   try {
     sidecar = readFileSync(dir + "/sidecar", "utf8");
@@ -319,7 +329,7 @@ fs.readFileSync = (file, ...rest) => {
         const staleOnlyHome = path.join(root, "stale-only-home");
         const staleOnlyDir = path.join(staleOnlyHome, "runtime/versions", VERSION);
         yield* fs.makeDirectory(staleOnlyDir, { recursive: true });
-        yield* fs.writeFileString(path.join(staleOnlyDir, "n1"), "incomplete");
+        yield* fs.writeFileString(path.join(staleOnlyDir, "t3"), "incomplete");
         yield* fs.makeDirectory(`${staleOnlyDir}.lock`);
         const locked = yield* run(process.execPath, [launcher, "--version"], {
           cwd: root,
@@ -327,7 +337,7 @@ fs.readFileSync = (file, ...rest) => {
         });
         assert.equal(locked.exitCode, 1);
         assert.include(locked.stderr, `delete ${staleOnlyDir}.lock`);
-        assert.equal(yield* fs.readFileString(path.join(staleOnlyDir, "n1")), "incomplete");
+        assert.equal(yield* fs.readFileString(path.join(staleOnlyDir, "t3")), "incomplete");
 
         // Without a peer, the stale folder is replaced by our own download.
         yield* fs.remove(`${staleOnlyDir}.lock`, { recursive: true });
@@ -371,6 +381,46 @@ fs.readFileSync = (file, ...rest) => {
         assert.deepStrictEqual(
           yield* fs.readDirectory(path.join(root, "other-home/runtime/versions")),
           [],
+        );
+
+        // An archive that already uses `n1` as the inner binary also succeeds.
+        const n1NamedRelease = yield* serveFakeRelease(root, {
+          binName: "n1",
+          dirName: "release-n1",
+        });
+        const n1Home = path.join(root, "n1-named-home");
+        const n1Named = yield* run(process.execPath, [launcher, "--version"], {
+          cwd: root,
+          env: {
+            PATH: env.PATH,
+            T3CODE_HOME: n1Home,
+            T3CODE_RELEASE_BASE_URL: n1NamedRelease.baseUrl,
+          },
+        });
+        assert.equal(n1Named.exitCode, 0, n1Named.stderr);
+        assert.equal(n1Named.stdout.trim(), `n1 v${VERSION}`);
+
+        // An archive containing an upstream `t3` binary (`t3 v<ver>`) is rejected without leaving `.install-complete`.
+        const upstreamRelease = yield* serveFakeRelease(root, {
+          binName: "t3",
+          dirName: "release-upstream",
+          executable: `#!/bin/sh\necho "t3 v${VERSION}"\n`,
+        });
+        const upstreamHome = path.join(root, "upstream-home");
+        const rejectedUpstream = yield* run(process.execPath, [launcher, "--version"], {
+          cwd: root,
+          env: {
+            PATH: env.PATH,
+            T3CODE_HOME: upstreamHome,
+            T3CODE_RELEASE_BASE_URL: upstreamRelease.baseUrl,
+          },
+        });
+        assert.equal(rejectedUpstream.exitCode, 1);
+        assert.include(rejectedUpstream.stderr, "unexpected --version output");
+        assert.isFalse(
+          yield* fs.exists(
+            path.join(upstreamHome, "runtime/versions", VERSION, ".install-complete"),
+          ),
         );
       }),
   );

@@ -8,7 +8,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-/** The launcher install.sh, `n1 install`, and `n1 update` write; exec by absolute path. */
+/** The launcher script format install.sh and `n1 update` write; exec by absolute path. */
 const launcherScript = (executable: string) =>
   `#!/bin/sh\nexec '${executable.replaceAll("'", "'\\''")}' "$@"\n`;
 
@@ -31,11 +31,14 @@ describe("bootstrap installer identity", () => {
       expect(content, `${name} must not reference upstream repo`).not.toContain("pingdotgg/t3code");
       expect(content, `${name} must not reference t3.codes`).not.toContain("https://t3.codes");
       expect(content, `${name} must target LyaQanYi/N1Code`).toContain("LyaQanYi/N1Code");
-      expect(content, `${name} must default to ~/.n1`).toContain(".n1");
     }
+    expect(sh).toContain('n1_home="${T3CODE_HOME:-$HOME/.n1}"');
+    expect(ps1).toContain('Join-Path $HOME ".n1"');
+    expect(launcher).toContain('path.join(os.homedir(), ".n1")');
     expect(sh).toContain('stem="n1-${version}-${platform}-${arch}"');
     expect(ps1).toContain('$stem = "n1-$version-win32-$arch"');
     expect(launcher).toContain("`n1-${version}-${key}.");
+    expect(sh).toContain("docs/user/install.md#build-from-source");
   });
 });
 
@@ -273,14 +276,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       let currentDigest = "";
       const requestedPaths: Array<string> = [];
 
-      const buildArchive = async (binName: "n1" | "t3", versionOutput: string) => {
+      const buildArchive = async (binName: "n1" | "t3", scriptBody: string) => {
         const buildRoot = await NodeFSP.mkdtemp(NodePath.join(root, "pkg-"));
         await NodeFSP.mkdir(NodePath.join(buildRoot, stem));
-        await NodeFSP.writeFile(
-          NodePath.join(buildRoot, stem, binName),
-          `#!/bin/sh\necho '${versionOutput}'\n`,
-          { mode: 0o755 },
-        );
+        await NodeFSP.writeFile(NodePath.join(buildRoot, stem, binName), scriptBody, {
+          mode: 0o755,
+        });
         const archivePath = NodePath.join(buildRoot, archiveName);
         NodeChildProcess.execFileSync("tar", ["-czf", archivePath, "-C", buildRoot, stem]);
         currentArchive = await NodeFSP.readFile(archivePath);
@@ -303,7 +304,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         const address = server.address();
         if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
         const baseUrl = `http://127.0.0.1:${address.port}`;
-        const runInstaller = (userHome: string, binDir: string) =>
+        const runInstaller = (userHome: string, binDir: string, t3Home = "") =>
           new Promise<{ code: number | null; output: string }>((resolve, reject) => {
             const child = NodeChildProcess.spawn(
               "sh",
@@ -312,7 +313,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
                 env: {
                   ...process.env,
                   HOME: userHome,
-                  T3CODE_HOME: "",
+                  T3CODE_HOME: t3Home,
                   T3CODE_VERSION: version,
                   T3CODE_INSTALL_BIN_DIR: binDir,
                   T3CODE_RELEASE_BASE_URL: baseUrl,
@@ -327,16 +328,43 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
             child.on("close", (code) => resolve({ code, output }));
           });
 
+        // A binary that fails to execute must report "does not run" and preserve stderr.
+        await buildArchive("t3", "#!/bin/sh\necho 'missing shared library' >&2\nexit 127\n");
+        const brokenHome = NodePath.join(root, "broken-user");
+        await NodeFSP.mkdir(brokenHome, { recursive: true });
+        const broken = await runInstaller(brokenHome, NodePath.join(brokenHome, "bin"));
+        expect(broken.code).not.toBe(0);
+        expect(broken.output).toContain("missing shared library");
+        expect(broken.output).toContain("the downloaded executable does not run (exit 127)");
+
         // Upstream t3 binary in archive must be rejected.
-        await buildArchive("t3", `t3 v${version}`);
+        await buildArchive("t3", `#!/bin/sh\necho 't3 v${version}'\n`);
         const badHome = NodePath.join(root, "bad-user");
         await NodeFSP.mkdir(badHome, { recursive: true });
         const rejected = await runInstaller(badHome, NodePath.join(badHome, "bin"));
         expect(rejected.code).not.toBe(0);
         expect(rejected.output).toContain("failed N1 Code identity verification");
 
+        // Pre-existing upstream t3 runtime in a shared T3CODE_HOME must not be reused.
+        const sharedT3Home = NodePath.join(root, "shared-t3-home");
+        const sharedTarget = NodePath.join(sharedT3Home, "runtime/versions", version);
+        await NodeFSP.mkdir(sharedTarget, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(sharedTarget, "t3"),
+          `#!/bin/sh\necho 't3 v${version}'\n`,
+          { mode: 0o755 },
+        );
+        await NodeFSP.writeFile(NodePath.join(sharedTarget, ".install-complete"), `${version}\n`);
+        const reusedBad = await runInstaller(
+          badHome,
+          NodePath.join(badHome, "shared-bin"),
+          sharedT3Home,
+        );
+        expect(reusedBad.code).not.toBe(0);
+        expect(reusedBad.output).toContain("failed N1 Code identity verification");
+
         // Valid N1 archive (including build-cli-archive's internal `t3` binary printing `n1 v<ver>`).
-        await buildArchive("t3", `n1 v${version}`);
+        await buildArchive("t3", `#!/bin/sh\necho 'n1 v${version}'\n`);
         const goodHome = NodePath.join(root, "good-user");
         const goodBin = NodePath.join(goodHome, "bin");
         await NodeFSP.mkdir(goodHome, { recursive: true });

@@ -190,7 +190,29 @@ function Resolve-RuntimeBin([string] $dir) {
   return $n1Exe
 }
 
+function Verify-RuntimeIdentity([string] $binPath, [string] $label) {
+  $global:LASTEXITCODE = 0
+  try {
+    $observed = (& $binPath --version | Out-String).Trim()
+  } catch {
+    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
+      Fail "$label does not run (exit $LASTEXITCODE): $($_.Exception.Message)"
+    }
+    Fail "$label does not run: $($_.Exception.Message)"
+  }
+  if ($LASTEXITCODE -ne 0) {
+    Fail "$label does not run (exit $LASTEXITCODE)"
+  }
+  if ($observed -ne "n1 v$version") {
+    Fail "$label failed N1 Code identity verification (expected 'n1 v$version', got '$observed')"
+  }
+}
+
 if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
+  $existingBin = Resolve-RuntimeBin $targetDir
+  if (Test-Path -LiteralPath $existingBin) {
+    Verify-RuntimeIdentity $existingBin "the existing executable at $existingBin"
+  }
   Step "Version $version is already downloaded."
 } else {
   New-Item -ItemType Directory -Force -Path $versionsDir | Out-Null
@@ -231,10 +253,7 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
 
     $stagedBin = Resolve-RuntimeBin $staging
     if (-not (Test-Path -LiteralPath $stagedBin)) { Fail "the downloaded archive does not contain an n1 executable" }
-    $stagedVersion = (& $stagedBin --version | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $stagedVersion -ne "n1 v$version") {
-      Fail "the downloaded executable failed N1 Code identity verification (expected 'n1 v$version', got '$stagedVersion')"
-    }
+    Verify-RuntimeIdentity $stagedBin "the downloaded executable"
     Set-Content -Path (Join-Path $staging ".install-complete") -Value $version -NoNewline
 
     if (Test-Path $targetDir) { Remove-Item $targetDir -Recurse -Force }
