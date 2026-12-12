@@ -156,6 +156,10 @@ export const resolveServiceLauncherMode = Effect.fn("cloud.service_launcher_clie
   },
 );
 
+// The bootstrap installers write `n1`; the runtime's own `install` command still writes `t3`.
+const WINDOWS_LAUNCHER_NAMES = ["n1.cmd", "t3.cmd"] as const;
+const POSIX_LAUNCHER_NAMES = ["n1", "t3"] as const;
+
 const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_windows_shims")(
   function* (input: { readonly baseDir: string; readonly targetVersion: string }) {
     const fs = yield* FileSystem.FileSystem;
@@ -174,12 +178,18 @@ const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_win
       .pipe(Effect.orElseSucceed(() => ""));
     const candidates = new Set(
       [
-        ...(installBinDir === undefined ? [] : [path.join(installBinDir, "t3.cmd")]),
+        ...(installBinDir === undefined
+          ? []
+          : WINDOWS_LAUNCHER_NAMES.map((name) => path.join(installBinDir, name))),
         ...(environment["PATH"] ?? environment["Path"] ?? "")
           .split(";")
           .filter((directory) => directory.trim().length > 0)
-          .map((directory) => path.join(directory, "t3.cmd")),
-        ...recorded.split(/\r?\n/).filter((shim) => path.basename(shim).toLowerCase() === "t3.cmd"),
+          .flatMap((directory) => WINDOWS_LAUNCHER_NAMES.map((name) => path.join(directory, name))),
+        ...recorded
+          .split(/\r?\n/)
+          .filter((shim) =>
+            WINDOWS_LAUNCHER_NAMES.some((name) => name === path.basename(shim).toLowerCase()),
+          ),
       ]
         .filter((shim) => path.isAbsolute(shim))
         .map((shim) => path.resolve(shim)),
@@ -217,34 +227,43 @@ export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint
       environment["T3CODE_INSTALL_BIN_DIR"] ||
       (environment["HOME"] ? path.join(environment["HOME"], ".local", "bin") : undefined);
     const candidates = new Set<string>();
-    if (installBinDir !== undefined) candidates.add(path.join(installBinDir, "t3"));
+    if (installBinDir !== undefined) {
+      for (const name of POSIX_LAUNCHER_NAMES) candidates.add(path.join(installBinDir, name));
+    }
     const searchPath = environment["PATH"] ?? "";
     const cwd = yield* HostProcess.WorkingDirectory;
-    for (const directory of searchPath.split(":")) {
-      // Like the shell, an empty entry of a nonempty PATH is the working directory.
-      if (directory.length === 0 && searchPath.length === 0) continue;
-      const candidate = path.join(directory || cwd, "t3");
-      if (directory.length === 0) {
-        // The shell passes over a working-directory entry it cannot run and keeps searching.
-        const info = yield* fs.stat(candidate).pipe(Effect.option);
-        if (Option.isNone(info) || info.value.type !== "File" || (info.value.mode & 0o111) === 0) {
-          continue;
+    // Each command name resolves on PATH independently, as the shell does for `n1` and `t3`.
+    for (const name of POSIX_LAUNCHER_NAMES) {
+      for (const directory of searchPath.split(":")) {
+        // Like the shell, an empty entry of a nonempty PATH is the working directory.
+        if (directory.length === 0 && searchPath.length === 0) continue;
+        const candidate = path.join(directory || cwd, name);
+        if (directory.length === 0) {
+          // The shell passes over a working-directory entry it cannot run and keeps searching.
+          const info = yield* fs.stat(candidate).pipe(Effect.option);
+          if (
+            Option.isNone(info) ||
+            info.value.type !== "File" ||
+            (info.value.mode & 0o111) === 0
+          ) {
+            continue;
+          }
+          candidates.add(candidate);
+          break;
         }
-        candidates.add(candidate);
-        break;
-      }
-      if (
-        yield* fs.exists(candidate).pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Could not check the t3 command on PATH", {
-              launchedAs: candidate,
-              cause,
-            }).pipe(Effect.as(false)),
-          ),
-        )
-      ) {
-        candidates.add(candidate);
-        break;
+        if (
+          yield* fs.exists(candidate).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning(`Could not check the ${name} command on PATH`, {
+                launchedAs: candidate,
+                cause,
+              }).pipe(Effect.as(false)),
+            ),
+          )
+        ) {
+          candidates.add(candidate);
+          break;
+        }
       }
     }
     const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);

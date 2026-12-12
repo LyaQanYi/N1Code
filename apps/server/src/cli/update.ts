@@ -267,6 +267,13 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
   return Option.some(launcher);
 });
 
+const WINDOWS_SHIM_NAMES = ["n1.cmd", "t3.cmd"] as const;
+
+const isWindowsShimName = (fileName: string): boolean => {
+  const lower = fileName.toLowerCase();
+  return WINDOWS_SHIM_NAMES.some((name) => name === lower);
+};
+
 /** Windows executables see their own path, so locate the installer shim by matching its target. */
 export const findWindowsShim = Effect.fn("cli.update.find_windows_shim")(function* (
   executablePath: string,
@@ -280,16 +287,18 @@ export const findWindowsShim = Effect.fn("cli.update.find_windows_shim")(functio
     ...(environment["PATH"] ?? environment["Path"] ?? "").split(";"),
   ]
     .filter((entry) => entry.trim().length > 0)
-    .map((directory) => ({
-      shimPath: path.join(directory, "t3.cmd"),
-      parseTarget: windowsShimTarget,
-    }));
+    .flatMap((directory) =>
+      WINDOWS_SHIM_NAMES.map((name) => ({
+        shimPath: path.join(directory, name),
+        parseTarget: windowsShimTarget,
+      })),
+    );
   if (versionsDir !== undefined) {
     const recorded = yield* fs
       .readFileString(path.join(path.dirname(versionsDir), "launchers"))
       .pipe(Effect.orElseSucceed(() => ""));
     for (const shimPath of recorded.split(/\r?\n/)) {
-      if (path.isAbsolute(shimPath) && path.basename(shimPath).toLowerCase() === "t3.cmd") {
+      if (path.isAbsolute(shimPath) && isWindowsShimName(path.basename(shimPath))) {
         candidates.push({ shimPath, parseTarget: generatedWindowsShimTarget });
       }
     }

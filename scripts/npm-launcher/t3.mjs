@@ -10,16 +10,29 @@ const { version } = JSON.parse(
   fs.readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8"),
 );
 
+const REPO = "LyaQanYi/N1Code";
+const DEFAULT_RELEASE_BASE_URL = `https://github.com/${REPO}/releases/download`;
 const SUPPORTED = ["darwin-arm64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"];
 // Well inside launchd's 20 s ExitTimeOut, which SIGKILLs only the launcher and orphans the runtime.
 const TERMINATE_GRACE_MS = 5_000;
+// Written beside `.install-complete` once `--version` proved the runtime is N1 Code.
+const IDENTITY_MARKER = ".n1-identity-verified";
 
-function t3Home() {
+function n1Home() {
   const raw = (process.env.T3CODE_HOME || "").trim();
-  if (raw === "") return path.join(os.homedir(), ".t3");
+  if (raw === "") return path.join(os.homedir(), ".n1");
   if (raw === "~") return os.homedir();
   if (raw.startsWith("~/") || raw.startsWith("~\\")) return path.join(os.homedir(), raw.slice(2));
   return path.resolve(raw);
+}
+
+function runtimeExecutable(dir) {
+  const n1Name = process.platform === "win32" ? "n1.exe" : "n1";
+  const n1Path = path.join(dir, n1Name);
+  if (fs.existsSync(n1Path)) return n1Path;
+  const legacyPath = path.join(dir, process.platform === "win32" ? "t3.exe" : "t3");
+  if (fs.existsSync(legacyPath)) return legacyPath;
+  return n1Path;
 }
 
 const isTransient = (status) => status === 408 || status === 429 || status >= 500;
@@ -64,7 +77,7 @@ async function download(url, file) {
         shown = step;
         const percent = total ? ` ${step}%` : "";
         process.stderr.write(
-          `\r\x1b[2Kt3: downloading T3 Code ${version}${percent} (${(received / 1048576).toFixed(1)} MB)`,
+          `\r\x1b[2Kn1: downloading N1 Code ${version}${percent} (${(received / 1048576).toFixed(1)} MB)`,
         );
       }
     }
@@ -76,10 +89,11 @@ async function download(url, file) {
 }
 
 async function install(dir, key) {
-  const archive = `t3-${version}-${key}.${process.platform === "win32" ? "zip" : "tar.gz"}`;
-  const base = (
-    process.env.T3CODE_RELEASE_BASE_URL || "https://github.com/pingdotgg/t3code/releases/download"
-  ).replace(/\/+$/, "");
+  const archive = `n1-${version}-${key}.${process.platform === "win32" ? "zip" : "tar.gz"}`;
+  const base = (process.env.T3CODE_RELEASE_BASE_URL || DEFAULT_RELEASE_BASE_URL).replace(
+    /\/+$/,
+    "",
+  );
   const sums = await (await get(`${base}/v${version}/SHA256SUMS`)).text();
   const expected = /^([0-9a-f]{64})\s+\*?(.+)$/im;
   const line = sums
@@ -104,24 +118,8 @@ async function install(dir, key) {
     });
     if (extract.status !== 0) throw new Error(`could not extract ${archive}`);
     fs.rmSync(file);
-    const validate = spawnSync(
-      path.join(staging, process.platform === "win32" ? "t3.exe" : "t3"),
-      ["--version"],
-      {
-        stdio: ["ignore", "ignore", "pipe"],
-        encoding: "utf8",
-        timeout: 30_000,
-        killSignal: "SIGKILL",
-      },
-    );
-    if (validate.status !== 0) {
-      throw executableError(
-        key,
-        validate.error?.message ||
-          validate.stderr?.trim() ||
-          `--version exited with ${validate.signal || validate.status}`,
-      );
-    }
+    verifyIdentity(staging, key);
+    fs.writeFileSync(path.join(staging, IDENTITY_MARKER), `${version}\n`);
     fs.writeFileSync(path.join(staging, ".install-complete"), `${version}\n`);
     publish(staging, dir);
   } finally {
@@ -136,6 +134,42 @@ const isComplete = (dir) => {
     return false;
   }
 };
+
+/** Rejects a runtime whose `--version` is not `n1 v<version>`, such as upstream T3 Code's `t3`. */
+function verifyIdentity(dir, key) {
+  const validate = spawnSync(runtimeExecutable(dir), ["--version"], {
+    stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8",
+    timeout: 30_000,
+    killSignal: "SIGKILL",
+  });
+  const observedVersion = (validate.stdout || "").trim();
+  if (validate.status !== 0 || observedVersion !== `n1 v${version}`) {
+    throw executableError(
+      key,
+      validate.error?.message ||
+        validate.stderr?.trim() ||
+        (validate.status === 0
+          ? `unexpected --version output "${observedVersion}" (expected "n1 v${version}")`
+          : `--version exited with ${validate.signal || validate.status}`),
+    );
+  }
+}
+
+/**
+ * A cached runtime may come from somewhere other than this launcher's verified download: a peer's
+ * publish, `n1 update`, or an upstream T3 Code home shared through T3CODE_HOME. Verify it once,
+ * then remember the result so later launches skip the extra spawn.
+ */
+function ensureIdentity(dir, key) {
+  try {
+    if (fs.readFileSync(path.join(dir, IDENTITY_MARKER), "utf8").trim() === version) return;
+  } catch {}
+  verifyIdentity(dir, key);
+  try {
+    fs.writeFileSync(path.join(dir, IDENTITY_MARKER), `${version}\n`);
+  } catch {}
+}
 
 /** Preserve concurrently published complete installs; replace only incomplete folders without the completion marker. */
 function publish(staging, dir) {
@@ -152,7 +186,7 @@ function publish(staging, dir) {
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
     throw new Error(
-      `another t3 is installing ${version}. If none is running, delete ${lock} and try again.`,
+      `another n1 is installing ${version}. If none is running, delete ${lock} and try again.`,
       { cause: error },
     );
   }
@@ -178,24 +212,21 @@ async function main() {
   const key = `${process.platform}-${process.arch}`;
   if (!SUPPORTED.includes(key)) {
     throw new Error(
-      `no T3 Code CLI build is available for ${key} (supported: ${SUPPORTED.join(", ")}).\n` +
-        "The desktop app is at https://github.com/pingdotgg/t3code/releases",
+      `no N1 Code CLI build is available for ${key} (supported: ${SUPPORTED.join(", ")}).\n` +
+        `The desktop app is at https://github.com/${REPO}/releases`,
     );
   }
-  const dir = path.join(t3Home(), "runtime", "versions", version);
+  const dir = path.join(n1Home(), "runtime", "versions", version);
   if (!isComplete(dir)) await install(dir, key);
+  ensureIdentity(dir, key);
 
   // Service IPC and signals must reach the child; terminal Ctrl-C already does, so do not forward SIGINT twice.
   const ipc = process.send !== undefined;
-  const child = spawn(
-    path.join(dir, process.platform === "win32" ? "t3.exe" : "t3"),
-    process.argv.slice(2),
-    {
-      stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit",
-      // The executable lives in the T3 home, so this is how it knows npm launched it.
-      env: { ...process.env, T3CODE_NPM_LAUNCHER_PATH: import.meta.filename },
-    },
-  );
+  const child = spawn(runtimeExecutable(dir), process.argv.slice(2), {
+    stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit",
+    // The executable lives in the N1 home, so this is how it knows npm launched it.
+    env: { ...process.env, T3CODE_NPM_LAUNCHER_PATH: import.meta.filename },
+  });
   if (ipc) {
     process.on("message", (message) => child.connected && child.send(message));
     child.on("message", (message) => process.connected && process.send(message));
@@ -240,7 +271,7 @@ function killTree(child) {
 
 function executableError(key, detail) {
   return new Error(
-    `could not run T3 Code ${version} for ${key}: ${detail}` +
+    `could not run N1 Code ${version} for ${key}: ${detail}` +
       (process.platform === "linux"
         ? "\nThe Linux release requires glibc; musl-based systems such as Alpine are not supported. Use a glibc-based Linux environment."
         : ""),
@@ -248,7 +279,7 @@ function executableError(key, detail) {
 }
 
 function fail(error) {
-  process.stderr.write(`t3: ${error.message}\n`);
+  process.stderr.write(`n1: ${error.message}\n`);
   process.exit(1);
 }
 
