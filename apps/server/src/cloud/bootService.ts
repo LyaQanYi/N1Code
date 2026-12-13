@@ -15,10 +15,7 @@ import { CliError } from "effect/cli";
 import { HttpClient } from "effect/http";
 import * as Schema from "effect/Schema";
 
-import {
-  CLI_RELEASE_BASE_URL_ENV,
-  matchesCliRuntimeVersionOutput,
-} from "@n1code/shared/cliRelease";
+import { CLI_RELEASE_BASE_URL_ENV } from "@n1code/shared/cliRelease";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
@@ -32,11 +29,10 @@ import {
 import {
   ensurePinnedRuntimeInstalled,
   launcherOwnsVersionsDir,
-  pinnedRuntimeCommand,
   pinnedRuntimePaths,
   pinnedRuntimeVersionsDir,
-  PinnedRuntimeInstallError,
 } from "./pinnedRuntime.ts";
+import { verifyPinnedRuntimeIdentity } from "./servicePreflight.ts";
 import {
   SERVICE_LAUNCHER_PROTOCOL,
   SERVICE_RESTART_PENDING_FILE,
@@ -1431,34 +1427,11 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       arch,
       releaseBaseUrl,
       validate: (runtime) =>
-        runner
-          .run({
-            command: pinnedRuntimeCommand(runtime).command,
-            args: [...pinnedRuntimeCommand(runtime).args, "--version"],
-            timeout: Duration.seconds(30),
-          })
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new PinnedRuntimeInstallError({
-                  step: "verifying the pinned t3 runtime",
-                  cause,
-                }),
-            ),
-            Effect.flatMap((result) => {
-              return result.code === 0 &&
-                matchesCliRuntimeVersionOutput(result.stdout, input.cliVersion)
-                ? Effect.void
-                : Effect.fail(
-                    new PinnedRuntimeInstallError({
-                      step: "verifying the pinned n1 runtime",
-                      exitCode: Number(result.code),
-                      stdoutLength: result.stdout.length,
-                      stderrLength: result.stderr.length,
-                    }),
-                  );
-            }),
-          ),
+        verifyPinnedRuntimeIdentity({
+          runner,
+          runtime,
+          targetVersion: input.cliVersion,
+        }),
     }).pipe(
       Effect.mapError((error) =>
         error._tag === "PinnedRuntimeInstallError"

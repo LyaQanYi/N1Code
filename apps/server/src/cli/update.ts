@@ -50,7 +50,10 @@ import {
   isExactServiceVersion,
   SERVICE_LAUNCHER_PROTOCOL,
 } from "../cloud/serviceProtocol.ts";
-import { runStagedServicePreflight } from "../cloud/servicePreflight.ts";
+import {
+  runStagedServicePreflight,
+  STAGED_SERVICE_PREFLIGHT_STEP,
+} from "../cloud/servicePreflight.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -617,12 +620,12 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         Effect.catchTags({
           PinnedRuntimeInstallError: (error) =>
             Effect.fail(
-              error.exitCode === undefined
-                ? error
-                : new PinnedRuntimePreflightBlockedError({
+              error.step === STAGED_SERVICE_PREFLIGHT_STEP && error.exitCode !== undefined
+                ? new PinnedRuntimePreflightBlockedError({
                     version: targetVersion,
                     reason: `t3@${targetVersion} could not confirm it supports this database (its check exited with code ${error.exitCode}), so t3 did not switch to it.`,
-                  }),
+                  })
+                : error,
             ),
         }),
       ),

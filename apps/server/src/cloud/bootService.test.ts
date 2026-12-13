@@ -132,6 +132,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     launcher?: { readonly close: () => void };
     /** Task Scheduler's own copy of the task. */
     task?: { xml: string; enabled: boolean };
+    versionOutput?: string;
   } = {
     failCommand: undefined,
     linger: "yes",
@@ -237,7 +238,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                 ],
               })
             : input.args[0] === "--version"
-              ? `n1 v${/versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1] ?? "1.2.3"}\n`
+              ? (control.versionOutput ??
+                `n1 v${/versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1] ?? "1.2.3"}\n`)
               : input.command === SCHTASKS && input.args.includes("/XML")
                 ? control.task?.enabled === false
                   ? disabledServiceTask(control.task.xml)
@@ -1230,6 +1232,22 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
 
       yield* service.install();
       expect((yield* service.status).current).toBe(true);
+    }),
+  );
+
+  it.effect("rejects installing a pinned runtime whose --version identifies as t3", () =>
+    Effect.gen(function* () {
+      const { service, control, fs } = yield* makeHarness("linux");
+      control.versionOutput = "t3 v1.2.3\n";
+      const error = yield* service.install().pipe(Effect.flip);
+
+      expect(error).toMatchObject({
+        _tag: "BootServiceCommandError",
+        step: "verifying the pinned n1 runtime",
+      });
+      const status = yield* service.status;
+      expect(status.installed).toBe(false);
+      expect(yield* fs.exists(status.unitPath)).toBe(false);
     }),
   );
 });

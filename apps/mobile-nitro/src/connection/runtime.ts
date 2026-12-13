@@ -28,9 +28,43 @@ const tracedConnectionRequests = new Map([
   ["/api/orchestration/shell", "HTTP shell snapshot"],
 ]);
 
-const relayOrigin = new URL(RELAY_URL).origin;
+function parseUrl(value: string | URL): URL | null {
+  if (value instanceof URL) return value;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  try {
+    return new URL(trimmed);
+  } catch {
+    return null;
+  }
+}
+
+export function parseRelayOrigin(relayUrl: string): string | null {
+  const parsed = parseUrl(relayUrl);
+  return parsed === null || parsed.origin === "null" ? null : parsed.origin;
+}
+
+const relayOrigin = parseRelayOrigin(RELAY_URL);
 const relayConnectPath = /^\/v1\/environments\/[^/]+\/connect$/;
+const relayDpopTokenTrace = "T3 Connect DPoP token";
+const relayConnectRouteTrace = "T3 Connect environment route";
 let tracedRequestCount = 0;
+
+export function classifyTracedStartupRequest(
+  url: string | URL,
+  configuredRelayOrigin: string | null = relayOrigin,
+): string | undefined {
+  const endpoint = parseUrl(url);
+  if (endpoint === null) return undefined;
+  const path = endpoint.pathname;
+  return configuredRelayOrigin !== null && endpoint.origin === configuredRelayOrigin
+    ? path === "/v1/client/dpop-token"
+      ? relayDpopTokenTrace
+      : relayConnectPath.test(path)
+        ? relayConnectRouteTrace
+        : undefined
+    : tracedConnectionRequests.get(path);
+}
 
 function makePrefetchedResponse(
   url: string,
@@ -78,17 +112,9 @@ function makePrefetchedResponse(
 const traceStartupFetch: typeof platformFetch = (input, init) => {
   if (!startupTraceIsActive()) return platformFetch(input, init);
   const url = typeof input === "string" || input instanceof URL ? input : input.url;
-  const endpoint = URL.parse(url);
+  const endpoint = parseUrl(url);
   if (endpoint === null) return platformFetch(input, init);
-  const path = endpoint.pathname;
-  const request =
-    endpoint.origin === relayOrigin
-      ? path === "/v1/client/dpop-token"
-        ? "T3 Connect DPoP token"
-        : relayConnectPath.test(path)
-          ? "T3 Connect environment route"
-          : undefined
-      : tracedConnectionRequests.get(path);
+  const request = classifyTracedStartupRequest(endpoint, relayOrigin);
   if (request === undefined) return platformFetch(input, init);
   const requestId = ++tracedRequestCount;
   markStartupPhase(`${request} requested #${requestId}`);

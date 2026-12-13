@@ -582,7 +582,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
           }
           // A target's --version always answers, whatever its database support.
           return input.args?.includes("--version") === true
-            ? Effect.succeed(preflightOutput(`t3 v${targetVersion}\n`))
+            ? Effect.succeed(preflightOutput(`n1 v${targetVersion}\n`))
             : unrelatedLsof.run(input);
         },
       });
@@ -628,6 +628,98 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.Environment, { PATH: "" }),
     ),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "rejects a planted fake binary outputting t3 v<ver> and keeps the prior runtime and launcher intact",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const realRunner = yield* ProcessRunner.make();
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "n1-update-identity-" }),
+        );
+        const baseDir = path.join(root, "home");
+        const databasePath = path.join(baseDir, "userdata", "statev2.sqlite");
+        const priorRuntime = pinnedRuntimePaths(path, baseDir, "1.0.0", "linux");
+        const targetRuntime = pinnedRuntimePaths(path, baseDir, "99.0.0", "linux");
+        const launcher = path.join(root, "bin", "n1");
+        const preflightMarker = path.join(root, "preflight-called");
+        yield* fs.makeDirectory(priorRuntime.versionDir, { recursive: true });
+        yield* fs.writeFileString(priorRuntime.entryPath, '#!/bin/sh\nprintf "n1 v1.0.0\\n"\n', {
+          mode: 0o755,
+        });
+        yield* fs.writeFileString(priorRuntime.sentinelPath, "1.0.0\n");
+        yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
+        yield* fs.writeFileString(launcher, posixLauncherScript(priorRuntime.entryPath), {
+          mode: 0o755,
+        });
+        yield* fs.makeDirectory(targetRuntime.versionDir, { recursive: true });
+        yield* fs.writeFileString(
+          targetRuntime.entryPath,
+          [
+            "#!/bin/sh",
+            'if [ "$1" = "--version" ]; then',
+            '  printf "t3 v99.0.0\\n"',
+            "  exit 0",
+            "fi",
+            `touch '${preflightMarker}'`,
+            `printf '{"status":"ready","version":"99.0.0","launcherProtocol":${SERVICE_LAUNCHER_PROTOCOL}}\\n'`,
+            "",
+          ].join("\n"),
+          { mode: 0o755 },
+        );
+        yield* fs.writeFileString(targetRuntime.sentinelPath, "99.0.0\n");
+        const service = Layer.mock(BootService.BootService, {
+          status: Effect.succeed<BootService.BootServiceStatus>({
+            supported: true,
+            installed: true,
+            current: false,
+            installedVersion: "1.0.0",
+            installedBaseDir: baseDir,
+            unitPath: path.join(baseDir, "n1code.service"),
+            logPath: path.join(baseDir, "boot-service.log"),
+          }),
+          install: () => Effect.die("BootService.install must not run for an impostor binary"),
+        });
+
+        const error = yield* runUpdate({
+          baseDir,
+          logsDir: baseDir,
+          databasePath,
+          serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
+          channel: undefined,
+          requestedVersion: "99.0.0",
+          allowDowngrade: false,
+          assumeYes: true,
+        }).pipe(
+          Effect.flip,
+          Effect.provide(
+            Layer.mergeAll(
+              service,
+              Layer.succeed(ProcessRunner.ProcessRunner, realRunner),
+              ManagedPolicy.layerTest(),
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.die("unexpected release lookup")),
+              ),
+              Layer.fresh(TestConsole.layer),
+            ),
+          ),
+          Effect.provideService(HostProcess.InvokedAs, launcher),
+        );
+
+        assert.equal(error._tag, "PinnedRuntimeInstallError");
+        assert.include(error.message, "verifying the pinned n1 runtime");
+        assert.isFalse(yield* fs.exists(preflightMarker));
+        assert.equal(yield* readPosixLauncherTarget(launcher), priorRuntime.entryPath);
+        assert.isTrue(yield* fs.exists(priorRuntime.entryPath));
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.IsExecutable, true),
+        Effect.provideService(HostProcess.Environment, { PATH: "" }),
+      ),
   );
 
   it.effect("does not blame GH_TOKEN when a custom release base URL answers 401", () =>
