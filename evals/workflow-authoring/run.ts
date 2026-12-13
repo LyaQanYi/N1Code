@@ -27,6 +27,7 @@ const { values } = NodeUtil.parseArgs({
 if (!values.out) throw new Error("Use --out <directory> [--model <id>] [--skill <file>].");
 const outDirectory = values.out;
 const models = values.model ?? ["gpt-6.1-terra", "gpt-6-luna"];
+// Default to the bundled workflow skill (kept at the upstream `skills/t3-workflows` path).
 const skillFile =
   values.skill ?? NodePath.resolve(import.meta.dirname, "../../skills/t3-workflows/SKILL.md");
 // An agent is given the skill's body; the front matter only decides when it loads.
@@ -55,7 +56,7 @@ const decodeResponse = Schema.decodeUnknownSync(
 );
 
 const instructions = [
-  "You write workflow definitions files for T3 Code. This is everything you know about them:",
+  "You write workflow definitions files for N1 Code. This is everything you know about them:",
   "",
   "<skill>",
   skill,

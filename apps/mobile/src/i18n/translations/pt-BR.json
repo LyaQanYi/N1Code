@@ -882,6 +882,7 @@
   "3888f44327394866": "Orchestrate (fallback para Solo)",
   "20ffac5fe7e8c896": "Orchestrate",
   "e64d207a5ad6d66a": "Solo",
+  "63017a5a1c6eb4e8": "Offline",
   "17b7b8647d3576fa": "Orchestration",
   "cd3933c4d1740135": "Worktree",
   "9d05421baf6e6d4b": "Local",
@@ -913,7 +914,6 @@
   "cf7962a96a14d4ef": "Nenhum branch disponível",
   "7d57a302bcf7ca5d": "Trocando…",
   "b36c9a25b2565d47": "Em checkout em outro worktree",
-  "63017a5a1c6eb4e8": "Offline",
   "55393098bd856131": ["Próxima reconexão às ", ["time"]],
   "25182e5ca205e3b4": "Reconectar agora",
   "d485924edc843cf7": "Não foi possível começar sem projeto",
@@ -13265,6 +13265,11 @@
   "76e9afff0ee7238b": "Atualizando uso…",
   "ce252445ae0cc578": "Uso atualizado",
   "a271445be61b4592": "Filtrar ambientes do uso",
+  "186d4617ed17ffd3": [
+    "Os totais excluem provedores ativados que ainda não oferecem acompanhamento do histórico de uso: ",
+    ["providers"],
+    "."
+  ],
   "f1c45cccbcfd7a51": "Custo por hora",
   "68fe54fc4a6d82fb": "Tokens processados por hora",
   "49d64133cd934a93": "Custo por dia",
@@ -13283,6 +13288,8 @@
       }
     ]
   ],
+  "6cee9e42e3fb02f4": "Não rastreado",
+  "f8c8b1c5b771d847": "O acompanhamento do histórico de uso ainda não é compatível.",
   "0bc681fd24f62161": [
     [
       "n",

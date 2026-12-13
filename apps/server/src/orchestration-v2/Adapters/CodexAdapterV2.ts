@@ -145,7 +145,10 @@ import {
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
-import { mergeProviderInstanceEnvironment } from "@n1code/provider-core/server/instanceEnvironment";
+import {
+  AGENT_THREAD_ENV,
+  mergeProviderInstanceEnvironment,
+} from "@n1code/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@n1code/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
 import {
@@ -1799,11 +1802,11 @@ function codexThreadRuntimeParams(input: {
       ...(input.threadId === null
         ? {}
         : {
-            [`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`]: input.threadId,
+            [`shell_environment_policy.set.${AGENT_THREAD_ENV}`]: input.threadId,
             // Codex starts the user's stdio MCP servers per thread, outside the shell policy.
             ...Object.fromEntries(
               (input.stdioMcpServers ?? []).map((name) => [
-                `mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`,
+                `mcp_servers.${name}.env.${AGENT_THREAD_ENV}`,
                 input.threadId,
               ]),
             ),
@@ -1938,7 +1941,7 @@ function readCodexProtocolPath(value: unknown, ...path: ReadonlyArray<string>): 
 
 /** Codex sets this on every command it starts, to that command's item id. */
 const CODEX_COMMAND_ITEM_ENV = "CODEX_TOOL_CALL_ID";
-const CODEX_THREAD_ENV_CONFIG_KEY = `shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`;
+const CODEX_THREAD_ENV_CONFIG_KEY = `shell_environment_policy.set.${AGENT_THREAD_ENV}`;
 
 /**
  * One app-server serves every Codex thread on an instance, so each frame is routed to the

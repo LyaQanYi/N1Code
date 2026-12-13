@@ -1,5 +1,4 @@
 import {
-  trimUnescapedCliArgEdges,
   type ProviderInteractionMode,
   type RuntimeMode,
   type ServerProviderSkill,
@@ -7,13 +6,14 @@ import {
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
 } from "@n1code/contracts";
+import { parseLaunchArgs, type LaunchArgsResolution } from "@n1code/provider-core/launchArgs";
+import {
+  DEFAULT_MAX_NDJSON_RECORD_CHARS,
+  makeBoundedNdjsonFramer,
+  type NdjsonFramerOutput,
+} from "@n1code/provider-core/server/ndjsonFramer";
 import { COMPACT_SLASH_COMMAND } from "@n1code/provider-core/server/snapshotProbe";
 import { clampPercent, makeUsageLimits } from "@n1code/provider-core/server/usageLimits";
-import { tokenizeCliArgs } from "@n1code/shared/cliArgs";
-import {
-  MAX_TOOL_OUTPUT_IMAGES,
-  MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
-} from "@n1code/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -26,8 +26,7 @@ export const QODER_SDK_VERSION = "1.0.61";
 export const QODER_DAEMON_ENV_VAR = "QODER_AGENT_SDK_DAEMON";
 export const QODER_DAEMON_CAPABILITIES = ["multi_session_v2", "daemon_queries_v1"] as const;
 
-export const MAX_QODER_RECORD_CHARS =
-  2 * MAX_TOOL_OUTPUT_IMAGES * MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH + 8 * 1024 * 1024;
+export const MAX_QODER_RECORD_CHARS = DEFAULT_MAX_NDJSON_RECORD_CHARS;
 
 export type QoderRecord = Record<string, unknown>;
 
@@ -86,43 +85,13 @@ export function parseQoderJsonRecord(line: string): QoderRecord | undefined {
   }
 }
 
-export interface NdjsonFramerOutput {
-  readonly lines: ReadonlyArray<string>;
-  readonly droppedLengths: ReadonlyArray<number>;
-}
+export type { NdjsonFramerOutput };
 
 /** LF-delimited NDJSON framer with trailing CR stripping and oversized record dropping. */
 export function makeNdjsonFramer(
   maxRecordChars: number = MAX_QODER_RECORD_CHARS,
 ): (chunk: string) => NdjsonFramerOutput {
-  let buffer = "";
-  let dropping = false;
-  return (chunk: string) => {
-    const lines: string[] = [];
-    const droppedLengths: number[] = [];
-    let start = 0;
-    while (start < chunk.length) {
-      const newline = chunk.indexOf("\n", start);
-      const end = newline < 0 ? chunk.length : newline;
-      if (!dropping) {
-        if (buffer.length + end - start > maxRecordChars) {
-          droppedLengths.push(buffer.length + end - start);
-          buffer = "";
-          dropping = true;
-        } else {
-          buffer += chunk.slice(start, end);
-        }
-      }
-      if (newline < 0) break;
-      if (!dropping && buffer.length > 0) {
-        lines.push(buffer.endsWith("\r") ? buffer.slice(0, -1) : buffer);
-      }
-      buffer = "";
-      dropping = false;
-      start = newline + 1;
-    }
-    return { lines, droppedLengths };
-  };
+  return makeBoundedNdjsonFramer(maxRecordChars);
 }
 
 // ── Permission mode & RuntimeMode bidirectional mapping ───────────────────────
@@ -327,76 +296,17 @@ const QODER_ARGUMENTS_WITHOUT_VALUES = new Set([
   "--strict-mcp-config",
 ]);
 
-export type QoderLaunchArgsResolution =
-  | { readonly ok: true; readonly args: ReadonlyArray<string> }
-  | { readonly ok: false; readonly message: string };
-
-function reservedQoderArgument(arg: string): string | undefined {
-  for (const reserved of RESERVED_QODER_LAUNCH_ARGUMENTS) {
-    if (arg === reserved || (reserved.startsWith("--") && arg.startsWith(`${reserved}=`))) {
-      return reserved;
-    }
-  }
-  return undefined;
-}
+export type QoderLaunchArgsResolution = LaunchArgsResolution;
 
 export function resolveQoderLaunchArgs(launchArgs: string): QoderLaunchArgsResolution {
-  const args = tokenizeCliArgs(trimUnescapedCliArgEdges(launchArgs));
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    if (arg === undefined) continue;
-    const reserved = reservedQoderArgument(arg);
-    if (reserved !== undefined) {
-      return {
-        ok: false,
-        message: `Qoder launch argument '${reserved}' is controlled by N1 Code and cannot be overridden.`,
-      };
-    }
-    if (arg === "--") {
-      return {
-        ok: false,
-        message: "Qoder launch arguments cannot include positional prompts.",
-      };
-    }
-    const equalsIndex = arg.indexOf("=");
-    if (equalsIndex > 0 && arg.startsWith("--")) {
-      const flag = arg.slice(0, equalsIndex);
-      if (reservedQoderArgument(flag) !== undefined) {
-        return {
-          ok: false,
-          message: `Qoder launch argument '${flag}' is controlled by N1 Code and cannot be overridden.`,
-        };
-      }
-      continue;
-    }
-    if (QODER_ARGUMENTS_WITH_VALUES.has(arg)) {
-      if (args[index + 1] === undefined) {
-        return { ok: false, message: `Qoder launch argument '${arg}' requires a value.` };
-      }
-      index += 1;
-      continue;
-    }
-    if (QODER_ARGUMENTS_WITHOUT_VALUES.has(arg)) {
-      continue;
-    }
-    if (arg.startsWith("--")) {
-      if (args[index + 1] !== undefined && !args[index + 1]!.startsWith("-")) {
-        index += 1;
-      }
-      continue;
-    }
-    if (arg.startsWith("-")) {
-      return {
-        ok: false,
-        message: `Qoder launch argument '${arg}' is not supported by N1 Code.`,
-      };
-    }
-    return {
-      ok: false,
-      message: `Qoder launch arguments cannot include positional prompt '${arg}'.`,
-    };
-  }
-  return { ok: true, args };
+  return parseLaunchArgs(launchArgs, {
+    providerLabel: "Qoder",
+    reservedFlags: RESERVED_QODER_LAUNCH_ARGUMENTS,
+    mode: "strict",
+    flagsWithValues: QODER_ARGUMENTS_WITH_VALUES,
+    flagsWithoutValues: QODER_ARGUMENTS_WITHOUT_VALUES,
+    positionalLabel: { singular: "prompt", plural: "prompts" },
+  });
 }
 
 export interface QoderSessionWorkerArgsOptions {

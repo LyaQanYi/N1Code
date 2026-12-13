@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
-import type { RuntimeMode } from "@n1code/contracts";
+import type { ProviderApprovalOption, RuntimeMode } from "@n1code/contracts";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -314,6 +314,34 @@ export function acpPermissionDisposition(
     kind: request.toolCall.kind,
     changedPaths: acpChangedPathsOfToolCall(request.toolCall),
   });
+}
+
+/** Standard N1 Code approval options mapped from an ACP permission request's offered kinds. */
+export function acpStandardApprovalOptions(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): ReadonlyArray<ProviderApprovalOption> {
+  const has = (kind: EffectAcpSchema.PermissionOption["kind"]) =>
+    request.options.some((option) => option.kind === kind && option.optionId.trim().length > 0);
+  return [
+    ...(has("allow_once") ? [{ decision: "accept", label: "Allow once" } as const] : []),
+    ...(has("allow_always")
+      ? [{ decision: "acceptForSession", label: "Allow for session" } as const]
+      : []),
+    ...(has("reject_once") ? [{ decision: "decline", label: "Deny" } as const] : []),
+    { decision: "cancel", label: "Cancel" },
+  ];
+}
+
+/** Downgrades auto-allow to ask when the ACP permission request does not offer an `allow_once` option. */
+export function acpAllowOnceOrAskPermissionDisposition(
+  policy: AcpRuntimePolicy,
+  request: EffectAcpSchema.RequestPermissionRequest,
+): AcpPermissionDisposition {
+  const disposition = acpPermissionDisposition(policy, request);
+  const offersOnce = request.options.some(
+    (option) => option.kind === "allow_once" && option.optionId.trim().length > 0,
+  );
+  return disposition === "allow" && !offersOnce ? "ask" : disposition;
 }
 
 export function acpMcpToolApprovalElicitationDisposition(

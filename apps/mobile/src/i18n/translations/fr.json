@@ -889,6 +889,7 @@
   "3888f44327394866": "Orchestrate (repli en Solo)",
   "20ffac5fe7e8c896": "Orchestrate",
   "e64d207a5ad6d66a": "Solo",
+  "63017a5a1c6eb4e8": "Hors ligne",
   "17b7b8647d3576fa": "Orchestration",
   "cd3933c4d1740135": "Worktree",
   "9d05421baf6e6d4b": "Local",
@@ -920,7 +921,6 @@
   "cf7962a96a14d4ef": "Aucune branche disponible",
   "7d57a302bcf7ca5d": "Changement…",
   "b36c9a25b2565d47": "Extraite dans un autre worktree",
-  "63017a5a1c6eb4e8": "Hors ligne",
   "55393098bd856131": ["Prochaine reconnexion à ", ["time"]],
   "25182e5ca205e3b4": "Se reconnecter maintenant",
   "d485924edc843cf7": "Impossible de démarrer sans projet",
@@ -13318,6 +13318,11 @@
   "76e9afff0ee7238b": "Mise à jour de l’utilisation…",
   "ce252445ae0cc578": "Utilisation à jour",
   "a271445be61b4592": "Filtrer les environnements d’utilisation",
+  "186d4617ed17ffd3": [
+    "Les totaux excluent les fournisseurs activés dont l'historique d'utilisation n'est pas encore suivi : ",
+    ["providers"],
+    "."
+  ],
   "f1c45cccbcfd7a51": "Coût par heure",
   "68fe54fc4a6d82fb": "Tokens traités par heure",
   "49d64133cd934a93": "Coût par jour",
@@ -13336,6 +13341,8 @@
       }
     ]
   ],
+  "6cee9e42e3fb02f4": "Non suivi",
+  "f8c8b1c5b771d847": "Le suivi de l'historique d'utilisation n'est pas encore pris en charge.",
   "0bc681fd24f62161": [
     [
       "n",

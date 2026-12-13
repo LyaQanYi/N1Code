@@ -3,9 +3,8 @@ import {
   CustomModelSetting,
   makeBinaryPathSetting,
   makeProviderSettingsSchema,
-  trimUnescapedCliArgEdges,
 } from "@n1code/contracts";
-import { tokenizeCliArgs } from "@n1code/shared/cliArgs";
+import { parseLaunchArgs, type LaunchArgsResolution } from "@n1code/provider-core/launchArgs";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -73,28 +72,11 @@ const RESERVED_STEP_RPC_FLAGS = new Set([
   "-C",
 ]);
 
-export type StepLaunchArgsResolution =
-  | { readonly ok: true; readonly args: ReadonlyArray<string> }
-  | { readonly ok: false; readonly message: string };
+export type StepLaunchArgsResolution = LaunchArgsResolution;
 
 export function resolveStepLaunchArgs(launchArgs: string): StepLaunchArgsResolution {
-  const trimmed = trimUnescapedCliArgEdges(launchArgs);
-  if (trimmed.length === 0) return { ok: true, args: [] };
-  const args = tokenizeCliArgs(trimmed);
-  for (const arg of args) {
-    if (arg === "--") {
-      return {
-        ok: false,
-        message: "Step Code launch arguments cannot include positional arguments.",
-      };
-    }
-    const flag = arg.includes("=") ? arg.slice(0, arg.indexOf("=")) : arg;
-    if (RESERVED_STEP_RPC_FLAGS.has(flag)) {
-      return {
-        ok: false,
-        message: `Step Code launch argument '${flag}' is controlled by N1 Code and cannot be overridden.`,
-      };
-    }
-  }
-  return { ok: true, args };
+  return parseLaunchArgs(launchArgs, {
+    providerLabel: "Step Code",
+    reservedFlags: RESERVED_STEP_RPC_FLAGS,
+  });
 }

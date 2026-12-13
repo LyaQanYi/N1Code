@@ -22371,6 +22371,11 @@
   "748868c96e771b99": "Wybierz środowisko, aby zobaczyć limity.",
   "9f69134e21a5865e": "Wybierz środowisko, aby zobaczyć użycie.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
+  "186d4617ed17ffd3": [
+    "Sumy nie uwzględniają włączonych dostawców bez obsługi historii użycia: ",
+    ["providers"],
+    "."
+  ],
   "fb8d1b27c581abb5": [
     [
       "count",
@@ -22402,6 +22407,8 @@
     ]
   ],
   "537e46319d96bb6d": [["share"], " tokenów · ", ["cost"]],
+  "6cee9e42e3fb02f4": "Nieśledzone",
+  "f8c8b1c5b771d847": "Śledzenie historii użycia nie jest jeszcze obsługiwane.",
   "68fe54fc4a6d82fb": "Godzinowo przetworzone tokeny",
   "f1c45cccbcfd7a51": "Koszt godzinowy",
   "0c581a229e4b9f18": "Dziennie przetworzone tokeny",

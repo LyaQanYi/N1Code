@@ -5,7 +5,7 @@ import {
 } from "@n1code/contracts";
 import type * as AcpSessionRuntime from "@n1code/provider-acp/server/AcpSessionRuntime";
 import * as ProviderAuthFlow from "@n1code/provider-core/server/providerAuthFlow";
-import { signalProcessGroup } from "@n1code/provider-core/server/processGroup";
+import { terminateChildProcessGroup } from "@n1code/provider-core/server/processGroup";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import { resolveSpawnCommand } from "@n1code/shared/shell";
 import * as EffectAcpErrors from "effect-acp/errors";
@@ -303,16 +303,12 @@ export const runCodebuddySdkLogout = Effect.fn("CodebuddyAuth.runSdkLogout")(fun
       );
 
       yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          if (exited) return;
-          try {
-            if (platform === "win32") {
-              process.kill(Number(child.pid), "SIGTERM");
-            } else {
-              signalProcessGroup(Number(child.pid), "SIGTERM");
-            }
-          } catch {}
-        }),
+        terminateChildProcessGroup({
+          pid: Number(child.pid),
+          hasExited: () => exited,
+          platform,
+          spawner,
+        }).pipe(Effect.uninterruptible, Effect.ignore),
       );
 
       const outgoing = yield* Queue.unbounded<Uint8Array, Cause.Done>();

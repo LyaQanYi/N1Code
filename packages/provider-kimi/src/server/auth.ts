@@ -36,8 +36,8 @@ import {
 } from "../settings.ts";
 import { resolveKimiLaunchArgs } from "./protocol.ts";
 import {
+  KimiServerError,
   makeKimiServerClient,
-  type KimiServerError,
   type KimiServerTimeoutError,
 } from "./serverClient.ts";
 
@@ -231,15 +231,23 @@ const logoutKimiViaServer = Effect.fn("KimiAuth.logoutViaServer")(function* (inp
 }) {
   const serverUrl = resolveKimiServerUrl(input.settings);
   const serverToken = resolveKimiServerToken(input.settings);
-  const resolvedLaunchArgs = resolveKimiLaunchArgs(input.settings.launchArgs);
-  const launchArgs = resolvedLaunchArgs.ok ? resolvedLaunchArgs.args : [];
+  const resolvedLaunchArgs =
+    serverUrl === undefined
+      ? resolveKimiLaunchArgs(input.settings.launchArgs)
+      : ({ ok: true, args: [] } as const);
+  if (!resolvedLaunchArgs.ok) {
+    return yield* new KimiServerError({
+      operation: "launch",
+      detail: resolvedLaunchArgs.message,
+    });
+  }
 
   const client = yield* makeKimiServerClient({
     ...(serverUrl !== undefined ? { serverUrl, serverToken } : {}),
     binaryPath: resolveKimiBinaryPath(input.settings),
     env: input.environment,
     cwd: input.cwd,
-    launchArgs,
+    launchArgs: resolvedLaunchArgs.args,
     startupTimeoutMs: input.timeoutMs,
     requestTimeoutMs: input.timeoutMs,
   });

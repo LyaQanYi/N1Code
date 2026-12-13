@@ -6,13 +6,10 @@ import {
   type ProviderInstanceId,
 } from "@n1code/contracts";
 import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
-import { signalProcessGroup } from "@n1code/provider-core/server/processGroup";
+import { terminateChildProcessGroup } from "@n1code/provider-core/server/processGroup";
 import * as ProviderAuthFlow from "@n1code/provider-core/server/providerAuthFlow";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import { resolveSpawnCommand } from "@n1code/shared/shell";
-import { windowsSystem32Path } from "@n1code/shared/windowsSystem";
-import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -35,8 +32,6 @@ import {
   type QoderSettings,
 } from "../settings.ts";
 
-const TERMINATION_GRACE = Duration.seconds(1);
-const TERMINATION_POLL_INTERVAL = Duration.millis(20);
 const MAX_BUFFER_CHARS = 32_768;
 
 const decodeSignInUrl = Schema.decodeUnknownOption(SignInUrl);
@@ -135,22 +130,6 @@ export function resolveQoderCredentialFilePath(input: {
   return input.pathService.join(configDir, ".auth", fileName);
 }
 
-const terminateProcessGroup = Effect.fn("QoderAuth.terminateProcessGroup")(function* (
-  killGroup: (signal: NodeJS.Signals) => boolean,
-  hasExited: () => boolean,
-  groupGone: () => boolean,
-) {
-  if (hasExited()) return;
-  if (!killGroup("SIGTERM")) return;
-  yield* Effect.sleep(TERMINATION_POLL_INTERVAL).pipe(
-    Effect.repeat({ until: groupGone }),
-    Effect.timeoutOption(TERMINATION_GRACE),
-    Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
-  );
-  if (hasExited()) return;
-  killGroup("SIGKILL");
-});
-
 export interface QoderAuthOptions {
   readonly instanceId: ProviderInstanceId;
   readonly settings: QoderSettings;
@@ -239,58 +218,15 @@ export const makeQoderAuth = Effect.fn("makeQoderAuth")(function* (options: Qode
       );
 
     let childExited = false;
-    const killGroup = (signal: NodeJS.Signals): boolean => {
-      try {
-        if (platform === "win32") {
-          process.kill(Number(child.pid), signal);
-        } else {
-          signalProcessGroup(Number(child.pid), signal);
-        }
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    const hasExited = (): boolean => {
-      if (childExited) return true;
-      try {
-        if (platform === "win32") process.kill(Number(child.pid), 0);
-        else signalProcessGroup(Number(child.pid), 0);
-        return false;
-      } catch {
-        return true;
-      }
-    };
-    const groupGone = (): boolean => {
-      try {
-        signalProcessGroup(Number(child.pid), 0);
-        return false;
-      } catch (cause) {
-        return (cause as NodeJS.ErrnoException | undefined)?.code === "ESRCH";
-      }
-    };
-
-    const terminateWindowsTree = Effect.gen(function* () {
-      if (hasExited()) return;
-      const taskkill = yield* spawner.spawn(
-        ChildProcess.make(windowsSystem32Path(yield* HostProcess.Environment, "taskkill.exe"), [
-          "/PID",
-          String(child.pid),
-          "/T",
-          "/F",
-        ]),
-      );
-      yield* taskkill.exitCode;
-    }).pipe(Effect.scoped, Effect.ignore);
-
     const terminateChild = Effect.gen(function* () {
       if (childExited) return;
       yield* child.kill().pipe(Effect.ignore);
-      if (platform === "win32") {
-        yield* terminateWindowsTree;
-      } else {
-        yield* terminateProcessGroup(killGroup, hasExited, groupGone);
-      }
+      yield* terminateChildProcessGroup({
+        pid: Number(child.pid),
+        hasExited: () => childExited,
+        platform,
+        spawner,
+      });
     });
 
     yield* Scope.addFinalizer(scope, terminateChild.pipe(Effect.ignore, Effect.uninterruptible));

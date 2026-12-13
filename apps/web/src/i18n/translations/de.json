@@ -20883,6 +20883,11 @@
   "748868c96e771b99": "Wähle eine Umgebung, um Limits zu sehen.",
   "9f69134e21a5865e": "Wähle eine Umgebung, um die Nutzung zu sehen.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
+  "186d4617ed17ffd3": [
+    "Die Summen schließen aktivierte Anbieter ohne Verlaufsnutzungserfassung noch aus: ",
+    ["providers"],
+    "."
+  ],
   "fb8d1b27c581abb5": [
     [
       "count",
@@ -20910,6 +20915,8 @@
     ]
   ],
   "537e46319d96bb6d": [["share"], " der Tokens · ", ["cost"]],
+  "6cee9e42e3fb02f4": "Nicht erfasst",
+  "f8c8b1c5b771d847": "Die Erfassung des Nutzungsverlaufs wird noch nicht unterstützt.",
   "68fe54fc4a6d82fb": "Verarbeitete Tokens pro Stunde",
   "f1c45cccbcfd7a51": "Kosten pro Stunde",
   "0c581a229e4b9f18": "Verarbeitete Tokens pro Tag",

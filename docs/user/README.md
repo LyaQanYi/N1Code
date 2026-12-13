@@ -32,7 +32,7 @@ N1 Code is a local-first, zero-telemetry open-source control plane for coding ag
 
 1. **Install N1 Code** on the machine where your agents will run ([Install N1 Code](./install.md)).
 2. **Set up at least one agent** via the [Welcome page](./welcome-page.md) or **Settings → Providers** (for example, `claude auth login` or `codex login`).
-3. **Open or clone a project** and start a thread ([Working with threads](./thread-sidebar.md)).
+3. **Open or clone a project** and start a thread ([Working with threads](./thread-sidebar.md)), or try a parallel multi-agent run ([Parallel orchestration quickstart](./orchestration-quickstart.md)).
 4. **Optional — connect another device**: Run `n1 up --lan` or `n1 serve --tailscale-serve` on the host ([Remote access](./remote-access.md)).
 
 ---
@@ -43,6 +43,7 @@ N1 Code is a local-first, zero-telemetry open-source control plane for coding ag
 
 - [Install N1 Code](./install.md) — Desktop app, `n1` CLI (`@n1-code/cli` npm package), source builds, WSL, and provider setup.
 - [Welcome page](./welcome-page.md) — First-run setup and importing existing Claude, Codex, and Pi sessions.
+- [Parallel orchestration quickstart](./orchestration-quickstart.md) — End-to-end walkthrough of choosing a Lead, delegating into worktrees, inspecting diffs, merging selectively, and resuming.
 - [FAQ](./faq.md) — Common questions on subscriptions, privacy, pure-local mode, and troubleshooting.
 - [Threads from older versions](./thread-migration.md) — V1 → V2 database migration and recovery backups.
 

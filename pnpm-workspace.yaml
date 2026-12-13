@@ -238,92 +238,178 @@ packageExtensions:
     peerDependencies:
       expo-image: "*"
 
+# All patches below are inherited from upstream T3 Code (pingdotgg/t3code), pinned in `overrides`,
+# and re-evaluated on each upstream sync (docs/operations/fork-sync.md). Each entry records its
+# purpose, upstream tracking context, and removal condition.
 patchedDependencies:
   # Mobile's GB18030 TextDecoder polyfill imports these typings; their unused Node reference would
   # give the React Native program Node's globals.
+  # Upstream: T3 Code patch; drop once @exodus/bytes drops global Node type references from typings.
   "@exodus/bytes@1.15.1": patches/@exodus__bytes@1.15.1.patch
+  # Android: uses useWindowDimensions and resets gestures on resize, adds onTap bar toggle, and
+  # falls back to expo-image for formats RN's decoder rejects (e.g. SVG).
+  # Upstream: T3 Code patch (repo unmaintained at 0.2.2); drop when replaced in apps/mobile.
   react-native-image-viewing@0.2.2: patches/react-native-image-viewing@0.2.2.patch
+  # Classifies `$$` and `\[` math nodes with `math-display` for consistent display-math rendering.
+  # Upstream: T3 Code patch; drop once mdast-util-math aligns display classes with micromark-extension-llm-math.
   mdast-util-math@3.0.0: patches/mdast-util-math@3.0.0.patch
+  # Memoizes failed delimiter scans per document/tokenizer to prevent quadratic backtracking on
+  # unclosed math delimiters in LLM output, and exports `./dev/index.js`.
+  # Upstream: T3 Code patch; drop once micromark-extension-llm-math ships linear-time unclosed-delimiter scans.
   micromark-extension-llm-math@3.1.0: patches/micromark-extension-llm-math@3.1.0.patch
+  # Accounts for top header insets in viewport sizing, computes scroll layout lazily in getState(),
+  # and shares the ResizeObserver baseline so forced reads and observer callbacks agree.
+  # Upstream: T3 Code patch; drop once @legendapp/list ships inset-aware sizing and lazy getState().
   "@legendapp/list@3.9.0": patches/@legendapp__list@3.9.0.patch
+  # Recognizes single-line inline math inside GFM table cells so `|` in math does not split columns.
+  # Upstream: T3 Code patch; drop once micromark-extension-gfm-table skips inline math spans for `|`.
   micromark-extension-gfm-table@2.1.1: patches/micromark-extension-gfm-table@2.1.1.patch
+  # Caches normalized extension constructs per extensions array in a WeakMap to skip repeated setup.
+  # Upstream: T3 Code patch; drop once micromark caches normalized constructs across parse() calls.
   micromark@4.0.2: patches/micromark@4.0.2.patch
+  # Replaces unist-util-visit with a direct walk in collectDefinitions to cut HAST setup overhead.
+  # Upstream: T3 Code patch; drop once mdast-util-to-hast optimizes definition collection upstream.
   mdast-util-to-hast@13.2.1: patches/mdast-util-to-hast@13.2.1.patch
+  # Android: adds Bluetooth/USB microphone input-route identity & activation and aligns pause() signature.
+  # Upstream: T3 Code patch; drop once expo-audio ships Android recording route selection and pause parity.
   expo-audio@58.0.12: patches/expo-audio@58.0.12.patch
+  # Preserves native play/pause intent across buffering and seeking on iOS and Android.
+  # Upstream: T3 Code patch; drop once expo-video preserves native play intent while buffering.
   expo-video@58.0.14: patches/expo-video@58.0.14.patch
+  # Android listens to lifted network-block callbacks; iOS publishes only the first NWPath update safely.
+  # Upstream: T3 Code patch; drop once expo-network fixes Android unblocked callbacks and iOS NWPath races.
   expo-network@58.0.5: patches/expo-network@58.0.5.patch
+  # iOS: follows UIKit controller containment instead of responder chain so modal back dismisses the modal.
+  # Upstream: T3 Code patch (dormant in N1 pure-local builds); drop when fixed upstream or Clerk is removed.
   "@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch
+  # Rewrites vitest lifecycle imports to vite-plus/test so Alchemy tests share Vite+'s runner instance.
+  # Upstream: T3 Code patch (dormant infra/* only); drop once @alchemy.run/test supports vite-plus/test or infra/* is retired.
   "@alchemy.run/test@2.0.0-beta.85": patches/@alchemy.run__test@2.0.0-beta.85.patch
+  # Rewrites vitest imports/re-exports to vite-plus/test (paired with packageExtensions and vitest override).
+  # Upstream: T3 Code patch; drop once @effect/vitest natively targets vite-plus/test.
   "@effect/vitest@4.2.0": patches/@effect__vitest@4.2.0.patch
+  # Android delivers share intents via ComponentActivity during delayed startup and keeps blank DISPLAY_NAME null;
+  # iOS avoids shared PBX file references rejected by Xcode 27.2.
+  # Upstream: T3 Code patch; drop once expo-sharing ships Android startup-intent, null-name, and Xcode 27.2 fixes.
   expo-sharing@58.0.23: patches/expo-sharing@58.0.23.patch
+  # iOS dismisses ended Lock Screen Live Activities and exposes WidgetKit presentation/Liquid Glass metadata;
+  # adds Android peek-widget support.
+  # Upstream: T3 Code patch; drop once expo-widgets ships ended-activity dismissal and presentation APIs.
   expo-widgets@58.0.29: patches/expo-widgets@58.0.29.patch
   # Android: an RNHostView without a scrolling descendant (an app bar's buttons) is no longer the
   # scroll target a Material bottom sheet picks, so sheet content can sit below its header.
+  # Upstream: T3 Code patch; drop once @expo/ui fixes Material bottom-sheet nested-scroll targeting.
   "@expo/ui@58.0.29": patches/@expo__ui@58.0.29.patch
+  # Adds non-blocking async rescan/search/grep methods and skips per-item score FFI calls past 200 results.
+  # Upstream: T3 Code patch; drop once @ff-labs/fff-node ships async search APIs and batched scoring.
   "@ff-labs/fff-node@0.11.0": patches/@ff-labs__fff-node@0.11.0.patch
   # Exports the dependency-light subpaths mobile and the web diff parser import, re-measures
   # editor carets when the code font changes, stops the find bar reclaiming focus from the file,
   # and keeps drag selections intact across virtualized scroll renders.
+  # Upstream: T3 Code patch; drop once @pierre/diffs ships these subpath exports and editor fixes in stable.
   "@pierre/diffs@1.7.0-beta.4": patches/@pierre__diffs@1.7.0-beta.4.patch
+  # iOS: guards unmounted event emitters, flushes deferred menu updates before UIKit snapshots self.menu,
+  # and fires open callbacks only once presentation actually starts.
+  # Upstream: T3 Code patch; drop once @react-native-menu/menu ships these iOS lifecycle fixes.
   "@react-native-menu/menu@2.0.0": patches/@react-native-menu__menu@2.0.0.patch
+  # Surfaces UIKit transition-completion callbacks across routes (including modal dismissals) and adds
+  # presentationEnvelope / ScreenStackHeaderCenterView support.
+  # Upstream: T3 Code patch; drop once @react-navigation/native-stack supports modal-dismissal callbacks and centered headers.
   "@react-navigation/native-stack@7.21.0": patches/@react-navigation%2Fnative-stack@7.21.0.patch
+  # Removes optional usocket dependency (paired with `"dbus-next>usocket": "-"`) since Node connects to
+  # Unix path/abstract sockets natively without fd passing.
+  # Upstream: T3 Code patch; drop once dbus-next removes usocket or is replaced.
   dbus-next@0.10.2: patches/dbus-next@0.10.2.patch
+  # Windows: strips Node watch-mode IPC env from ConPTY workers and lowers post-exit drain timeout from 1000ms to ~20ms.
+  # Upstream: T3 Code patch; drop once node-pty fixes watch-mode IPC interference and ConPTY exit delay.
   node-pty@1.2.0-beta.15: patches/node-pty@1.2.0-beta.15.patch
+  # iOS rejects vertical trackpad scroll before horizontal pan cancels UIScrollView; ReanimatedSwipeable
+  # lets full-swipe dismissal animations complete without snapping back.
+  # Upstream: T3 Code patch; drop once react-native-gesture-handler ships trackpad filtering and full-swipe commit fixes.
   react-native-gesture-handler@3.5.0: patches/react-native-gesture-handler@3.5.0.patch
   # Screens v5 stack, split and tab screens leave at once, like legacy screens. Exiting animations
   # inside one otherwise hold its removal for a later mount, after its stack has moved on.
+  # Upstream: T3 Code patch; drop once react-native-reanimated recognizes Screens v5 component names.
   react-native-reanimated@4.8.0: patches/react-native-reanimated@4.8.0.patch
   # iOS: the frame queue's display link stays running through a few idle frames, so mappers fed by
   # scroll events no longer toggle it every vsync and halve ProMotion scrolling to 30 Hz.
+  # Upstream: T3 Code patch; drop once react-native-worklets keeps the iOS display link warm across idle scroll frames.
   react-native-worklets@0.14.0: patches/react-native-worklets@0.14.0.patch
+  # Android syncs initial keyboard state on recreated activities; iOS treats iPadOS floating/minimized
+  # keyboards as hidden and fixes KeyboardChatScrollView insets.
+  # Upstream: T3 Code patch; drop once react-native-keyboard-controller ships activity-recreation and iPadOS fixes.
   react-native-keyboard-controller@1.23.0: patches/react-native-keyboard-controller@1.23.0.patch
   # Android: a nested WebView hands a vertical drag to its scrolling parent at the page's edge.
+  # Upstream: T3 Code patch; drop once react-native-webview yields vertical edge drags to nested parents on Android.
   react-native-webview@14.0.1: patches/react-native-webview@14.0.1.patch
   # Android: a Compose host that requests layout in a mount (a new screen's app bar) is laid out
   # before that frame is drawn, instead of a frame later.
+  # Upstream: T3 Code patch; drop once expo-modules-core flushes Compose mount layout within the same frame.
   expo-modules-core@58.1.0: patches/expo-modules-core@58.1.0.patch
   # Observe the owned host exit independently of descendants retaining its stdio.
+  # Upstream: T3 Code patch; drop once @muse-code/sdk observes process exit instead of stdio close.
   "@muse-code/sdk@1.4.6": patches/@muse-code__sdk@1.4.6.patch
+  # Reads NSIS uninstaller stub directly on Linux without Wine (matching macOS) plus NSIS single-instance/install fixes.
+  # Upstream: T3 Code patch; drop once app-builder-lib supports Wine-less Linux NSIS uninstaller extraction.
   app-builder-lib@26.16.1: patches/app-builder-lib@26.16.1.patch
   # The spawner takes an injected spawn function (and uses it for taskkill) so Windows launches
   # can run on worker threads: apps/server/src/process/SpawnWorker.ts.
+  # Upstream: T3 Code patch; drop once @effect/platform-node-shared supports an injected spawn function.
   "@effect/platform-node-shared@4.2.0": patches/@effect__platform-node-shared@4.2.0.patch
   # Electron net requests never emit "socket", so upstream's idle timeout never fires and a
   # stalled update download hangs forever.
+  # Upstream: T3 Code patch (auto-updater disabled in N1 pure-local builds); drop when fixed upstream or electron-updater is removed.
   electron-updater@6.8.9: patches/electron-updater@6.8.9.patch
   # Preserve resume for runs saved before 1.5.4. Report startup phases and keep background
   # shells alive for the host. Refresh model lists on a miss and clone marketplace caches sparsely.
+  # Upstream: T3 Code patch; drop once @cursor/sdk ships these resume, background-shell, and sparse-clone fixes.
   "@cursor/sdk@1.5.5": patches/@cursor__sdk@1.5.5.patch
   # A failed Artifacts.cached effect hangs every later caller: https://github.com/alchemy-run/alchemy/issues/2981
+  # Upstream: T3 Code patch (dormant infra/* only); drop once alchemy#2981 is fixed or infra/* is retired.
   alchemy@2.0.0-beta.85: patches/alchemy@2.0.0-beta.85.patch
   # Android: a marker orient other than "auto" or a number (auto-start-reverse) no longer throws.
+  # Upstream: T3 Code patch; drop once react-native-svg handles auto-start-reverse and invalid orient values on Android.
   react-native-svg@15.16.1: patches/react-native-svg@15.16.1.patch
-  # Android: double-tap zoom no longer cancels itself, and taps near a link open it.
+  # Android: double-tap zoom no longer cancels itself, taps near a link open it, and LruByteCache pins visible pages.
+  # Upstream: T3 Code patch; drop once react-native-pdf-jsi publishes an Android-buildable release with these fixes.
   react-native-pdf-jsi@6.1.0: patches/react-native-pdf-jsi@6.1.0.patch
   # The MCP Events extension (SEP-3415) on effect/ai, until Effect ships it.
+  # Upstream: T3 Code patch; drop once effect ships MCP Events (SEP-3415) natively.
   effect@4.2.0: patches/effect@4.2.0.patch
   # A browser test's first tester socket can close before opening on a busy runner; the
   # reconnect then opens but the tester keeps waiting on the dead attempt and fails after 60s.
   # https://github.com/vitest-dev/vitest/issues/10166
+  # Upstream: T3 Code patch; drop once vitest#10166 ships in Vite+'s bundled @vitest/browser.
   "@vitest/browser@5.1.1": patches/@vitest__browser@5.1.1.patch
   # Hermes cannot parse the computed import for optional external codecs. Built-in ZIP codecs still work.
+  # Upstream: T3 Code patch; drop once @zip.js/zip.js avoids computed import() in Hermes builds.
   "@zip.js/zip.js@2.25.0": patches/@zip.js__zip.js@2.25.0.patch
   # Android: a color cache hit no longer deletes and re-adds its entry, which stalled renders of
   # SVG icons on Hermes.
+  # Upstream: T3 Code patch; drop once @react-native/normalize-colors avoids churn on color cache hits.
   "@react-native/normalize-colors@0.88.1": patches/@react-native__normalize-colors@0.88.1.patch
   # knip --cache: plugins reading one config file overwrote each other's cached result, so warm
   # runs reported setup files and their packages unused, and a cached config ignored edits to
   # the files it imports. Config files are now loaded on every run. The cache also re-added each
   # package import on every warm run and grew without bound.
+  # Upstream: T3 Code patch; drop once knip fixes multi-plugin config caching and unbounded cache growth.
   knip@6.34.0: patches/knip@6.34.0.patch
   # The v2 SSE reader rescanned its whole buffer on every chunk, so one large OpenCode event
   # (tens of MB) blocked the server's event loop for seconds; it now scans only new text.
+  # Upstream: T3 Code patch; drop once @opencode-ai/sdk ships incremental SSE chunk scanning.
   "@opencode-ai/sdk@1.15.13": patches/@opencode-ai__sdk@1.15.13.patch
   # Dev mode outputs ESM for HMR, which leaves `import.meta.env` unstripped and crashes Hermes.
+  # Upstream: T3 Code patch; drop once nitro-ui-bundler strips import.meta.env for Hermes dev bundles.
   nitro-ui-bundler@0.3.0: patches/nitro-ui-bundler@0.3.0.patch
   # clerk-ios needs iOS 17, and the generated app package must not declare a lower floor than its modules.
+  # Upstream: T3 Code patch; drop once nitro-ui-cli propagates module iOS deployment floors to the app package.
   nitro-ui-cli@0.3.0: patches/nitro-ui-cli@0.3.0.patch
+  # Adds Swift label-measurement caching, image decode-target/loader fixes, and native list optimizations for mobile-nitro.
+  # Upstream: T3 Code patch; drop once nitro-ui-renderer integrates these label, image, and list optimizations.
   nitro-ui-renderer@0.3.0: patches/nitro-ui-renderer@0.3.0.patch
+  # Customizes iOS 26 header/chevron-back styling, 25 pt template tab-bar icons, detail sidebar toggle,
+  # and Android split/stack/tabs chrome for mobile-nitro.
+  # Upstream: T3 Code patch; drop once nitro-ui-navigation supports these header, tab-icon, and sidebar APIs natively.
   nitro-ui-navigation@0.3.0: patches/nitro-ui-navigation@0.3.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is

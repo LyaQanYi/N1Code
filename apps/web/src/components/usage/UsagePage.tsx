@@ -98,6 +98,7 @@ import {
   type UsageMetric,
 } from "./usageShortcuts";
 import {
+  enabledUnsupportedUsageProviders,
   PROVIDER_ORDER,
   PROVIDER_PRESENTATION,
   providersWithUsage,
@@ -680,6 +681,12 @@ function UsageOverview({
     0,
   );
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
+  const unsupportedProviders = enabledUnsupportedUsageProviders(
+    selectedEnvironments.map((environment) => environment.summary),
+  );
+  const unsupportedProviderNames = unsupportedProviders
+    .map((provider) => provider.displayName)
+    .join(", ");
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
@@ -688,6 +695,14 @@ function UsageOverview({
           {message}
         </p>
       ))}
+      {unsupportedProviders.length > 0 ? (
+        <div className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+          <InfoIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          <p>
+            {gt`Totals exclude enabled providers without historical usage tracking yet: ${{ providers: unsupportedProviderNames }}.`}
+          </p>
+        </div>
+      ) : null}
       <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-5">
           <div className="flex flex-col gap-1">
@@ -811,6 +826,33 @@ function UsageOverview({
               </div>
             );
           })}
+
+          {unsupportedProviders.map((provider) => (
+            <div key={provider.driver} className="flex flex-col gap-1">
+              <dl className="flex items-baseline justify-between gap-4">
+                <dt className="flex min-w-0 items-center gap-2 text-sm text-foreground">
+                  <span
+                    aria-hidden
+                    className="size-2 shrink-0 rounded-full bg-muted-foreground/40"
+                  />
+                  <ProviderInstanceIcon
+                    driverKind={provider.driver}
+                    displayName={provider.displayName}
+                    iconClassName="size-4"
+                  />
+                  <span className="truncate">{provider.displayName}</span>
+                </dt>
+                <dd className="shrink-0 text-xs font-medium text-muted-foreground">
+                  {gt({
+                    context: "provider usage status when historical tracking is unavailable",
+                  })`Not tracked`}
+                </dd>
+              </dl>
+              <p className="text-xs text-muted-foreground">
+                {gt`Historical usage tracking is not yet supported.`}
+              </p>
+            </div>
+          ))}
         </div>
 
         <div className="flex min-w-0 flex-col gap-3">

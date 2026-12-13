@@ -60,6 +60,7 @@ import {
   MINIMAX_DEFAULT_MODEL,
   MINIMAX_NPM_PACKAGE_NAME,
   resolveMinimaxDataDir,
+  resolveMinimaxLaunchArgs,
   type MinimaxSettings,
 } from "../settings.ts";
 import {
@@ -68,7 +69,6 @@ import {
   MINIMAX_SUPPORTED_RUNTIME_MODES,
   makeMinimaxAcpRuntime,
   resolveMinimaxBinaryPath,
-  validateMinimaxLaunchArgs,
 } from "./acpSupport.ts";
 import { probeMinimaxUsageLimits, readMinimaxStoredOAuthCredential } from "./usageLimits.ts";
 
@@ -647,7 +647,7 @@ export const checkMinimaxProviderStatus = Effect.fn("MinimaxProviderStatus.check
     }
   }
 
-  const resolvedLaunchArgs = validateMinimaxLaunchArgs(settings.launchArgs);
+  const resolvedLaunchArgs = resolveMinimaxLaunchArgs(settings.launchArgs);
   if (!resolvedLaunchArgs.ok) {
     return buildServerProvider({
       driver: MINIMAX_DRIVER_KIND,

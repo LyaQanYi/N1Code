@@ -1,5 +1,7 @@
 import {
   defaultInstanceIdForDriver,
+  PROVIDER_DISPLAY_NAMES,
+  ProviderDriverKind,
   providerInstanceConfigEnabledFlag,
   type ProviderInstanceConfig,
   ProviderInstanceId,
@@ -7,6 +9,7 @@ import {
   type UsageAccessRequest,
   USAGE_CONTRACT_VERSION,
   type ServerSettings as ServerSettingsValue,
+  type UsageProviderCoverage,
   type UsageProviderKind,
   type UsageSource,
   type UsagePricing,
@@ -36,7 +39,11 @@ import { writeFileStringAtomically } from "@n1code/shared/atomicWrite";
 import { formatMalformedUsageWarning } from "@n1code/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
+import {
+  BUILT_IN_DRIVERS,
+  BUILT_IN_USAGE_DRIVERS,
+  type BuiltInUsageReadersEnv,
+} from "../provider/builtInDrivers.ts";
 import type { ProviderDriver } from "@n1code/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@n1code/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
@@ -111,6 +118,12 @@ const scanReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
   driver.usage?.kind === "scan" ? [{ driver, reader: driver.usage }] : [],
 );
 
+const usageDriverByKind = new Map(
+  BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
+    driver.usage === undefined ? [] : [[driver.driverKind, driver.usage.provider] as const],
+  ),
+);
+
 const providerRateModels = new Map(
   BUILT_IN_USAGE_DRIVERS.flatMap(({ usage }) =>
     usage?.rateModel === undefined ? [] : [[usage.provider, usage.rateModel] as const],
@@ -174,6 +187,66 @@ function grokInstanceEnabled(
     configEnabled !== false &&
     (instance.enabled === true || configEnabled === true)
   );
+}
+
+function hasEnabledDriverInstance(
+  driver: (typeof BUILT_IN_DRIVERS)[number],
+  settings: ServerSettingsValue,
+): boolean {
+  const defaultId = defaultInstanceIdForDriver(driver.driverKind);
+  let hasExplicitDefault = false;
+  for (const [id, instance] of Object.entries(settings.providerInstances)) {
+    if (instance.driver !== driver.driverKind) continue;
+    if (id === defaultId) hasExplicitDefault = true;
+    if (resolveProviderInstanceEnabled(instance)) return true;
+  }
+  if (driver.metadata.hasDefaultInstance !== false && !hasExplicitDefault) {
+    return resolveProviderInstanceEnabled({ driver: driver.driverKind });
+  }
+  return false;
+}
+
+function computeUsageProviderCoverage(settings: ServerSettingsValue): {
+  readonly supportedProviders: ReadonlyArray<UsageProviderCoverage>;
+  readonly unsupportedProviders: ReadonlyArray<UsageProviderCoverage>;
+} {
+  const supportedProviders: Array<UsageProviderCoverage> = [];
+  const unsupportedProviders: Array<UsageProviderCoverage> = [];
+
+  for (const driver of BUILT_IN_DRIVERS) {
+    const usageProvider = usageDriverByKind.get(driver.driverKind);
+    const enabled = hasEnabledDriverInstance(driver, settings);
+    if (usageProvider !== undefined) {
+      supportedProviders.push({
+        driver: driver.driverKind,
+        displayName: driver.metadata.displayName,
+        enabled,
+        usageProvider,
+      });
+    } else {
+      unsupportedProviders.push({
+        driver: driver.driverKind,
+        displayName: driver.metadata.displayName,
+        enabled,
+      });
+    }
+  }
+
+  const grokDriverKind = ProviderDriverKind.make("grok");
+  if (
+    Object.values(settings.providerInstances).some(
+      (instance) => instance.driver === grokDriverKind && grokInstanceEnabled(instance),
+    )
+  ) {
+    supportedProviders.push({
+      driver: grokDriverKind,
+      displayName: PROVIDER_DISPLAY_NAMES[grokDriverKind] ?? "Grok Build (legacy ACP)",
+      enabled: true,
+      usageProvider: "grok",
+    });
+  }
+
+  return { supportedProviders, unsupportedProviders };
 }
 
 function isLaterRead(a: CachedFile, b: CachedFile): boolean {
@@ -1687,6 +1760,7 @@ export const make = Effect.gen(function* () {
             return {
               summary: {
                 ...saved,
+                ...computeUsageProviderCoverage(settings),
                 sources: markedSources,
                 scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
               },
@@ -2278,6 +2352,7 @@ export const make = Effect.gen(function* () {
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
       accessRequests: pendingAccessRequests,
+      ...computeUsageProviderCoverage(settings),
     } satisfies UsageSummary;
 
     const isSettledSummary =

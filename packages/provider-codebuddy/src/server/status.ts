@@ -62,6 +62,7 @@ import {
   CODEBUDDY_DEFAULT_MODEL,
   CODEBUDDY_NPM_PACKAGE_NAME,
   resolveCodebuddyConfigDir,
+  resolveCodebuddyLaunchArgs,
   type CodebuddySettings,
 } from "../settings.ts";
 import {
@@ -70,7 +71,6 @@ import {
   CODEBUDDY_THOUGHT_LEVEL_CONFIG_ID,
   makeCodebuddyAcpRuntime,
   resolveCodebuddyLaunchTarget,
-  validateCodebuddyLaunchArgs,
   type CodebuddyLaunchTarget,
 } from "./acpSupport.ts";
 import { CODEBUDDY_GET_USER_INFO_EXT_METHOD } from "./auth.ts";
@@ -696,7 +696,7 @@ export const checkCodebuddyProviderStatus = Effect.fn("CodebuddyProviderStatus.c
     }
   }
 
-  const resolvedLaunchArgs = validateCodebuddyLaunchArgs(settings.launchArgs);
+  const resolvedLaunchArgs = resolveCodebuddyLaunchArgs(settings.launchArgs);
   if (!resolvedLaunchArgs.ok) {
     return buildServerProvider({
       driver: CODEBUDDY_DRIVER_KIND,

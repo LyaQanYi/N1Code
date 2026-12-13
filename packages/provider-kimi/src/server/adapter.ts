@@ -42,7 +42,10 @@ import {
   makeProviderRetryTurnItem,
 } from "@n1code/provider-core/server/failure";
 import * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
-import { mergeProviderInstanceEnvironment } from "@n1code/provider-core/server/instanceEnvironment";
+import {
+  AGENT_THREAD_ENV,
+  mergeProviderInstanceEnvironment,
+} from "@n1code/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@n1code/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
 import { t3OrchestrationSystemPrompt } from "@n1code/provider-core/server/orchestrationInstructions";
@@ -50,7 +53,10 @@ import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
 import * as ProviderAdapter from "@n1code/provider-core/server/ProviderAdapter";
 import type * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@n1code/provider-core/server/ProviderHost";
-import { buildRuntimeInstructions } from "@n1code/provider-core/server/runtimeInstructions";
+import {
+  buildRuntimeInstructions,
+  formatAppContextNotes,
+} from "@n1code/provider-core/server/runtimeInstructions";
 import { turnScopedSelectionTransition } from "@n1code/provider-core/server/selectionTransition";
 import { subagentThreadTitle } from "@n1code/provider-core/server/subagentProjection";
 import * as HostProcess from "@n1code/shared/HostProcess";
@@ -454,23 +460,6 @@ function parseIsoOrFallback(value: string | undefined, fallback: DateTime.Utc): 
   return Option.isSome(parsed) ? parsed.value : fallback;
 }
 
-function formatAppContextNotes(
-  appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"],
-  seenFingerprints: Map<string, string>,
-): string {
-  if (!appContext || appContext.length === 0) return "";
-  const fresh: Array<string> = [];
-  for (const entry of appContext) {
-    const fingerprint = `${entry.updatedAt ?? ""}:${entry.text}`;
-    if (seenFingerprints.get(entry.key) === fingerprint) continue;
-    seenFingerprints.set(entry.key, fingerprint);
-    if (entry.text.trim().length > 0) {
-      fresh.push(entry.text.trim());
-    }
-  }
-  return fresh.join("\n\n");
-}
-
 function mapKimiTaskStatus(task: KimiTask): OrchestrationV2Subagent["status"] {
   if (task.status === "running") {
     return "running";
@@ -571,7 +560,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
       const mcpSession = yield* mcpSessions.read(input.threadId);
       const baseEnv: NodeJS.ProcessEnv = {
         ...McpProviderSession.withAgentDeviceEnvironment(options.environment, mcpSession),
-        T3CODE_THREAD_ID: input.threadId,
+        [AGENT_THREAD_ENV]: input.threadId,
       };
       const rawHomeDir = resolveKimiHomeDir(options.settings, baseEnv);
       const expandedHomeDir =

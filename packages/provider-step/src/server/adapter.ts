@@ -42,7 +42,10 @@ import {
   makeProviderFailureTurnItem,
 } from "@n1code/provider-core/server/failure";
 import * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
-import { mergeProviderInstanceEnvironment } from "@n1code/provider-core/server/instanceEnvironment";
+import {
+  AGENT_THREAD_ENV,
+  mergeProviderInstanceEnvironment,
+} from "@n1code/provider-core/server/instanceEnvironment";
 import { mcpToolPresentation } from "@n1code/provider-core/server/mcpToolPresentation";
 import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
 import * as ProviderAdapter from "@n1code/provider-core/server/ProviderAdapter";
@@ -608,6 +611,7 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
 
     const env = mergeStepLaunchEnvironment(options.environment, {
       ...launchTarget.envOverrides,
+      [AGENT_THREAD_ENV]: openInput.threadId,
       STEPCODE_DISABLE_PI_SERVICES: "1",
       STEP_PERMISSION_PRESET: permissionConfig.preset,
       STEP_APPROVAL_MODE: permissionConfig.approvalMode,

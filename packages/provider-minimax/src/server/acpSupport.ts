@@ -5,7 +5,8 @@ import {
 } from "@n1code/contracts";
 import * as AcpSessionRuntime from "@n1code/provider-acp/server/AcpSessionRuntime";
 import {
-  acpPermissionDisposition,
+  acpAllowOnceOrAskPermissionDisposition,
+  acpStandardApprovalOptions,
   type AcpPermissionDisposition,
   type AcpRuntimePolicy,
 } from "@n1code/provider-acp/server/clientPolicy";
@@ -24,7 +25,6 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import {
   MINIMAX_DEFAULT_BINARY,
   resolveMinimaxLaunchArgs,
-  type MinimaxLaunchArgsResolution,
   type MinimaxSettings,
 } from "../settings.ts";
 
@@ -118,27 +118,14 @@ export const resolveMinimaxBinaryPath = Effect.fn("MinimaxAcpSupport.resolveBina
 export function minimaxApprovalOptions(
   request: EffectAcpSchema.RequestPermissionRequest,
 ): ReadonlyArray<ProviderApprovalOption> {
-  const has = (kind: EffectAcpSchema.PermissionOption["kind"]) =>
-    request.options.some((option) => option.kind === kind && option.optionId.trim().length > 0);
-  return [
-    ...(has("allow_once") ? [{ decision: "accept", label: "Allow once" } as const] : []),
-    ...(has("allow_always")
-      ? [{ decision: "acceptForSession", label: "Allow for session" } as const]
-      : []),
-    ...(has("reject_once") ? [{ decision: "decline", label: "Deny" } as const] : []),
-    { decision: "cancel", label: "Cancel" },
-  ];
+  return acpStandardApprovalOptions(request);
 }
 
 export function minimaxPermissionDisposition(
   policy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionDisposition {
-  const disposition = acpPermissionDisposition(policy, request);
-  const offersOnce = request.options.some(
-    (option) => option.kind === "allow_once" && option.optionId.trim().length > 0,
-  );
-  return disposition === "allow" && !offersOnce ? "ask" : disposition;
+  return acpAllowOnceOrAskPermissionDisposition(policy, request);
 }
 
 type MinimaxAcpRuntimeSettings = Pick<MinimaxSettings, "binaryPath" | "launchArgs">;
@@ -150,43 +137,6 @@ export interface MinimaxAcpRuntimeInput extends Omit<
   readonly settings: MinimaxAcpRuntimeSettings | null | undefined;
   readonly environment?: NodeJS.ProcessEnv;
   readonly homeDirectory?: string;
-}
-
-function hasUnclosedCliQuote(args: string): boolean {
-  let quote: "'" | '"' | undefined;
-  for (let index = 0; index < args.length; index += 1) {
-    const char = args[index];
-    if (quote !== undefined) {
-      if (char === quote) {
-        quote = undefined;
-      } else if (char === "\\" && quote === '"') {
-        const next = args[index + 1];
-        if (next !== undefined && ['"', "\\", "$", "`"].includes(next)) {
-          index += 1;
-        }
-      }
-      continue;
-    }
-    if (char === "'" || char === '"') {
-      quote = char;
-    } else if (char === "\\") {
-      const next = args[index + 1];
-      if (next !== undefined && /[\s'"]/u.test(next)) {
-        index += 1;
-      }
-    }
-  }
-  return quote !== undefined;
-}
-
-export function validateMinimaxLaunchArgs(launchArgs: string): MinimaxLaunchArgsResolution {
-  if (hasUnclosedCliQuote(launchArgs)) {
-    return {
-      ok: false,
-      message: "MiniMax Code launch arguments contain an unclosed quote.",
-    };
-  }
-  return resolveMinimaxLaunchArgs(launchArgs);
 }
 
 export const makeMinimaxAcpRuntime = Effect.fn("MinimaxAcpSupport.makeMinimaxAcpRuntime")(
@@ -203,7 +153,7 @@ export const makeMinimaxAcpRuntime = Effect.fn("MinimaxAcpSupport.makeMinimaxAcp
   > {
     const { settings, environment, homeDirectory, ...runtimeOptions } = input;
     const command = yield* resolveMinimaxBinaryPath(settings, environment, homeDirectory);
-    const resolvedLaunch = validateMinimaxLaunchArgs(settings?.launchArgs ?? "");
+    const resolvedLaunch = resolveMinimaxLaunchArgs(settings?.launchArgs ?? "");
     if (!resolvedLaunch.ok) {
       return yield* new EffectAcpErrors.AcpSpawnError({
         command,

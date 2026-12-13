@@ -6,7 +6,7 @@ Unlike upstream T3 Code, N1 Code does **not** deploy a hosted web app, cloud rel
 
 ## Automated on-demand release workflow (`n1-release.yml`)
 
-N1 Code ships its own manual-only GitHub Actions workflow at [`.github/workflows/n1-release.yml`](../../.github/workflows/n1-release.yml) running on standard GitHub-hosted runners (`macos-15`, `ubuntu-24.04`, `windows-latest`). Upstream's Blacksmith-based `release.yml` is intentionally left untouched (and auto-skipped on `LyaQanYi/N1Code`) to keep upstream merges conflict-free.
+N1 Code ships its own manual-only GitHub Actions workflow at [`.github/workflows/n1-release.yml`](../../.github/workflows/n1-release.yml) running on standard GitHub-hosted runners (`macos-26`, `ubuntu-24.04`, `ubuntu-24.04-arm`, `windows-latest`, `windows-11-arm`). Upstream's Blacksmith-based `release.yml` is intentionally left untouched (and auto-skipped on `LyaQanYi/N1Code`) to keep upstream merges conflict-free.
 
 ### Triggering a release (maintainer or agent)
 
@@ -37,7 +37,7 @@ N1 Code ships its own manual-only GitHub Actions workflow at [`.github/workflows
      -f prerelease=true
    ```
    - `prerelease=true` (default): marks the GitHub Release as a **Pre-release** (not `Latest`) and publishes npm under dist-tag `next`. Pass `-f prerelease=false` **only** when the maintainer explicitly requests a `latest` / stable release.
-   - `publish_github_release=true`: validates fork invariants, builds unsigned installers for **macOS ARM64** (`.dmg`, `.zip`), **Linux x64** (`.AppImage`, `.deb`), and **Windows x64** (NSIS `.exe`), generates `SHA256SUMS.txt`, and creates/updates GitHub Release `v<version>`. Requires no extra secrets (uses `GITHUB_TOKEN`).
+   - `publish_github_release=true`: validates fork invariants, builds unsigned desktop installers for **macOS ARM64** (`.dmg`, `.zip`), **Linux x64** (`.AppImage`, `.deb`), and **Windows x64** (NSIS `.exe`) plus standalone CLI archives (`darwin-arm64`, `linux-x64`, `linux-arm64`, `win32-x64`, `win32-arm64`), smoke-tests the CLI archives, generates `SHA256SUMS` / `SHA256SUMS.txt`, and creates/updates GitHub Release `v<version>`. Requires no extra secrets (uses `GITHUB_TOKEN`).
    - `publish_npm=true`: builds `@n1-code/cli`, stages a clean public package via `scripts/stage-n1-cli-npm.ts`, and runs `npm publish --access public --tag <next|latest>`. Configure **npm Trusted Publishing** for `LyaQanYi/N1Code` + `.github/workflows/n1-release.yml` on npmjs.org (recommended, uses OIDC `--provenance` with no static token), or add an `NPM_TOKEN` repository secret.
 5. Watch the run until completion:
    ```bash

@@ -206,6 +206,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
+import { AGENT_THREAD_ENV } from "@n1code/provider-core/server/instanceEnvironment";
 import { spawnAndCollect } from "@n1code/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@n1code/provider-core/server/processGroup";
 import {
@@ -1903,7 +1904,7 @@ export const layerQueryRunner: Layer.Layer<
                 CLAUDE_CODE_RESUME_REASON: "user_resume",
               }
             : {}),
-          [PortScanner.AGENT_THREAD_ENV]: input.threadId,
+          [AGENT_THREAD_ENV]: input.threadId,
           // Claude keys task lists by session, so /clear would start an empty one.
           CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
             sdkOptions.env ?? hostEnvironment,

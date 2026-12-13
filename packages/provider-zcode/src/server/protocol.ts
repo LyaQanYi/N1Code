@@ -12,14 +12,15 @@ import {
   type ServerProviderSlashCommand,
 } from "@n1code/contracts";
 import {
+  DEFAULT_MAX_NDJSON_RECORD_CHARS,
+  makeBoundedNdjsonFramer,
+  type NdjsonFramerOutput,
+} from "@n1code/provider-core/server/ndjsonFramer";
+import {
   COMPACT_SLASH_COMMAND,
   providerModelsFromSettings,
 } from "@n1code/provider-core/server/snapshotProbe";
 import { createModelCapabilities } from "@n1code/shared/model";
-import {
-  MAX_TOOL_OUTPUT_IMAGES,
-  MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
-} from "@n1code/shared/toolOutput";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
@@ -29,8 +30,7 @@ import {
   ZCODE_DEFAULT_THOUGHT_LEVELS,
 } from "../settings.ts";
 
-export const MAX_ZCODE_RECORD_CHARS =
-  2 * MAX_TOOL_OUTPUT_IMAGES * MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH + 8 * 1024 * 1024;
+export const MAX_ZCODE_RECORD_CHARS = DEFAULT_MAX_NDJSON_RECORD_CHARS;
 
 export type ZcodeRecord = Record<string, unknown>;
 
@@ -89,43 +89,13 @@ export function parseZcodeJsonRecord(line: string): ZcodeRecord | undefined {
   }
 }
 
-export interface NdjsonFramerOutput {
-  readonly lines: ReadonlyArray<string>;
-  readonly droppedLengths: ReadonlyArray<number>;
-}
+export type { NdjsonFramerOutput };
 
 /** LF-delimited NDJSON framer with trailing CR stripping and oversized record dropping. */
 export function makeNdjsonFramer(
   maxRecordChars: number = MAX_ZCODE_RECORD_CHARS,
 ): (chunk: string) => NdjsonFramerOutput {
-  let buffer = "";
-  let dropping = false;
-  return (chunk: string) => {
-    const lines: string[] = [];
-    const droppedLengths: number[] = [];
-    let start = 0;
-    while (start < chunk.length) {
-      const newline = chunk.indexOf("\n", start);
-      const end = newline < 0 ? chunk.length : newline;
-      if (!dropping) {
-        if (buffer.length + end - start > maxRecordChars) {
-          droppedLengths.push(buffer.length + end - start);
-          buffer = "";
-          dropping = true;
-        } else {
-          buffer += chunk.slice(start, end);
-        }
-      }
-      if (newline < 0) break;
-      if (!dropping && buffer.length > 0) {
-        lines.push(buffer.endsWith("\r") ? buffer.slice(0, -1) : buffer);
-      }
-      buffer = "";
-      dropping = false;
-      start = newline + 1;
-    }
-    return { lines, droppedLengths };
-  };
+  return makeBoundedNdjsonFramer(maxRecordChars);
 }
 
 export type ZcodeWireId = string | number;

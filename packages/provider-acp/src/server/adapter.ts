@@ -169,6 +169,7 @@ import {
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
 } from "@n1code/provider-core/server/subagentProjection";
+import { AGENT_THREAD_ENV } from "@n1code/provider-core/server/instanceEnvironment";
 import * as ProviderAdapter from "@n1code/provider-core/server/ProviderAdapter";
 
 export const ACP_PROTOCOL = "acp.ndjson-jsonrpc" as const;
@@ -1376,10 +1377,9 @@ export function acpMcpContext(
     ...(bridgeToolExposure === undefined ? {} : { bridgeToolExposure }),
     processEnvironment: {
       // The thread id every process the agent starts inherits, so a tool run
-      // from its shell can find its T3 thread. Claude and Codex sessions set
-      // the same variable (PortScanner.AGENT_THREAD_ENV; a string literal here
-      // because this package cannot reach apps/server).
-      T3CODE_THREAD_ID: session.threadId,
+      // from its shell can find its N1 thread. Claude and Codex sessions set
+      // the same variable from `@n1code/provider-core/server/instanceEnvironment`.
+      [AGENT_THREAD_ENV]: session.threadId,
       ...(exposeTerminalFallback
         ? {
             T3_ACP_MCP_ENDPOINT: session.endpoint,
@@ -13382,3 +13382,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
     ),
   });
 });
+
+export {
+  acpRequestPromptFailure,
+  makeAcpConfigModelSelectionApplier,
+  type AcpConfigModelSelectionOptions,
+} from "./flavorHelpers.ts";

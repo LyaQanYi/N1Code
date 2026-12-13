@@ -49,7 +49,12 @@ const EXCLUDED_DIRS = new Set([
   ".astro",
 ]);
 
-const EXCLUDED_FILES = new Set(["scripts/rebrand-n1.ts", "LICENSE", "pnpm-lock.yaml"]);
+const EXCLUDED_FILES = new Set([
+  "scripts/rebrand-n1.ts",
+  "scripts/rebrand-n1.test.ts",
+  "LICENSE",
+  "pnpm-lock.yaml",
+]);
 
 const ALLOWED_EXTENSIONS = new Set([
   ".ts",
@@ -65,6 +70,8 @@ const ALLOWED_EXTENSIONS = new Set([
   ".yml",
   ".md",
   ".sh",
+  ".astro",
+  ".ps1",
 ]);
 
 // Recorded replay transcript assertion in claude_local_bash_task matches the raw
@@ -334,7 +341,7 @@ const collectFiles = Effect.fn("rebrandN1.collectFiles")(function* (repoRoot: st
   return collected;
 });
 
-const rebrandN1 = Effect.fn("rebrandN1")(function* (input: {
+export const rebrandN1 = Effect.fn("rebrandN1")(function* (input: {
   readonly check: boolean;
   readonly cwd: Option.Option<string>;
 }) {

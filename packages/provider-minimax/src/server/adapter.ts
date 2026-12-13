@@ -6,7 +6,9 @@ import {
 import type * as AcpSessionRuntime from "@n1code/provider-acp/server/AcpSessionRuntime";
 import {
   AcpProviderCapabilitiesV2,
+  acpRequestPromptFailure,
   makeAcpAdapterV2,
+  makeAcpConfigModelSelectionApplier,
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
 } from "@n1code/provider-acp/server/adapter";
@@ -16,17 +18,14 @@ import {
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
 } from "@n1code/provider-core/server/adapterDriver";
-import { makeProviderFailure } from "@n1code/provider-core/server/failure";
 import type * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
 import { mergeProviderInstanceEnvironment } from "@n1code/provider-core/server/instanceEnvironment";
 import type * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
 import type * as ProviderHost from "@n1code/provider-core/server/ProviderHost";
 import * as HostProcess from "@n1code/shared/HostProcess";
-import { getModelSelectionStringOptionValue } from "@n1code/shared/model";
 import { resolveSelfInvocation, type SelfInvocation } from "@n1code/shared/nodeRuntime";
-import type * as EffectAcpSchema from "effect-acp/compat";
-import * as EffectAcpErrors from "effect-acp/errors";
+import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -48,7 +47,6 @@ import {
 
 export const MINIMAX_PROVIDER = ProviderDriverKind.make("minimax");
 const DEFAULT_MINIMAX_SETTINGS = Schema.decodeSync(MinimaxSettings)({});
-const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
 const MinimaxProviderCapabilitiesV2 = {
   ...AcpProviderCapabilitiesV2,
@@ -66,70 +64,12 @@ const MinimaxProviderCapabilitiesV2 = {
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
-function selectValues(
-  option: Extract<EffectAcpSchema.SessionConfigOption, { readonly type: "select" }>,
-): ReadonlyArray<string> {
-  return option.options.flatMap((entry) =>
-    "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
-  );
-}
-
-const applyMinimaxModelSelection: NonNullable<AcpAdapterV2Flavor["applyModelSelection"]> =
-  Effect.fn("MinimaxAdapterV2.applyModelSelection")(function* ({ runtime, modelSelection }) {
-    const configOptions = yield* runtime.getConfigOptions;
-    const modelOption = configOptions.find(
-      (option) => option.id === MINIMAX_MODEL_CONFIG_ID || option.category === "model",
-    );
-    const requestedModel = modelSelection.model.trim();
-    let appliedModel = modelOption?.type === "select" ? modelOption.currentValue : undefined;
-    if (
-      requestedModel.length > 0 &&
-      requestedModel !== MINIMAX_DEFAULT_MODEL &&
-      appliedModel !== requestedModel
-    ) {
-      yield* runtime.setConfigOption(modelOption?.id ?? MINIMAX_MODEL_CONFIG_ID, requestedModel, {
-        allowUnlistedValue: true,
-      });
-      appliedModel = requestedModel;
-    }
-
-    const requestedEffort = getModelSelectionStringOptionValue(
-      modelSelection,
-      "reasoningEffort",
-    )?.trim();
-    if (!requestedEffort) return appliedModel;
-
-    const latestConfigOptions = yield* runtime.getConfigOptions;
-    const effortOption = latestConfigOptions.find(
-      (option) => option.id === MINIMAX_EFFORT_CONFIG_ID || option.category === "thought_level",
-    );
-    if (
-      effortOption?.type !== "select" ||
-      effortOption.currentValue === requestedEffort ||
-      !selectValues(effortOption).includes(requestedEffort)
-    ) {
-      return appliedModel;
-    }
-
-    yield* runtime.setConfigOption(effortOption.id, requestedEffort).pipe(
-      Effect.catchTags({
-        AcpRequestError: (error) =>
-          Effect.logWarning("MiniMax Code rejected reasoning effort change", {
-            value: requestedEffort,
-            code: error.code,
-          }),
-      }),
-    );
-    return appliedModel;
-  });
-
-function minimaxPromptFailure(cause: unknown) {
-  return makeProviderFailure({
-    cause,
-    ...(isAcpRequestError(cause) ? { message: cause.errorMessage, code: String(cause.code) } : {}),
-    class: "provider_error",
-  });
-}
+const applyMinimaxModelSelection = makeAcpConfigModelSelectionApplier({
+  providerLabel: "MiniMax Code",
+  modelConfigId: MINIMAX_MODEL_CONFIG_ID,
+  effortConfigId: MINIMAX_EFFORT_CONFIG_ID,
+  defaultModel: MINIMAX_DEFAULT_MODEL,
+});
 
 export interface MinimaxAdapterV2Options {
   readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
@@ -174,7 +114,7 @@ function makeMinimaxAcpAdapterFlavor(
     runtimeHarness: "MiniMax Code",
     capabilities: MinimaxProviderCapabilitiesV2,
     makeRuntime,
-    promptFailure: minimaxPromptFailure,
+    promptFailure: acpRequestPromptFailure,
     applyModelSelection: applyMinimaxModelSelection,
     ownedModelOptionIds: ["reasoningEffort"],
     sessionConfigForPolicy: (policy) => [

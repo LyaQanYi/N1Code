@@ -1,8 +1,9 @@
 # Workflow authoring
 
-Checks that a model can write a working workflow definitions file from the
-[`t3-workflows` skill](../../skills/t3-workflows/SKILL.md) alone. Run it when the skill, the author
-API, or the way the server loads a definitions file changes.
+Checks that a model can write a working N1 Code workflow definitions file from the
+[workflow authoring skill](../../skills/t3-workflows/SKILL.md) (`skills/t3-workflows/SKILL.md`)
+alone. Run it when the skill, the author API, or the way the server loads a definitions file
+changes.
 
 The model gets the skill's body and one task, and replies with a file. The grader loads that file
 with the server's loader, registers it in the real engine on a throwaway database, and drives it

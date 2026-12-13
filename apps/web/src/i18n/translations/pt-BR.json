@@ -20844,6 +20844,11 @@
   "748868c96e771b99": "Selecione um ambiente para ver os limites.",
   "9f69134e21a5865e": "Selecione um ambiente para ver o uso.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
+  "186d4617ed17ffd3": [
+    "Os totais excluem provedores ativados que ainda não oferecem acompanhamento do histórico de uso: ",
+    ["providers"],
+    "."
+  ],
   "fb8d1b27c581abb5": [
     [
       "count",
@@ -20871,6 +20876,8 @@
     ]
   ],
   "537e46319d96bb6d": [["share"], " dos tokens · ", ["cost"]],
+  "6cee9e42e3fb02f4": "Não rastreado",
+  "f8c8b1c5b771d847": "O acompanhamento do histórico de uso ainda não é compatível.",
   "68fe54fc4a6d82fb": "Tokens processados por hora",
   "f1c45cccbcfd7a51": "Custo por hora",
   "0c581a229e4b9f18": "Tokens processados por dia",

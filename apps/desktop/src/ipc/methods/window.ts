@@ -182,27 +182,12 @@ function resolveSenderAppWindow(
   );
 }
 
-const resolveSenderOrFallbackWindow = Effect.fn("desktop.ipc.window.resolveSenderOrFallbackWindow")(
-  function* (
-    electronWindow: ElectronWindow.ElectronWindow["Service"],
-    event: DesktopIpc.DesktopIpcInvokeEvent | undefined,
-  ): Effect.fn.Return<Option.Option<Electron.BrowserWindow>> {
-    if (event !== undefined) {
-      const senderWindow = yield* resolveSenderAppWindow(electronWindow, event);
-      if (Option.isSome(senderWindow)) {
-        return senderWindow;
-      }
-    }
-    return yield* ElectronWindow.resolveFallbackAppWindow(electronWindow);
-  },
-);
-
 export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL,
   result: Schema.Boolean,
   handler: Effect.fn("desktop.ipc.window.getWindowFullscreenState")(function* (event) {
     const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const window = yield* resolveSenderOrFallbackWindow(electronWindow, event);
+    const window = yield* resolveSenderAppWindow(electronWindow, event);
     return (
       Option.isSome(window) &&
       !(typeof window.value.isDestroyed === "function" && window.value.isDestroyed()) &&
@@ -351,8 +336,12 @@ export const pickFolder = DesktopIpc.makeIpcMethod({
           ),
         )
       : environment.resolvePickFolderDefaultPath(options);
+    const owner = yield* resolveSenderAppWindow(electronWindow, event);
+    if (Option.isNone(owner)) {
+      return null;
+    }
     const selectedPath = yield* dialog.pickFolder({
-      owner: yield* resolveSenderOrFallbackWindow(electronWindow, event),
+      owner,
       defaultPath,
     });
     if (Option.isNone(selectedPath)) {
@@ -402,8 +391,12 @@ export const pickProjectFavicon = DesktopIpc.makeIpcMethod({
     if (!(yield* appSettings.get).localEnvironmentEnabled) {
       return null;
     }
+    const owner = yield* resolveSenderAppWindow(electronWindow, event);
+    if (Option.isNone(owner)) {
+      return null;
+    }
     const paths = yield* dialog.pickFiles({
-      owner: yield* resolveSenderOrFallbackWindow(electronWindow, event),
+      owner,
       defaultPath: Option.fromNullishOr(initialPath),
       multiple: false,
       filters: [
@@ -434,7 +427,7 @@ export const showContextMenu = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.showContextMenu")(function* (input, event) {
     const electronMenu = yield* ElectronMenu.ElectronMenu;
     const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const window = yield* resolveSenderOrFallbackWindow(electronWindow, event);
+    const window = yield* resolveSenderAppWindow(electronWindow, event);
     if (Option.isNone(window)) {
       return null;
     }
@@ -606,7 +599,7 @@ export const getAlwaysOnTop = DesktopIpc.makeIpcMethod({
   result: Schema.Boolean,
   handler: Effect.fn("desktop.ipc.window.getAlwaysOnTop")(function* (_input, event) {
     const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const window = yield* resolveSenderOrFallbackWindow(electronWindow, event);
+    const window = yield* resolveSenderAppWindow(electronWindow, event);
     if (
       Option.isNone(window) ||
       (typeof window.value.isDestroyed === "function" && window.value.isDestroyed())
@@ -623,7 +616,7 @@ export const setAlwaysOnTop = DesktopIpc.makeIpcMethod({
   result: Schema.Boolean,
   handler: Effect.fn("desktop.ipc.window.setAlwaysOnTop")(function* (alwaysOnTop, event) {
     const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const window = yield* resolveSenderOrFallbackWindow(electronWindow, event);
+    const window = yield* resolveSenderAppWindow(electronWindow, event);
     if (
       Option.isNone(window) ||
       (typeof window.value.isDestroyed === "function" && window.value.isDestroyed())
@@ -642,7 +635,7 @@ export const dockToMainWindow = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.dockToMainWindow")(function* (options, event) {
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
-    const window = yield* resolveSenderOrFallbackWindow(electronWindow, event);
+    const window = yield* resolveSenderAppWindow(electronWindow, event);
     if (Option.isNone(window)) {
       return;
     }
@@ -656,7 +649,7 @@ export const getWindowIdentity = DesktopIpc.makeSyncIpcMethod({
   handler: Effect.fn("desktop.ipc.window.getWindowIdentity")(function* (event) {
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
-    const window = yield* resolveSenderOrFallbackWindow(electronWindow, event);
+    const window = yield* resolveSenderAppWindow(electronWindow, event);
     if (Option.isNone(window)) {
       return null;
     }
@@ -671,7 +664,7 @@ export const transferPane = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.transferPane")(function* (request, event) {
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
-    const window = yield* resolveSenderOrFallbackWindow(electronWindow, event);
+    const window = yield* resolveSenderAppWindow(electronWindow, event);
     if (Option.isNone(window)) {
       return {
         transferId: request.transferId,
@@ -690,7 +683,7 @@ export const acknowledgePaneTransfer = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.acknowledgePaneTransfer")(function* (ack, event) {
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
-    const window = yield* resolveSenderOrFallbackWindow(electronWindow, event);
+    const window = yield* resolveSenderAppWindow(electronWindow, event);
     if (Option.isNone(window)) {
       return false;
     }
@@ -705,7 +698,7 @@ export const claimPendingPaneTransfers = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.claimPendingPaneTransfers")(function* (_input, event) {
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
-    const window = yield* resolveSenderOrFallbackWindow(electronWindow, event);
+    const window = yield* resolveSenderAppWindow(electronWindow, event);
     if (Option.isNone(window)) {
       return [];
     }
@@ -735,7 +728,7 @@ export const reportOpenThreads = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.reportOpenThreads")(function* (threadKeys, event) {
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
-    const window = yield* resolveSenderOrFallbackWindow(electronWindow, event);
+    const window = yield* resolveSenderAppWindow(electronWindow, event);
     if (Option.isNone(window)) {
       return;
     }
@@ -750,7 +743,7 @@ export const reportSplitViewMenuState = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.reportSplitViewMenuState")(function* (state, event) {
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
-    const window = yield* resolveSenderOrFallbackWindow(electronWindow, event);
+    const window = yield* resolveSenderAppWindow(electronWindow, event);
     if (Option.isNone(window)) {
       return;
     }
@@ -795,8 +788,11 @@ export const resetWindowPosition = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.resetWindowPosition")(function* (_input, event) {
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
-    const window = yield* resolveSenderOrFallbackWindow(electronWindow, event);
-    yield* desktopWindow.resetWindowPosition(Option.getOrUndefined(window));
+    const window = yield* resolveSenderAppWindow(electronWindow, event);
+    if (Option.isNone(window)) {
+      return;
+    }
+    yield* desktopWindow.resetWindowPosition(window.value);
   }),
 });
 
@@ -860,8 +856,12 @@ export const pickThemeFiles = DesktopIpc.makeIpcMethod({
     const defaultPath = yield* fileSystem
       .exists(extensionsDir)
       .pipe(Effect.orElseSucceed(() => false));
+    const owner = yield* resolveSenderAppWindow(electronWindow, event);
+    if (Option.isNone(owner)) {
+      return null;
+    }
     const paths = yield* dialog.pickFiles({
-      owner: yield* resolveSenderOrFallbackWindow(electronWindow, event),
+      owner,
       defaultPath: defaultPath ? Option.some(extensionsDir) : Option.none(),
       filters: [{ name: "JSON", extensions: ["json"] }],
       multiple: true,

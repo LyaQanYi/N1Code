@@ -36,12 +36,15 @@ import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import {
+  acknowledgePaneTransfer,
   beginTearOffHalo,
+  claimPendingPaneTransfers,
   dockToMainWindow,
   endTearOffHalo,
   getAlwaysOnTop,
   getLocalEnvironmentBootstraps,
   getWindowFullscreenState,
+  getWindowIdentity,
   installRelayTelemetryEnabled,
   openNewWindow,
   pickFolder,
@@ -57,6 +60,7 @@ import {
   showContextMenu,
   syncHtmlFullscreen,
   toLocalBackendPath,
+  transferPane,
 } from "./window.ts";
 
 const readyWslConfig: DesktopBackendManager.DesktopBackendStartConfig = {
@@ -177,12 +181,16 @@ describe("getLocalEnvironmentBootstraps", () => {
 });
 
 describe("pickFolder", () => {
+  const senderWindow = {
+    webContents: { id: 1 },
+    isDestroyed: () => false,
+  } as unknown as Electron.BrowserWindow;
   const pick = (
     targetEnvironmentId: string,
     selectedFolder: string,
     { wslOnly = false, instances = [defaultWslInstance] } = {},
   ) =>
-    pickFolder.handler({ targetEnvironmentId }).pipe(
+    pickFolder.handler({ targetEnvironmentId }, { sender: { id: 1 } }).pipe(
       Effect.provide(
         Layer.mergeAll(
           Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
@@ -191,7 +199,7 @@ describe("pickFolder", () => {
           Layer.mock(ElectronDialog.ElectronDialog)({
             pickFolder: () => Effect.succeedSome(selectedFolder),
           }),
-          Layer.mock(ElectronWindow.ElectronWindow)({ focusedMainOrFirst: Effect.succeedNone }),
+          Layer.mock(ElectronWindow.ElectronWindow)({ main: Effect.succeedSome(senderWindow) }),
           DesktopBackendPool.layerTest(instances),
           DesktopAppSettings.layerTest({
             ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
@@ -720,6 +728,191 @@ describe("multi-window per-sender IPC resolution", () => {
           { armed: true, screenX: 400, screenY: 300 },
         ]);
         assert.deepEqual(events[7], ["endTearOffHalo", true]);
+      }),
+  );
+
+  it.effect(
+    "never falls back to an unrelated window when sender lookup fails or the sender is destroyed",
+    () =>
+      Effect.gen(function* () {
+        let primaryAlwaysOnTop = true;
+        let secondaryDestroyed = false;
+        const primarySetAlwaysOnTop = vi.fn((next: boolean) => {
+          primaryAlwaysOnTop = next;
+        });
+        const primary = {
+          webContents: { id: 1 },
+          isDestroyed: () => false,
+          isFullScreen: () => true,
+          isAlwaysOnTop: () => primaryAlwaysOnTop,
+          setAlwaysOnTop: primarySetAlwaysOnTop,
+        } as unknown as Electron.BrowserWindow;
+        const secondary = {
+          webContents: { id: 2 },
+          isDestroyed: () => secondaryDestroyed,
+          isFullScreen: () => true,
+          isAlwaysOnTop: () => true,
+          setAlwaysOnTop: vi.fn(),
+        } as unknown as Electron.BrowserWindow;
+
+        const unexpectedCalls: string[] = [];
+        const layer = Layer.mergeAll(
+          Layer.mock(ElectronWindow.ElectronWindow)({
+            main: Effect.succeedSome(primary),
+            focusedAppWindow: Effect.succeedSome(primary),
+            focusedMainOrFirst: Effect.succeedSome(primary),
+            currentMainOrFirst: Effect.succeedSome(primary),
+            appWindowForWebContents: (id) =>
+              id === 1
+                ? Effect.succeedSome(primary)
+                : id === 2
+                  ? Effect.succeedSome(secondary)
+                  : Effect.succeedNone,
+          }),
+          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+            platform: "darwin",
+            resolvePickFolderDefaultPath: () => Option.none(),
+          } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+          Layer.succeed(HostProcess.HomeDirectory, "/Users/alice"),
+          FileSystem.layerNoop({ exists: () => Effect.succeed(false) }),
+          Path.layer,
+          DesktopAppSettings.layerTest({
+            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+            localEnvironmentEnabled: true,
+          }),
+          DesktopWslEnvironment.layerTest(),
+          DesktopBackendPool.layerTest([defaultWslInstance]),
+          Layer.mock(ElectronDialog.ElectronDialog)({
+            pickFolder: () =>
+              Effect.sync(() => {
+                unexpectedCalls.push("pickFolder");
+                return Option.some("/tmp/project");
+              }),
+            pickFiles: () =>
+              Effect.sync(() => {
+                unexpectedCalls.push("pickFiles");
+                return ["/tmp/file.png"];
+              }),
+          }),
+          Layer.mock(ElectronMenu.ElectronMenu)({
+            showContextMenu: () =>
+              Effect.sync(() => {
+                unexpectedCalls.push("showContextMenu");
+                return Option.some("item-1");
+              }),
+          }),
+          Layer.mock(DesktopWindow.DesktopWindow)({
+            dockToMainWindow: () =>
+              Effect.sync(() => {
+                unexpectedCalls.push("dockToMainWindow");
+              }),
+            getWindowIdentity: () =>
+              Effect.sync(() => {
+                unexpectedCalls.push("getWindowIdentity");
+                return { windowId: "win-1", isPrimary: true, isPopout: false };
+              }),
+            transferPane: (_caller, request) =>
+              Effect.sync(() => {
+                unexpectedCalls.push("transferPane");
+                return { transferId: request.transferId, ok: true };
+              }),
+            acknowledgePaneTransfer: () =>
+              Effect.sync(() => {
+                unexpectedCalls.push("acknowledgePaneTransfer");
+                return true;
+              }),
+            claimPendingPaneTransfers: () =>
+              Effect.sync(() => {
+                unexpectedCalls.push("claimPendingPaneTransfers");
+                return [];
+              }),
+            reportOpenThreads: () =>
+              Effect.sync(() => {
+                unexpectedCalls.push("reportOpenThreads");
+              }),
+            reportSplitViewMenuState: () =>
+              Effect.sync(() => {
+                unexpectedCalls.push("reportSplitViewMenuState");
+              }),
+            resetWindowPosition: () =>
+              Effect.sync(() => {
+                unexpectedCalls.push("resetWindowPosition");
+              }),
+          }),
+        );
+
+        secondaryDestroyed = true;
+        const missingSenders: ReadonlyArray<DesktopIpc.DesktopIpcSyncEvent | undefined> = [
+          { sender: { id: 999 }, returnValue: undefined },
+          { sender: { id: 2 }, returnValue: undefined },
+          undefined,
+        ];
+
+        yield* Effect.gen(function* () {
+          for (const missingSender of missingSenders) {
+            assert.isFalse(yield* getWindowFullscreenState.handler(missingSender));
+            assert.isNull(yield* pickFolder.handler(undefined, missingSender));
+            assert.isNull(yield* pickProjectFavicon.handler(undefined, missingSender));
+            assert.isNull(yield* pickThemeFiles.handler(undefined, missingSender));
+            assert.isNull(
+              yield* showContextMenu.handler(
+                { items: [{ id: "item-1", label: "Open" }] },
+                missingSender,
+              ),
+            );
+            assert.isFalse(yield* getAlwaysOnTop.handler(undefined, missingSender));
+            assert.isFalse(yield* setAlwaysOnTop.handler(false, missingSender));
+            yield* dockToMainWindow.handler(
+              { routePath: "/env/t-1", threadKey: "env:t-1" },
+              missingSender,
+            );
+            assert.isNull(yield* getWindowIdentity.handler(missingSender));
+            assert.deepEqual(
+              yield* transferPane.handler(
+                {
+                  transferId: "tx-1",
+                  mode: "new_window",
+                  routePath: "/env/t-1",
+                  threadKey: "env:t-1",
+                  sourceWindowId: "win-2",
+                  sourcePaneIndex: 0,
+                  sourceHasOtherPanes: false,
+                },
+                missingSender,
+              ),
+              { transferId: "tx-1", ok: false, reason: "aborted" },
+            );
+            assert.isFalse(
+              yield* acknowledgePaneTransfer.handler(
+                { transferId: "tx-1", ok: true },
+                missingSender,
+              ),
+            );
+            assert.deepEqual(
+              yield* claimPendingPaneTransfers.handler(undefined, missingSender),
+              [],
+            );
+            yield* reportOpenThreads.handler(["env:t-1"], missingSender);
+            yield* reportSplitViewMenuState.handler(
+              {
+                split: true,
+                canSplitRight: true,
+                canSplitBelow: true,
+                moveLeft: false,
+                moveRight: true,
+                moveUp: false,
+                moveDown: false,
+                isSecondaryWindow: true,
+              },
+              missingSender,
+            );
+            yield* resetWindowPosition.handler(undefined, missingSender);
+          }
+        }).pipe(Effect.provide(layer));
+
+        assert.deepEqual(unexpectedCalls, []);
+        assert.strictEqual(primarySetAlwaysOnTop.mock.calls.length, 0);
+        assert.isTrue(primary.isAlwaysOnTop());
       }),
   );
 });

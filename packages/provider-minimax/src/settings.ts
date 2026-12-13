@@ -2,9 +2,8 @@ import {
   CustomModelSetting,
   makeBinaryPathSetting,
   makeProviderSettingsSchema,
-  trimUnescapedCliArgEdges,
 } from "@n1code/contracts";
-import { tokenizeCliArgs } from "@n1code/shared/cliArgs";
+import { parseLaunchArgs, type LaunchArgsResolution } from "@n1code/provider-core/launchArgs";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -61,28 +60,11 @@ export function resolveMinimaxDataDir(environment: NodeJS.ProcessEnv): string | 
 
 const RESERVED_MINIMAX_ACP_FLAGS = new Set(["-h", "--help", "-V", "--version"]);
 
-export type MinimaxLaunchArgsResolution =
-  | { readonly ok: true; readonly args: ReadonlyArray<string> }
-  | { readonly ok: false; readonly message: string };
+export type MinimaxLaunchArgsResolution = LaunchArgsResolution;
 
 export function resolveMinimaxLaunchArgs(launchArgs: string): MinimaxLaunchArgsResolution {
-  const trimmed = trimUnescapedCliArgEdges(launchArgs);
-  if (trimmed.length === 0) return { ok: true, args: [] };
-  const args = tokenizeCliArgs(trimmed);
-  for (const arg of args) {
-    if (arg === "--") {
-      return {
-        ok: false,
-        message: "MiniMax Code launch arguments cannot include positional arguments.",
-      };
-    }
-    const flag = arg.includes("=") ? arg.slice(0, arg.indexOf("=")) : arg;
-    if (RESERVED_MINIMAX_ACP_FLAGS.has(flag)) {
-      return {
-        ok: false,
-        message: `MiniMax Code launch argument '${flag}' is controlled by N1 Code and cannot be overridden.`,
-      };
-    }
-  }
-  return { ok: true, args };
+  return parseLaunchArgs(launchArgs, {
+    providerLabel: "MiniMax Code",
+    reservedFlags: RESERVED_MINIMAX_ACP_FLAGS,
+  });
 }

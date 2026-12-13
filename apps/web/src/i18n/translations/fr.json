@@ -20920,6 +20920,11 @@
   "748868c96e771b99": "Sélectionnez un environnement pour voir les limites.",
   "9f69134e21a5865e": "Sélectionnez un environnement pour voir l’utilisation.",
   "451292eabe8e5d5a": [["environment"], " : ", ["error"]],
+  "186d4617ed17ffd3": [
+    "Les totaux excluent les fournisseurs activés dont l'historique d'utilisation n'est pas encore suivi : ",
+    ["providers"],
+    "."
+  ],
   "fb8d1b27c581abb5": [
     [
       "count",
@@ -20947,6 +20952,8 @@
     ]
   ],
   "537e46319d96bb6d": [["share"], " des tokens · ", ["cost"]],
+  "6cee9e42e3fb02f4": "Non suivi",
+  "f8c8b1c5b771d847": "Le suivi de l'historique d'utilisation n'est pas encore pris en charge.",
   "68fe54fc4a6d82fb": "Tokens traités par heure",
   "f1c45cccbcfd7a51": "Coût par heure",
   "0c581a229e4b9f18": "Tokens traités par jour",

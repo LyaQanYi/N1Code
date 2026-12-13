@@ -1,7 +1,10 @@
-import { signalProcessGroup } from "@n1code/provider-core/server/processGroup";
+import { makeBoundedNdjsonFramer } from "@n1code/provider-core/server/ndjsonFramer";
+import {
+  isProcessGroupAlive,
+  terminateChildProcessGroup,
+} from "@n1code/provider-core/server/processGroup";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import { resolveSpawnCommand } from "@n1code/shared/shell";
-import { windowsSystem32Path } from "@n1code/shared/windowsSystem";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -412,8 +415,6 @@ export interface KimiServerClient {
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_STARTUP_TIMEOUT_MS = 15_000;
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 1_500;
-const TERMINATION_GRACE = Duration.seconds(1);
-const TERMINATION_POLL_INTERVAL = Duration.millis(20);
 const ERROR_DETAIL_MAX_CHARS = 300;
 
 function summarizeDetail(detail: string | undefined): string | undefined {
@@ -442,26 +443,6 @@ function rawDataToString(data: RawData): string {
   if (Array.isArray(data)) return Buffer.concat(data).toString("utf8");
   return Buffer.from(data).toString("utf8");
 }
-
-/**
- * `hasExited` is checked before each signal so recycled OS pids never receive SIGKILL.
- */
-const terminateKimiProcess = Effect.fn("KimiServer.terminateProcess")(function* (
-  kill: (signal: NodeJS.Signals) => boolean,
-  hasExited: () => boolean,
-  groupGone: () => boolean,
-) {
-  if (hasExited()) return;
-  if (!kill("SIGTERM")) return;
-  yield* Effect.sleep(TERMINATION_POLL_INTERVAL).pipe(
-    Effect.repeat({ until: groupGone }),
-    Effect.timeoutOption(TERMINATION_GRACE),
-    // Process teardown polls wall-clock time so TestClock tests never stall.
-    Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
-  );
-  if (hasExited()) return;
-  kill("SIGKILL");
-});
 
 const isKimiServerError = Schema.is(KimiServerError);
 
@@ -510,56 +491,13 @@ const spawnManagedKimiServer = Effect.fn("KimiServer.spawnManaged")(function* (
   let readyOrigin: string | undefined;
   let readyToken: string | undefined;
 
-  const killProcessGroup = (signal: NodeJS.Signals): boolean => {
-    try {
-      if (platform === "win32") {
-        process.kill(Number(child.pid), signal);
-      } else {
-        signalProcessGroup(Number(child.pid), signal);
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
-  const hasExited = (): boolean => {
-    if (childExited) return true;
-    try {
-      if (platform === "win32") process.kill(Number(child.pid), 0);
-      else signalProcessGroup(Number(child.pid), 0);
-      return false;
-    } catch {
-      return true;
-    }
-  };
-
-  const processGroupGone = (): boolean => {
-    try {
-      signalProcessGroup(Number(child.pid), 0);
-      return false;
-    } catch (cause) {
-      return (cause as NodeJS.ErrnoException | undefined)?.code === "ESRCH";
-    }
-  };
-
-  const terminateWindowsTree = Effect.gen(function* () {
-    if (hasExited()) return;
-    const taskkill = yield* spawner.spawn(
-      ChildProcess.make(windowsSystem32Path(yield* HostProcess.Environment, "taskkill.exe"), [
-        "/PID",
-        String(child.pid),
-        "/T",
-        "/F",
-      ]),
-    );
-    yield* taskkill.exitCode;
-  }).pipe(Effect.scoped, Effect.ignore);
-
-  const terminateProcess =
-    platform === "win32"
-      ? terminateWindowsTree
-      : terminateKimiProcess(killProcessGroup, hasExited, processGroupGone);
+  const hasExited = (): boolean => childExited || !isProcessGroupAlive(Number(child.pid), platform);
+  const terminateProcess = terminateChildProcessGroup({
+    pid: Number(child.pid),
+    hasExited: () => childExited,
+    platform,
+    spawner,
+  });
 
   // Register teardown immediately after spawn so interrupted startup never leaks a `kimi web` server.
   yield* Scope.addFinalizer(
@@ -616,70 +554,67 @@ const spawnManagedKimiServer = Effect.fn("KimiServer.spawnManaged")(function* (
 
   // Drain stdout in a background fiber; line 1 carries the KAP ready JSON.
   yield* Effect.gen(function* () {
-    let buffer = "";
+    const frame = makeBoundedNdjsonFramer();
     let resolved = false;
+    const handleLines = Effect.fnUntraced(function* (lines: ReadonlyArray<string>) {
+      for (const line of lines) {
+        if (resolved) return;
+        const rawLine = line.trim();
+        if (rawLine.length === 0) continue;
+        const ready = parseKimiServerReadyLine(rawLine);
+        if (ready !== undefined) {
+          resolved = true;
+          readyOrigin = ready.origin;
+          readyToken = ready.token;
+          yield* Deferred.succeed(readyDeferred, {
+            origin: ready.origin,
+            wsUrl: ready.wsUrl,
+            token: ready.token,
+            protocolVersion: ready.protocolVersion,
+          });
+          return;
+        }
+        yield* Effect.logDebug("Ignoring non-ready kimi web stdout line during startup.", {
+          lineLength: rawLine.length,
+        });
+      }
+    });
+
     yield* child.stdout.pipe(
       Stream.decodeText(),
       Stream.runForEach((chunk) =>
         Effect.gen(function* () {
           if (resolved) return;
-          buffer += chunk;
-          let newlineIndex = buffer.indexOf("\n");
-          while (newlineIndex >= 0) {
-            const rawLine = buffer.slice(0, newlineIndex).replace(/\r$/, "").trim();
-            buffer = buffer.slice(newlineIndex + 1);
-            if (rawLine.length > 0) {
-              const ready = parseKimiServerReadyLine(rawLine);
-              if (ready !== undefined) {
-                resolved = true;
-                readyOrigin = ready.origin;
-                readyToken = ready.token;
-                yield* Deferred.succeed(readyDeferred, {
-                  origin: ready.origin,
-                  wsUrl: ready.wsUrl,
-                  token: ready.token,
-                  protocolVersion: ready.protocolVersion,
-                });
-                return;
-              }
-              yield* Effect.logDebug("Ignoring non-ready kimi web stdout line during startup.", {
-                lineLength: rawLine.length,
-              });
-            }
-            newlineIndex = buffer.indexOf("\n");
+          const { lines, droppedLengths } = frame(chunk);
+          for (const recordLength of droppedLengths) {
+            yield* Effect.logWarning("Dropping oversized kimi web stdout line during startup.", {
+              recordLength,
+            });
           }
+          yield* handleLines(lines);
         }),
       ),
     );
     if (!resolved) {
-      const trailing = buffer.trim();
-      const ready = trailing.length > 0 ? parseKimiServerReadyLine(trailing) : undefined;
-      if (ready !== undefined) {
-        readyOrigin = ready.origin;
-        readyToken = ready.token;
-        yield* Deferred.succeed(readyDeferred, {
-          origin: ready.origin,
-          wsUrl: ready.wsUrl,
-          token: ready.token,
-          protocolVersion: ready.protocolVersion,
-        });
-      } else {
-        // Wait briefly for exitCode so fast crashes report their exit code instead of bare EOF.
-        const maybeExitCode = yield* Deferred.await(exitDeferred).pipe(
-          Effect.timeoutOption(Duration.millis(250)),
-          Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
-          Effect.orElseSucceed(() => Option.none<number>()),
-        );
-        yield* Deferred.fail(
-          readyDeferred,
-          new KimiServerError({
-            operation: "startup",
-            detail: Option.isSome(maybeExitCode)
-              ? `kimi web exited with code ${maybeExitCode.value} before printing ready JSON`
-              : "kimi web closed stdout before emitting ready JSON",
-          }),
-        );
-      }
+      const flushed = frame("\n");
+      yield* handleLines(flushed.lines);
+    }
+    if (!resolved) {
+      // Wait briefly for exitCode so fast crashes report their exit code instead of bare EOF.
+      const maybeExitCode = yield* Deferred.await(exitDeferred).pipe(
+        Effect.timeoutOption(Duration.millis(250)),
+        Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+        Effect.orElseSucceed(() => Option.none<number>()),
+      );
+      yield* Deferred.fail(
+        readyDeferred,
+        new KimiServerError({
+          operation: "startup",
+          detail: Option.isSome(maybeExitCode)
+            ? `kimi web exited with code ${maybeExitCode.value} before printing ready JSON`
+            : "kimi web closed stdout before emitting ready JSON",
+        }),
+      );
     }
   }).pipe(
     Effect.catchCause((cause) =>
