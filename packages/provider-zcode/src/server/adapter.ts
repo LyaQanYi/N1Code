@@ -222,6 +222,11 @@ export const ZcodeProviderCapabilitiesV2 = {
     nativeItemIds: "strong",
     nativeRequestIds: "strong",
   },
+  orchestration: {
+    canRunAsWorker: true,
+    canLeadOrchestration: false,
+    degradedReason: "provider_unsupported",
+  },
 } satisfies OrchestrationV2ProviderCapabilities;
 
 export interface ZcodeAdapterV2Options {

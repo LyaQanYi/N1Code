@@ -236,13 +236,18 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       return m(msg("Still reading the project's branches."));
     setSubmitting(true);
     const result = await startNewChat({
-      draft: effective,
+      draft: {
+        ...effective,
+        workspaceMode: draft.workspaceMode ?? (context.projectConfigSettled ? workspaceMode : null),
+      },
       text,
       attachments,
       mentions,
       currentBranch,
       isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
       tracksGitRepositories: context.tracksGitRepositories,
+      projectHasThreads: context.projectHasThreads,
+      ...(context.projectConfigSettled ? { resolvedConfig: context.projectConfig } : {}),
     });
     setSubmitting(false);
     if (result.failure !== null) return result.failure;

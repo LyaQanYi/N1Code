@@ -684,6 +684,8 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
   runtimeModes: Schema.optional(Schema.Array(RuntimeMode)),
   canRunChildTask: Schema.Boolean,
   canRunCrossProviderChildTask: Schema.Boolean,
+  canRunAsWorker: Schema.optional(Schema.Boolean),
+  canLeadOrchestration: Schema.optional(Schema.Boolean),
   constraints: Schema.Array(Schema.String),
 });
 export type OrchestratorMcpProviderCapability = typeof OrchestratorMcpProviderCapability.Type;

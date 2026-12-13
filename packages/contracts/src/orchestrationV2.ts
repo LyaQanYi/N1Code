@@ -77,6 +77,7 @@ import {
 } from "./threadPullRequest.ts";
 import {
   OrchestrationMode,
+  ProviderOrchestrationCapabilities,
   ProviderApprovalDecision,
   ProviderApprovalFullAccessOverride,
   ProviderApprovalPushHooks,
@@ -486,6 +487,7 @@ export const OrchestrationV2ProviderCapabilities = Schema.Struct({
   context: OrchestrationV2ContextCapabilities,
   checkpointing: OrchestrationV2CheckpointCapabilities,
   identity: OrchestrationV2IdentityCapabilities,
+  orchestration: Schema.optional(ProviderOrchestrationCapabilities),
   // Replay defaults old events to the weaker client-boundary guarantee.
   runtimePolicy: OrchestrationV2RuntimePolicyCapabilities.pipe(
     Schema.withDecodingDefault(Effect.succeed({ enforcement: "client-boundary" as const })),
@@ -1211,6 +1213,51 @@ export const OrchestrationV2ProviderSession = Schema.Struct({
   lastError: Schema.NullOr(Schema.String),
 });
 export type OrchestrationV2ProviderSession = typeof OrchestrationV2ProviderSession.Type;
+
+/**
+ * Returns the thread's active provider session for `providerInstanceId`, or `null` when
+ * the thread has no session yet or has switched to a different provider instance.
+ */
+export function findActiveProviderSessionForInstance(
+  projection:
+    | {
+        readonly thread: Pick<OrchestrationV2AppThread, "activeProviderThreadId">;
+        readonly providerThreads: ReadonlyArray<
+          Pick<OrchestrationV2ProviderThread, "id" | "providerInstanceId" | "providerSessionId">
+        >;
+        readonly providerSessions: ReadonlyArray<OrchestrationV2ProviderSession>;
+      }
+    | null
+    | undefined,
+  providerInstanceId: ProviderInstanceId | null | undefined,
+): OrchestrationV2ProviderSession | null {
+  if (!projection || !providerInstanceId) return null;
+  const activeProviderThread =
+    projection.thread.activeProviderThreadId === null
+      ? undefined
+      : projection.providerThreads.find(
+          (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+        );
+  if (
+    activeProviderThread !== undefined &&
+    activeProviderThread.providerInstanceId === providerInstanceId &&
+    activeProviderThread.providerSessionId !== null
+  ) {
+    const matched = projection.providerSessions.find(
+      (session) =>
+        session.id === activeProviderThread.providerSessionId &&
+        session.providerInstanceId === providerInstanceId,
+    );
+    if (matched !== undefined) return matched;
+  }
+  for (let index = projection.providerSessions.length - 1; index >= 0; index -= 1) {
+    const session = projection.providerSessions[index];
+    if (session !== undefined && session.providerInstanceId === providerInstanceId) {
+      return session;
+    }
+  }
+  return null;
+}
 
 export const OrchestrationV2ProviderSessionDetached = Schema.Struct({
   providerSessionId: ProviderSessionId,

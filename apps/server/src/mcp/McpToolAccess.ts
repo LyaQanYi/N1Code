@@ -4,11 +4,13 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   type ProviderInteractionMode,
+  resolveOrchestrationMode,
   type RuntimeMode,
   type ThreadId,
 } from "@n1code/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
@@ -280,6 +282,33 @@ export interface StartedModes {
   readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
 }
 
+/** `McpSchema.EnabledWhen` for thread-launching tools: hidden from Solo-mode threads, visible to Orchestrate threads and outside clients. */
+export const hiddenFromSoloThreads = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope =
+    fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
+  if (scope?.thread === undefined) return true;
+  return resolveOrchestrationMode(scope.thread.orchestrationMode) !== "solo";
+};
+
+const assertNotSoloThread = (caller: Caller) => {
+  const isThreadCaller = caller.scope.thread !== undefined || caller.caller !== undefined;
+  if (!isThreadCaller) return Effect.void;
+  const scopeSolo = resolveOrchestrationMode(caller.scope.thread?.orchestrationMode) === "solo";
+  const shellSolo =
+    caller.caller !== undefined &&
+    resolveOrchestrationMode(caller.caller.orchestrationMode) === "solo";
+  return scopeSolo || shellSolo
+    ? Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "Launching new threads is disabled while this thread is in Solo mode. Switch the thread to Orchestrate mode to launch threads.",
+        }),
+      )
+    : Effect.void;
+};
+
 /**
  * Starts threads with the modes `modes` requests, which may not be broader
  * than the caller's. `linked` says what a linked caller gets: threads stamped
@@ -292,8 +321,10 @@ export const startsThreads = <P, A, E, R>(
   },
   handle: (params: P, modes: StartedModes) => Effect.Effect<A, E, R>,
   linked: "stamped" | { readonly refused: string },
+  options?: { readonly disallowInSoloMode?: boolean },
 ) => {
   const started = Effect.fn("McpToolAccess.started")(function* (caller: Caller, params: P) {
+    if (options?.disallowInSoloMode === true) yield* assertNotSoloThread(caller);
     const requested = modes(params);
     return {
       runtimeMode: yield* resolveRuntimeMode(caller.limits.runtimeMode, requested.runtimeMode),

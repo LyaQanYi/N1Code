@@ -16,6 +16,7 @@ import {
   resolveModelPreferences,
 } from "@n1code/shared/serverSettings";
 import type {
+  EffectiveOrchestrationState,
   EnvironmentId,
   ModelSelection,
   OrchestrationMode,
@@ -26,6 +27,15 @@ import type {
   ServerSettings,
   ThreadId,
 } from "@n1code/contracts";
+import {
+  mobileOrchestrationDegradedNotice,
+  mobileOrchestrationModeValueLabel,
+  mobileOrchestrationOptionDescription,
+  mobileOrchestrationRoleLabel,
+  mobileWorkspaceDirectoryLabel,
+  resolveMobileOrchestrationState,
+  type ResolveMobileOrchestrationStateInput,
+} from "./orchestrationCapability";
 import type { LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
@@ -312,6 +322,10 @@ type ThreadSettingsSessionProps = {
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
   readonly orchestrationMode?: OrchestrationMode;
   readonly onUpdateOrchestrationMode?: (mode: OrchestrationMode) => void;
+  readonly isSubagentThread?: boolean;
+  readonly isFirstTurn?: boolean;
+  readonly workspaceMode?: "local" | "worktree";
+  readonly threadProjection?: ResolveMobileOrchestrationStateInput["projection"];
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -323,6 +337,9 @@ export type ExistingThreadSettingsRouteParams = {
 
 type ThreadSettingsSessionValue = {
   readonly environmentId: EnvironmentId | null;
+  readonly cwd: string | null;
+  readonly workspaceMode: "local" | "worktree";
+  readonly isFirstTurn: boolean;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
   readonly favoriteKeys: ReadonlySet<string>;
@@ -336,6 +353,7 @@ type ThreadSettingsSessionValue = {
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
   readonly orchestrationMode?: OrchestrationMode;
+  readonly orchestrationState: EffectiveOrchestrationState;
   readonly onUpdateOrchestrationMode?: (mode: OrchestrationMode) => void;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
@@ -660,8 +678,22 @@ function ThreadSettingsSessionProvider(
   const workspaceScan =
     props.cwd && scannedInstanceId ? { instanceId: scannedInstanceId, cwd: props.cwd } : null;
 
+  const displayedModelSelection = pendingModel?.selection ?? props.selectedModel;
+  const activeOrchestrationProviderId =
+    displayedModelSelection?.instanceId ?? props.providerInstanceId ?? null;
+  const orchestrationState = resolveMobileOrchestrationState({
+    preferredMode: props.orchestrationMode,
+    isSubagentThread: props.isSubagentThread === true,
+    providerInstanceId: activeOrchestrationProviderId,
+    providers: config?.providers ?? [],
+    projection: props.threadProjection,
+  });
+
   const value = {
     environmentId,
+    cwd: props.cwd,
+    workspaceMode: props.workspaceMode ?? "local",
+    isFirstTurn: props.isFirstTurn === true,
     providerInstanceId: props.providerInstanceId,
     providerGroups,
     manageHidden,
@@ -674,12 +706,13 @@ function ThreadSettingsSessionProvider(
     ...(props.orchestrationMode !== undefined
       ? { orchestrationMode: props.orchestrationMode }
       : {}),
+    orchestrationState,
     ...(props.onUpdateOrchestrationMode !== undefined
       ? { onUpdateOrchestrationMode: props.onUpdateOrchestrationMode }
       : {}),
     displayedDescriptors,
     promptTraits,
-    displayedModelSelection: pendingModel?.selection ?? props.selectedModel,
+    displayedModelSelection,
     reportedModelSelection: pendingModel ? null : (props.reportedModelSelection ?? null),
     favoriteKeys,
     favoritesLoaded,
@@ -1143,16 +1176,61 @@ function ThreadSettingsOptionsItem(props: {
             <DisclosureRow
               isLast
               label={gt({ context: "thread orchestration mode setting" })`Orchestration`}
-              value={
-                resolveOrchestrationMode(session.orchestrationMode) === "solo"
-                  ? gt({ context: "orchestration mode option" })`Solo`
-                  : gt({ context: "orchestration mode option" })`Orchestrate`
-              }
+              value={mobileOrchestrationModeValueLabel(session.orchestrationState, m)}
               onPress={() => props.onOpenSubmenu({ kind: "orchestration" })}
             />
           </Animated.View>
         ) : null}
       </Animated.View>
+
+      {session.onUpdateOrchestrationMode !== undefined &&
+      session.orchestrationState.orchestrationDegradedReason !== null ? (
+        <View className="mx-4 mt-2.5 rounded-xl border border-warning-border bg-warning px-3.5 py-2.5">
+          <Text className="text-xs leading-snug text-warning-foreground">
+            {mobileOrchestrationDegradedNotice(
+              session.orchestrationState.orchestrationDegradedReason,
+              m,
+            )}
+          </Text>
+        </View>
+      ) : null}
+
+      {session.isFirstTurn ? (
+        <View className="mx-4 mt-2.5 flex-row flex-wrap items-center gap-x-2.5 gap-y-1 px-1">
+          {session.cwd ? (
+            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+              {`${session.workspaceMode === "worktree" ? gt`Worktree` : gt`Local`} · ${mobileWorkspaceDirectoryLabel(session.cwd)}`}
+            </Text>
+          ) : null}
+          <Text
+            className={cn(
+              "text-xs",
+              session.runtimeMode === "full-access"
+                ? "font-t3-semibold text-warning-foreground"
+                : "text-foreground-muted",
+            )}
+            numberOfLines={1}
+          >
+            {(() => {
+              const label = session.runtimeModeChoices.find(
+                (choice) => choice.mode === session.runtimeMode,
+              )?.label;
+              return label === undefined ? session.runtimeMode : m(label);
+            })()}
+          </Text>
+          <Text
+            className={cn(
+              "text-xs",
+              session.orchestrationState.orchestrationDegradedReason !== null
+                ? "font-t3-semibold text-warning-foreground"
+                : "text-foreground-muted",
+            )}
+            numberOfLines={1}
+          >
+            {mobileOrchestrationRoleLabel(session.orchestrationState, m)}
+          </Text>
+        </View>
+      ) : null}
 
       <Text className="px-5 pb-2 pt-7 text-sm font-t3-medium text-foreground-muted">
         {gt({ context: "section heading for the model catalog" })`Catalog`}
@@ -1355,12 +1433,20 @@ function ThreadSettingsChoiceContent(props: {
                 {
                   mode: "orchestrate" as const,
                   label: gt({ context: "orchestration mode option" })`Orchestrate`,
-                  description: gt`Lead thread can delegate tasks to subagents and merge worktrees.`,
+                  description: mobileOrchestrationOptionDescription(
+                    "orchestrate",
+                    session.orchestrationState,
+                    m,
+                  ),
                 },
                 {
                   mode: "solo" as const,
                   label: gt({ context: "orchestration mode option" })`Solo`,
-                  description: gt`Single-agent mode with delegation tools disabled.`,
+                  description: mobileOrchestrationOptionDescription(
+                    "solo",
+                    session.orchestrationState,
+                    m,
+                  ),
                 },
               ] as const
             ).map((choice) => ({
@@ -1368,7 +1454,7 @@ function ThreadSettingsChoiceContent(props: {
               label: choice.label,
               description: choice.description,
               disabled: false,
-              selected: choice.mode === resolveOrchestrationMode(session.orchestrationMode),
+              selected: choice.mode === session.orchestrationState.preferredOrchestrationMode,
               onPress: () => {
                 void Haptics.selectionAsync();
                 session.onUpdateOrchestrationMode?.(choice.mode);
@@ -1713,6 +1799,10 @@ export function ExistingThreadSettingsRouteScreen({
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
+      isSubagentThread={selectedThread.lineage.relationshipToParent === "subagent"}
+      isFirstTurn={selectedThread.itemCount === 0}
+      workspaceMode={selectedThread.worktreePath !== null ? "worktree" : "local"}
+      threadProjection={structure?.projection ?? null}
       {...(selectedThread.lineage.relationshipToParent !== "subagent"
         ? {
             orchestrationMode: resolveOrchestrationMode(selectedThread.orchestrationMode),
@@ -1763,6 +1853,9 @@ export function NewTaskThreadSettingsRouteScreen() {
       onUpdateOptionSelections={flow.setSelectedModelOptions}
       runtimeMode={flow.runtimeMode}
       onUpdateRuntimeMode={flow.setRuntimeMode}
+      isSubagentThread={false}
+      isFirstTurn
+      workspaceMode={flow.workspaceMode}
       orchestrationMode={flow.orchestrationMode}
       onUpdateOrchestrationMode={flow.setOrchestrationMode}
       onClose={() => navigation.goBack()}

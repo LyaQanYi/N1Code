@@ -70,7 +70,8 @@ export const QoderSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("global" as const)),
       Schema.annotateKey({
         title: "Edition",
-        description: "Choose Qoder Global (qodercli) or Qoder CN (qoderclicn).",
+        description:
+          "Choose Qoder Global (qodercli, ~/.qoder) or Qoder CN (qoderclicn, ~/.qoder-cn). Controls default CLI binary, credentials directory, and PAT variable.",
         providerSettingsForm: {
           control: "select",
           options: QODER_EDITIONS,
@@ -83,7 +84,7 @@ export const QoderSettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Binary path",
         description:
-          "Optional custom path to the Qoder CLI binary. Leave blank to auto-resolve from Edition.",
+          "Optional custom path to the matching Edition CLI binary. Leave blank to auto-resolve from Edition.",
         providerSettingsForm: { placeholder: "qodercli", clearWhenEmpty: "omit" },
       }),
     ),
@@ -91,7 +92,8 @@ export const QoderSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Config directory",
-        description: "Optional custom user config directory passed via --config-dir.",
+        description:
+          "Optional custom user config and credentials directory passed via --config-dir (overrides ~/.qoder or ~/.qoder-cn).",
         providerSettingsForm: { placeholder: "~/.qoder", clearWhenEmpty: "omit" },
       }),
     ),
@@ -114,8 +116,63 @@ export const QoderSettings = makeProviderSettingsSchema(
 );
 export type QoderSettings = typeof QoderSettings.Type;
 
+export type QoderPatSource = "instance-env" | "host-env";
+
+export interface QoderEditionBinaryMismatch {
+  readonly configuredEdition: QoderEdition;
+  readonly inferredEdition: QoderEdition;
+  readonly binaryPath: string;
+}
+
 export function resolveQoderBrand(edition: QoderEdition | undefined): QoderBrand {
   return QODER_EDITION_BRANDS[edition === "cn" ? "cn" : "global"];
+}
+
+export function inferQoderEditionFromBinaryPath(binaryPath: string): QoderEdition | undefined {
+  const cleaned = binaryPath.trim().replace(/^["']|["']$/g, "");
+  if (cleaned.length === 0) return undefined;
+  const normalized = cleaned.replaceAll("\\", "/").replace(/\/+$/, "");
+  const baseName = normalized.slice(normalized.lastIndexOf("/") + 1).toLowerCase();
+  const stem = baseName.replace(/\.(?:exe|cmd|bat|ps1|com|sh)$/i, "");
+  if (stem === "qoderclicn") return "cn";
+  if (stem === "qodercli") return "global";
+  const lowerPath = normalized.toLowerCase();
+  if (
+    lowerPath.includes("/@qodercn-ai/qoderclicn/") ||
+    lowerPath.endsWith("/@qodercn-ai/qoderclicn")
+  ) {
+    return "cn";
+  }
+  if (lowerPath.includes("/@qoder-ai/qodercli/") || lowerPath.endsWith("/@qoder-ai/qodercli")) {
+    return "global";
+  }
+  return undefined;
+}
+
+export function detectQoderEditionBinaryMismatch(
+  settings: Pick<QoderSettings, "edition" | "binaryPath">,
+): QoderEditionBinaryMismatch | undefined {
+  const configuredEdition: QoderEdition = settings.edition === "cn" ? "cn" : "global";
+  const binaryPath = settings.binaryPath.trim();
+  const inferredEdition = inferQoderEditionFromBinaryPath(binaryPath);
+  if (inferredEdition === undefined || inferredEdition === configuredEdition) {
+    return undefined;
+  }
+  return {
+    configuredEdition,
+    inferredEdition,
+    binaryPath,
+  };
+}
+
+export function formatQoderEditionMismatchMessage(
+  mismatch: QoderEditionBinaryMismatch,
+  configDir?: string,
+): string {
+  const configuredBrand = resolveQoderBrand(mismatch.configuredEdition);
+  const inferredBrand = resolveQoderBrand(mismatch.inferredEdition);
+  const credentialLocation = configDir ?? `~/${configuredBrand.configDirName}`;
+  return `Binary path "${mismatch.binaryPath}" targets ${inferredBrand.displayName} (${inferredBrand.defaultBinary}), but Edition is set to ${configuredBrand.displayName} (${configuredBrand.defaultBinary}). Credentials resolve from Edition (${credentialLocation}). Change Edition to ${inferredBrand.displayName} or update Binary path before signing in or out.`;
 }
 
 export function resolveQoderBinaryPath(

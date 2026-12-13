@@ -282,7 +282,29 @@ export const KimiProviderCapabilitiesV2 = {
     nativeItemIds: "strong",
     nativeRequestIds: "strong",
   },
+  orchestration: {
+    canRunAsWorker: true,
+    canLeadOrchestration: true,
+  },
 } satisfies OrchestrationV2ProviderCapabilities;
+
+export function buildKimiSessionCapabilities(
+  mcpReady: boolean,
+): OrchestrationV2ProviderCapabilities {
+  return {
+    ...KimiProviderCapabilitiesV2,
+    tools: {
+      ...KimiProviderCapabilitiesV2.tools,
+      supportsMcpTools: mcpReady,
+    },
+    orchestration: {
+      canRunAsWorker: true,
+      canLeadOrchestration: mcpReady,
+      mcpReady,
+      degradedReason: mcpReady ? null : "mcp_unavailable",
+    },
+  };
+}
 
 export interface KimiAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
@@ -621,7 +643,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
       const supportsFileUpload = Option.isSome(metaOpt)
         ? metaOpt.value.capabilities.file_upload
         : false;
-      const supportsMcp = Option.isSome(metaOpt) ? metaOpt.value.capabilities.mcp : true;
+      const supportsMcp = Option.isSome(metaOpt) && metaOpt.value.capabilities.mcp === true;
       const contextWindowBySlug = buildKimiContextWindowMap(liveModels);
       const isWindows = platform === "win32";
 
@@ -665,10 +687,17 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
         }).pipe(Effect.ignore),
       ).pipe(Effect.provideService(Scope.Scope, scope));
 
+      let syncSessionMcpCapabilities: (
+        mcpAvailable: boolean,
+        emitUpdate: boolean,
+      ) => Effect.Effect<void> = () => Effect.void;
+
       const syncMcpServersForThread = Effect.fnUntraced(function* (
         targetThreadId: ThreadId,
         targetCwd: string,
+        syncOptions?: { readonly emitUpdate?: boolean },
       ) {
+        const emitUpdate = syncOptions?.emitUpdate ?? true;
         const liveMcpSession = yield* mcpSessions.read(targetThreadId);
         const serverName = kimiN1McpServerName(targetThreadId);
 
@@ -683,6 +712,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
             }
             registeredUserMcps = [];
           }
+          yield* syncSessionMcpCapabilities(false, emitUpdate);
           return {
             mcpAvailable: false,
             mcpSession: liveMcpSession,
@@ -730,6 +760,8 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
               endpoint: liveMcpSession.endpoint,
               authorizationHeader: liveMcpSession.authorizationHeader,
             };
+          } else {
+            registeredN1Mcp = undefined;
           }
         }
 
@@ -797,6 +829,8 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
           }
         }
 
+        yield* syncSessionMcpCapabilities(mcpAvailable, emitUpdate);
+
         return {
           mcpAvailable,
           mcpSession: liveMcpSession,
@@ -812,6 +846,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
         return findMatchingKimiWorkspace(fresh, targetDir, isWindows)?.id;
       });
 
+      const initialMcp = yield* syncMcpServersForThread(input.threadId, cwd, { emitUpdate: false });
       const now = yield* DateTime.now;
       let sessionEntity: OrchestrationV2ProviderSession = {
         id: input.providerSessionId,
@@ -820,7 +855,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
         status: "ready",
         cwd,
         model: resolveModelSlug(input.modelSelection),
-        capabilities: KimiProviderCapabilitiesV2,
+        capabilities: buildKimiSessionCapabilities(initialMcp.mcpAvailable),
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -866,6 +901,35 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
 
       const emit = (event: ProviderAdapter.ProviderAdapterV2Event) =>
         Queue.offer(events, event).pipe(Effect.asVoid);
+
+      syncSessionMcpCapabilities = Effect.fnUntraced(function* (
+        mcpAvailable: boolean,
+        emitUpdate: boolean,
+      ) {
+        if (!mcpAvailable) {
+          orchestrationInstructionsSent = false;
+        }
+        const currentCaps = sessionEntity.capabilities;
+        if (
+          currentCaps.tools.supportsMcpTools === mcpAvailable &&
+          currentCaps.orchestration?.mcpReady === mcpAvailable &&
+          currentCaps.orchestration?.canLeadOrchestration === mcpAvailable
+        ) {
+          return;
+        }
+        sessionEntity = {
+          ...sessionEntity,
+          capabilities: buildKimiSessionCapabilities(mcpAvailable),
+          updatedAt: yield* DateTime.now,
+        };
+        if (emitUpdate) {
+          yield* emit({
+            type: "provider_session.updated",
+            driver: KIMI_PROVIDER,
+            providerSession: sessionEntity,
+          });
+        }
+      });
 
       const updateSession = Effect.fnUntraced(function* (
         status: OrchestrationV2ProviderSession["status"],
@@ -3213,7 +3277,9 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
         instanceId: options.instanceId,
         driver: KIMI_PROVIDER,
         providerSessionId: input.providerSessionId,
-        providerSession: sessionEntity,
+        get providerSession() {
+          return sessionEntity;
+        },
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,
         hasPendingBackgroundWork: Effect.sync(
@@ -3235,6 +3301,7 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
               return yield* protocolError("Kimi Code thread belongs to another provider instance");
             }
 
+            const targetCwd = args.runtimePolicy.cwd ?? cwd;
             const requestedNativeId =
               args.forceNewNativeThread === true
                 ? undefined
@@ -3246,11 +3313,13 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
               thread.appThreadId === args.threadId &&
               (requestedNativeId === undefined || requestedNativeId === currentSessionId)
             ) {
+              yield* syncMcpServersForThread(args.threadId, targetCwd);
               return thread;
             }
 
             let sessionId: string;
             if (requestedNativeId !== undefined) {
+              yield* syncMcpServersForThread(args.threadId, targetCwd);
               const existingSession = yield* serverClient
                 .getSession(requestedNativeId, options.requestTimeoutMs)
                 .pipe(
@@ -3266,7 +3335,6 @@ export const makeKimiAdapterV2 = Effect.fn("makeKimiAdapterV2")(function* (
               yield* syncProfileIfNeeded(sessionId, args.modelSelection, args.runtimePolicy);
               yield* attachSessionStream(sessionId);
             } else {
-              const targetCwd = args.runtimePolicy.cwd ?? cwd;
               yield* syncMcpServersForThread(args.threadId, targetCwd);
               const workspaceId = yield* resolveWorkspaceId(targetCwd);
               const desired = yield* buildDesiredAgentConfig(

@@ -6,6 +6,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   managedRuntimeModeDenial,
   resolveOrchestrationMode,
+  type EffectiveOrchestrationState,
   type EnvironmentId,
   type ModelSelection,
   type OrchestrationMode,
@@ -54,6 +55,7 @@ import {
   type ComposerSettings,
   composerSettingsAtom,
   environmentProjects,
+  environmentThreadDetails,
   environmentThreadShells,
   selectThreadModel,
   setComposerOrchestrationMode,
@@ -72,6 +74,13 @@ import {
   optionDescriptors,
   withOption,
 } from "./modelOptions.ts";
+import {
+  nitroOrchestrationDegradedNotice,
+  nitroOrchestrationRoleLabel,
+  nitroOrchestrationValueLabel,
+  nitroWorkspaceDirectoryLabel,
+  resolveNitroOrchestrationState,
+} from "./orchestrationCapability.ts";
 import { ProviderIcon } from "./ProviderIcon.tsx";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -82,6 +91,8 @@ export type DraftModelPickerTarget = {
   readonly selection: ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
   readonly orchestrationMode?: OrchestrationMode;
+  readonly workspaceCwd?: string | null;
+  readonly workspaceMode?: "local" | "worktree";
   readonly onSelectModel: (selection: ModelSelection) => void;
   readonly onUpdateRuntimeMode: (runtimeMode: RuntimeMode) => void;
   readonly onUpdateOrchestrationMode?: (orchestrationMode: OrchestrationMode) => void;
@@ -114,6 +125,7 @@ const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
 /** The thread's model and permissions as the next message uses them: the composer's picks first. */
 export function useThreadPicks(ref: ThreadRef | null) {
   const shell = useAtomValue(ref ? environmentThreadShells.threadShellAtom(ref) : NO_SHELL);
+  const threadDetail = useAtomValue(ref ? environmentThreadDetails.threadAtom(ref) : NO_THREAD);
   const settings = useAtomValue(ref ? composerSettingsAtom(ref) : NO_SETTINGS);
   const config = useAtomValue(serverEnvironment.configValueAtom(ref?.environmentId ?? null));
   // A new-thread draft has no shell yet: its project and defaults stand in.
@@ -140,6 +152,16 @@ export function useThreadPicks(ref: ThreadRef | null) {
         option.selection.instanceId === selection?.instanceId &&
         option.selection.model === selection.model,
     ) ?? null;
+  const preferredOrchestrationMode: OrchestrationMode =
+    settings.orchestrationMode ??
+    (shell ? resolveOrchestrationMode(shell.orchestrationMode) : DEFAULT_ORCHESTRATION_MODE);
+  const orchestrationState = resolveNitroOrchestrationState({
+    preferredMode: preferredOrchestrationMode,
+    isSubagentThread: shell?.lineage.relationshipToParent === "subagent",
+    providerInstanceId: selection?.instanceId ?? null,
+    providers: config?.providers ?? [],
+    projection: threadDetail?.projection ?? null,
+  });
   return {
     config,
     projectId,
@@ -150,13 +172,18 @@ export function useThreadPicks(ref: ThreadRef | null) {
       settings.runtimeMode ??
       shell?.runtimeMode ??
       (draftProjectId ? defaultNewThreadRuntimeMode(config, draftProject) : "full-access"),
-    orchestrationMode:
-      settings.orchestrationMode ??
-      (shell ? resolveOrchestrationMode(shell.orchestrationMode) : DEFAULT_ORCHESTRATION_MODE),
+    orchestrationMode: preferredOrchestrationMode,
+    effectiveOrchestrationMode: orchestrationState.effectiveOrchestrationMode,
+    orchestrationDegradedReason: orchestrationState.orchestrationDegradedReason,
+    orchestrationState,
     canEditOrchestrationMode: shell?.lineage.relationshipToParent !== "subagent",
+    isFirstTurn: shell === null || shell.itemCount === 0,
+    workspaceCwd: shell?.worktreePath ?? draftProject?.workspaceRoot ?? null,
+    workspaceMode: shell?.worktreePath != null ? ("worktree" as const) : ("local" as const),
   };
 }
 const NO_SHELL = Atom.make(null);
+const NO_THREAD = Atom.make(null);
 const NO_PROJECT = Atom.make(null);
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
 
@@ -229,7 +256,11 @@ type OptionsState = {
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModes: ReadonlyArray<{ readonly mode: RuntimeMode; readonly label: string }>;
   readonly orchestrationMode: OrchestrationMode;
+  readonly orchestrationState: EffectiveOrchestrationState;
   readonly showOrchestrationMode: boolean;
+  readonly isFirstTurn: boolean;
+  readonly workspaceCwd: string | null;
+  readonly workspaceMode: "local" | "worktree";
   readonly currentModelLabel: string | null;
   readonly showModelSubtitle: boolean;
 };
@@ -544,22 +575,23 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
     ),
   });
   if (state.showOrchestrationMode) {
+    const orchestrateUnavailable = state.orchestrationState.leadUnavailableReason !== null;
     const orchestrationChoices: ReadonlyArray<{
       readonly mode: OrchestrationMode;
       readonly label: string;
     }> = [
-      { mode: "orchestrate", label: msg("Orchestrate") },
+      {
+        mode: "orchestrate",
+        label: orchestrateUnavailable ? msg("Orchestrate (Solo fallback)") : msg("Orchestrate"),
+      },
       { mode: "solo", label: msg("Solo") },
     ];
-    const orchestrationLabel = orchestrationChoices.find(
-      (choice) => choice.mode === state.orchestrationMode,
-    )?.label;
     rows.push({
       key: "orchestration",
       node: (
         <OptionMenuRow
           label={m(msg("Orchestration"))}
-          value={orchestrationLabel === undefined ? state.orchestrationMode : m(orchestrationLabel)}
+          value={nitroOrchestrationValueLabel(state.orchestrationState, m)}
           items={orchestrationChoices.map((choice) => ({
             id: choice.mode,
             title: m(choice.label),
@@ -573,6 +605,16 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
       ),
     });
   }
+
+  const degradedReason = state.showOrchestrationMode
+    ? state.orchestrationState.orchestrationDegradedReason
+    : null;
+  const isFullAccess = state.runtimeMode === "full-access";
+  const workspaceDir = state.workspaceCwd ? nitroWorkspaceDirectoryLabel(state.workspaceCwd) : null;
+  const workspaceModeText =
+    state.workspaceMode === "worktree" ? m(msg("Worktree")) : m(msg("Local"));
+  const runtimeSummaryText = runtimeLabel === undefined ? state.runtimeMode : m(runtimeLabel);
+  const roleSummaryText = nitroOrchestrationRoleLabel(state.orchestrationState, m);
 
   return (
     <View
@@ -616,6 +658,55 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
           </Fragment>
         ))}
       </View>
+      {degradedReason !== null ? (
+        <View
+          layout={{ paddingLeft: 12, paddingRight: 12, paddingTop: 8, paddingBottom: 8 }}
+          style={{
+            background: themeColorWithAlpha(theme.warning, 0.12),
+            cornerRadius: 12,
+            cornerCurve: "continuous",
+          }}
+        >
+          <Text fontSize={12} color={theme.warning}>
+            {nitroOrchestrationDegradedNotice(degradedReason, m)}
+          </Text>
+        </View>
+      ) : null}
+      {state.isFirstTurn ? (
+        <View
+          layout={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+          }}
+        >
+          {workspaceDir !== null ? (
+            <Text fontSize={12} color={theme.secondary} numberOfLines={1} ellipsizeMode="tail">
+              {`${workspaceModeText} · ${workspaceDir}`}
+            </Text>
+          ) : null}
+          <Text
+            fontSize={12}
+            fontWeight={isFullAccess ? "semibold" : "regular"}
+            color={isFullAccess ? theme.warning : theme.secondary}
+            numberOfLines={1}
+          >
+            {runtimeSummaryText}
+          </Text>
+          <Text
+            fontSize={12}
+            fontWeight={degradedReason !== null ? "semibold" : "regular"}
+            color={degradedReason !== null ? theme.warning : theme.secondary}
+            numberOfLines={1}
+          >
+            {roleSummaryText}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -657,6 +748,14 @@ function ModelPickerContent() {
   const draftConfig = useAtomValue(
     serverEnvironment.configValueAtom(draftTarget?.environmentId ?? null),
   );
+  const draftTargetProject = useAtomValue(
+    draftTarget && draftTarget.projectId
+      ? environmentProjects.projectAtom({
+          environmentId: draftTarget.environmentId,
+          projectId: draftTarget.projectId,
+        })
+      : NO_PROJECT,
+  );
   const draftOptions = draftTarget
     ? buildModelOptions(draftConfig, draftTarget.selection, draftTarget.projectId)
     : [];
@@ -678,6 +777,21 @@ function ModelPickerContent() {
   const showOrchestrationMode = draftTarget
     ? draftTarget.onUpdateOrchestrationMode !== undefined
     : threadPicks.canEditOrchestrationMode;
+  const orchestrationState = draftTarget
+    ? resolveNitroOrchestrationState({
+        preferredMode: orchestrationMode,
+        isSubagentThread: false,
+        providerInstanceId: selection?.instanceId ?? null,
+        providers: draftConfig?.providers ?? [],
+      })
+    : threadPicks.orchestrationState;
+  const isFirstTurn = draftTarget ? true : threadPicks.isFirstTurn;
+  const workspaceCwd = draftTarget
+    ? (draftTarget.workspaceCwd ?? draftTargetProject?.workspaceRoot ?? null)
+    : threadPicks.workspaceCwd;
+  const workspaceMode = draftTarget
+    ? (draftTarget.workspaceMode ?? "local")
+    : threadPicks.workspaceMode;
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
   const favoriteKeys = new Set(
@@ -856,7 +970,10 @@ function ModelPickerContent() {
     currentInVisibleRail ? "1" : "0",
     runtimeMode,
     runtimeModes.map((choice) => choice.mode).join(","),
-    showOrchestrationMode ? orchestrationMode : "",
+    showOrchestrationMode
+      ? `${orchestrationMode}:${orchestrationState.effectiveOrchestrationMode}:${orchestrationState.orchestrationDegradedReason ?? ""}:${orchestrationState.leadUnavailableReason ?? ""}`
+      : "",
+    isFirstTurn ? `1:${workspaceMode}:${workspaceCwd ?? ""}` : "0",
     descriptors
       .map((item) => `${item.id}=${String(getProviderOptionCurrentValue(item, selection) ?? "")}`)
       .join("|"),
@@ -870,7 +987,11 @@ function ModelPickerContent() {
     runtimeMode,
     runtimeModes,
     orchestrationMode,
+    orchestrationState,
     showOrchestrationMode,
+    isFirstTurn,
+    workspaceCwd,
+    workspaceMode,
     currentModelLabel: current?.shortName ?? selection?.model ?? null,
     showModelSubtitle: !currentInVisibleRail,
   };

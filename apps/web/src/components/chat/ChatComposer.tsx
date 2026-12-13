@@ -33,6 +33,7 @@ import type {
   ResponseContextRecord,
   ChatAttachment as ContractChatAttachment,
   ChatFileAttachment,
+  EffectiveOrchestrationState,
   EnvironmentId,
   ModelSelection,
   OrchestrationMode,
@@ -473,6 +474,7 @@ export interface ChatComposerProps {
   runtimeMode: RuntimeMode;
   defaultRuntimeMode?: RuntimeMode;
   orchestrationMode?: OrchestrationMode;
+  orchestrationState?: EffectiveOrchestrationState;
   showOrchestrationModeToggle?: boolean;
 
   lockedProvider: ProviderDriverKind | null;
@@ -660,6 +662,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     handleRuntimeModeChange,
     handleOrchestrationModeChange,
     orchestrationMode,
+    orchestrationState,
     showOrchestrationModeToggle,
     focusComposer,
     scheduleComposerFocus,
@@ -2856,6 +2859,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         compatibleRuntimeModeOptions={compatibleRuntimeModeOptions}
         handleRuntimeModeChange={handleRuntimeModeChange}
         {...(orchestrationMode !== undefined ? { orchestrationMode } : {})}
+        {...(orchestrationState !== undefined ? { orchestrationState } : {})}
         {...(handleOrchestrationModeChange !== undefined
           ? { onOrchestrationModeChange: handleOrchestrationModeChange }
           : {})}

@@ -49,8 +49,10 @@ import {
   resolveKimiBinaryPath,
   resolveKimiServerToken,
   resolveKimiServerUrl,
+  type KimiApiKeySource,
   type KimiSettings,
 } from "../settings.ts";
+import { resolveKimiEffectiveHomeDir } from "./auth.ts";
 import {
   kimiModelsFromSettings,
   parseKimiApiModels,
@@ -289,28 +291,41 @@ export const makePendingKimiProvider = Effect.fn("KimiProviderStatus.makePending
   });
 });
 
-function hasConfiguredApiKey(environment: NodeJS.ProcessEnv): boolean {
+function hasConfiguredApiKey(environment: NodeJS.ProcessEnv, platform: NodeJS.Platform): boolean {
+  if (platform === "win32") {
+    return Object.entries(environment).some(
+      ([key, value]) => key.toUpperCase() === KIMI_API_KEY_ENV_VAR && Boolean(value?.trim()),
+    );
+  }
   const value = environment[KIMI_API_KEY_ENV_VAR]?.trim();
   return value !== undefined && value.length > 0;
+}
+
+function kimiApiKeyLabel(apiKeySource: KimiApiKeySource | undefined): string {
+  if (apiKeySource === "host-env") return `Host env (${KIMI_API_KEY_ENV_VAR})`;
+  if (apiKeySource === "instance-env") return `Instance env (${KIMI_API_KEY_ENV_VAR})`;
+  return "API Key";
 }
 
 function buildAuthFromDiscovery(input: {
   readonly auth: KimiAuthInfo;
   readonly userInfo?: KimiOauthUserInfo;
   readonly apiKeyPresent: boolean;
+  readonly apiKeySource?: KimiApiKeySource | undefined;
   readonly externalServerUrl?: string;
 }): { readonly auth: ServerProviderAuth; readonly unauthenticatedMessage?: string } {
-  const { auth, userInfo, apiKeyPresent, externalServerUrl } = input;
+  const { auth, userInfo, apiKeyPresent, apiKeySource, externalServerUrl } = input;
   const endpoint = externalServerUrl;
   const managed = auth.managed_provider;
   const profile = userInfo?.kind === "ok" ? userInfo.userInfo : undefined;
+  const apiKeyLabel = kimiApiKeyLabel(apiKeySource);
 
   if (managed?.status === "authenticated" || auth.models_ready) {
     const label =
       profile?.nickname.trim() ||
       profile?.username?.trim() ||
       profile?.userLevelName.trim() ||
-      (managed !== null ? "Kimi OAuth" : apiKeyPresent ? "API Key" : undefined);
+      (managed !== null ? "Kimi OAuth" : apiKeyPresent ? apiKeyLabel : undefined);
     const type =
       profile?.userLevelName.trim() ||
       (managed !== null ? "oauth" : apiKeyPresent ? "apiKey" : "configured");
@@ -348,7 +363,7 @@ function buildAuthFromDiscovery(input: {
       auth: {
         status: "authenticated",
         type: "apiKey",
-        label: "API Key",
+        label: apiKeyLabel,
         ...(endpoint !== undefined ? { endpoint } : {}),
       },
     };
@@ -369,14 +384,24 @@ function buildDraftFromDiscovery(input: {
   readonly version: string | null;
   readonly checkedAt: string;
   readonly apiKeyPresent: boolean;
+  readonly apiKeySource?: KimiApiKeySource | undefined;
   readonly externalServerUrl?: string;
 }): ServerProviderDraft {
-  const { settings, discovery, version, checkedAt, apiKeyPresent, externalServerUrl } = input;
+  const {
+    settings,
+    discovery,
+    version,
+    checkedAt,
+    apiKeyPresent,
+    apiKeySource,
+    externalServerUrl,
+  } = input;
   const models = kimiModelsFromSettings(settings.customModels, discovery.models);
   const { auth, unauthenticatedMessage } = buildAuthFromDiscovery({
     auth: discovery.auth,
     ...(discovery.userInfo !== undefined ? { userInfo: discovery.userInfo } : {}),
     apiKeyPresent,
+    ...(apiKeySource !== undefined ? { apiKeySource } : {}),
     ...(externalServerUrl !== undefined ? { externalServerUrl } : {}),
   });
   const usageLimits: ServerProviderUsageLimits | undefined = kimiUsageToUsageLimits(
@@ -446,28 +471,45 @@ export const checkKimiProviderStatus = Effect.fn("KimiProviderStatus.check")(fun
   environment: NodeJS.ProcessEnv = process.env,
   cwd?: string,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
+  options?: { readonly apiKeySource?: KimiApiKeySource | undefined },
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const homeDirectory = yield* HostProcess.HomeDirectory;
+  const platform = yield* HostProcess.Platform;
   const fallbackModels = kimiModelsFromSettings(settings.customModels);
+  const probeEnv = buildKimiEnvironment(settings, providerProbeEnvironment(environment));
+  const effectiveHomeDir = resolveKimiEffectiveHomeDir({
+    settings,
+    environment: probeEnv,
+    homeDirectory,
+  });
+  const withRuntimePaths = (draft: ServerProviderDraft): ServerProviderDraft => ({
+    ...draft,
+    runtimePaths: {
+      homePath: effectiveHomeDir,
+      shadowHomePath: null,
+    },
+  });
 
   if (!settings.enabled) {
-    return buildServerProvider({
-      presentation: KIMI_PRESENTATION,
-      enabled: false,
-      checkedAt,
-      models: fallbackModels,
-      probe: {
-        installed: false,
-        version: null,
-        status: "warning",
-        auth: { status: "unknown" },
-        message: "Kimi Code is disabled in N1 Code settings.",
-      },
-    });
+    return withRuntimePaths(
+      buildServerProvider({
+        presentation: KIMI_PRESENTATION,
+        enabled: false,
+        checkedAt,
+        models: fallbackModels,
+        probe: {
+          installed: false,
+          version: null,
+          status: "warning",
+          auth: { status: "unknown" },
+          message: "Kimi Code is disabled in N1 Code settings.",
+        },
+      }),
+    );
   }
 
-  const probeEnv = buildKimiEnvironment(settings, providerProbeEnvironment(environment));
-  const apiKeyPresent = hasConfiguredApiKey(probeEnv);
+  const apiKeyPresent = hasConfiguredApiKey(probeEnv, platform);
   const externalServerUrl = resolveKimiServerUrl(settings);
 
   // External `serverUrl` mode connects directly without requiring a local `kimi` binary.
@@ -487,37 +529,41 @@ export const checkKimiProviderStatus = Effect.fn("KimiProviderStatus.check")(fun
         errorTag: causeErrorTag(discoveryExit.cause),
       });
       const formatted = formatExternalServerError(externalServerUrl, discoveryExit.cause);
-      return buildServerProvider({
-        presentation: KIMI_PRESENTATION,
-        enabled: true,
-        checkedAt,
-        models: fallbackModels,
-        slashCommands: [COMPACT_SLASH_COMMAND],
-        probe: {
-          installed: true,
-          version: null,
-          status: "error",
-          auth: formatted.auth,
-          message: formatted.message,
-        },
-      });
+      return withRuntimePaths(
+        buildServerProvider({
+          presentation: KIMI_PRESENTATION,
+          enabled: true,
+          checkedAt,
+          models: fallbackModels,
+          slashCommands: [COMPACT_SLASH_COMMAND],
+          probe: {
+            installed: true,
+            version: null,
+            status: "error",
+            auth: formatted.auth,
+            message: formatted.message,
+          },
+        }),
+      );
     }
 
     if (Option.isNone(discoveryExit.value)) {
-      return buildServerProvider({
-        presentation: KIMI_PRESENTATION,
-        enabled: true,
-        checkedAt,
-        models: fallbackModels,
-        slashCommands: [COMPACT_SLASH_COMMAND],
-        probe: {
-          installed: true,
-          version: null,
-          status: "error",
-          auth: { status: "unknown", endpoint: externalServerUrl },
-          message: `Timed out while connecting to the configured Kimi Code server at ${externalServerUrl}.`,
-        },
-      });
+      return withRuntimePaths(
+        buildServerProvider({
+          presentation: KIMI_PRESENTATION,
+          enabled: true,
+          checkedAt,
+          models: fallbackModels,
+          slashCommands: [COMPACT_SLASH_COMMAND],
+          probe: {
+            installed: true,
+            version: null,
+            status: "error",
+            auth: { status: "unknown", endpoint: externalServerUrl },
+            message: `Timed out while connecting to the configured Kimi Code server at ${externalServerUrl}.`,
+          },
+        }),
+      );
     }
 
     const discovery = discoveryExit.value.value;
@@ -529,30 +575,35 @@ export const checkKimiProviderStatus = Effect.fn("KimiProviderStatus.check")(fun
         advisory: yield* compatibility(ProviderDriverKind.make("kimi"), version),
       });
       if (broken !== undefined) {
-        return buildServerProvider({
-          presentation: KIMI_PRESENTATION,
-          enabled: true,
-          checkedAt,
-          models: fallbackModels,
-          probe: {
-            installed: true,
-            version,
-            status: "error",
-            auth: { status: "unknown", endpoint: externalServerUrl },
-            message: broken,
-          },
-        });
+        return withRuntimePaths(
+          buildServerProvider({
+            presentation: KIMI_PRESENTATION,
+            enabled: true,
+            checkedAt,
+            models: fallbackModels,
+            probe: {
+              installed: true,
+              version,
+              status: "error",
+              auth: { status: "unknown", endpoint: externalServerUrl },
+              message: broken,
+            },
+          }),
+        );
       }
     }
 
-    return buildDraftFromDiscovery({
-      settings,
-      discovery,
-      version,
-      checkedAt,
-      apiKeyPresent,
-      externalServerUrl,
-    });
+    return withRuntimePaths(
+      buildDraftFromDiscovery({
+        settings,
+        discovery,
+        version,
+        checkedAt,
+        apiKeyPresent,
+        apiKeySource: options?.apiKeySource,
+        externalServerUrl,
+      }),
+    );
   }
 
   // Local managed mode: verify `kimi --version` first.
@@ -567,72 +618,80 @@ export const checkKimiProviderStatus = Effect.fn("KimiProviderStatus.check")(fun
     const error = versionResult.failure;
     yield* Effect.logWarning("Kimi Code CLI health check failed.", { errorTag: error._tag });
     const missing = isCommandMissingCause(error);
-    return buildServerProvider({
-      presentation: KIMI_PRESENTATION,
-      enabled: true,
-      checkedAt,
-      models: fallbackModels,
-      probe: {
-        installed: !missing,
-        version: null,
-        status: "error",
-        auth: { status: "unknown" },
-        message: missing
-          ? "Kimi Code CLI (`kimi`) is not installed or not on PATH."
-          : "Failed to execute Kimi Code CLI health check.",
-      },
-    });
+    return withRuntimePaths(
+      buildServerProvider({
+        presentation: KIMI_PRESENTATION,
+        enabled: true,
+        checkedAt,
+        models: fallbackModels,
+        probe: {
+          installed: !missing,
+          version: null,
+          status: "error",
+          auth: { status: "unknown" },
+          message: missing
+            ? "Kimi Code CLI (`kimi`) is not installed or not on PATH."
+            : "Failed to execute Kimi Code CLI health check.",
+        },
+      }),
+    );
   }
 
   if (Option.isNone(versionResult.success)) {
-    return buildServerProvider({
-      presentation: KIMI_PRESENTATION,
-      enabled: true,
-      checkedAt,
-      models: fallbackModels,
-      probe: {
-        installed: true,
-        version: null,
-        status: "error",
-        auth: { status: "unknown" },
-        message: "Kimi Code CLI is installed but timed out while running `kimi --version`.",
-      },
-    });
+    return withRuntimePaths(
+      buildServerProvider({
+        presentation: KIMI_PRESENTATION,
+        enabled: true,
+        checkedAt,
+        models: fallbackModels,
+        probe: {
+          installed: true,
+          version: null,
+          status: "error",
+          auth: { status: "unknown" },
+          message: "Kimi Code CLI is installed but timed out while running `kimi --version`.",
+        },
+      }),
+    );
   }
 
   const versionOutput = versionResult.success.value;
   const version = parseCliVersionResult(versionOutput);
   if (versionOutput.code !== 0) {
-    return buildServerProvider({
-      presentation: KIMI_PRESENTATION,
-      enabled: true,
-      checkedAt,
-      models: fallbackModels,
-      probe: {
-        installed: true,
-        version,
-        status: "error",
-        auth: { status: "unknown" },
-        message: "Kimi Code CLI is installed but failed to run.",
-      },
-    });
+    return withRuntimePaths(
+      buildServerProvider({
+        presentation: KIMI_PRESENTATION,
+        enabled: true,
+        checkedAt,
+        models: fallbackModels,
+        probe: {
+          installed: true,
+          version,
+          status: "error",
+          auth: { status: "unknown" },
+          message: "Kimi Code CLI is installed but failed to run.",
+        },
+      }),
+    );
   }
 
   if (version === null) {
-    return buildServerProvider({
-      presentation: KIMI_PRESENTATION,
-      enabled: true,
-      checkedAt,
-      models: fallbackModels,
-      probe: {
-        installed: true,
-        version: null,
-        status: "error",
-        auth: { status: "unknown" },
-        message:
-          "N1 Code could not determine the Kimi Code version. Update Kimi Code, then refresh its status.",
-      },
-    });
+    return withRuntimePaths(
+      buildServerProvider({
+        presentation: KIMI_PRESENTATION,
+        enabled: true,
+        checkedAt,
+        models: fallbackModels,
+        probe: {
+          installed: true,
+          version: null,
+          status: "error",
+          auth: { status: "unknown" },
+          message:
+            "N1 Code could not determine the Kimi Code version. Update Kimi Code, then refresh its status.",
+        },
+      }),
+    );
   }
 
   const broken = brokenVersionDetail({
@@ -641,36 +700,40 @@ export const checkKimiProviderStatus = Effect.fn("KimiProviderStatus.check")(fun
     advisory: yield* compatibility(ProviderDriverKind.make("kimi"), version),
   });
   if (broken !== undefined) {
-    return buildServerProvider({
-      presentation: KIMI_PRESENTATION,
-      enabled: true,
-      checkedAt,
-      models: fallbackModels,
-      probe: {
-        installed: true,
-        version,
-        status: "error",
-        auth: { status: "unknown" },
-        message: broken,
-      },
-    });
+    return withRuntimePaths(
+      buildServerProvider({
+        presentation: KIMI_PRESENTATION,
+        enabled: true,
+        checkedAt,
+        models: fallbackModels,
+        probe: {
+          installed: true,
+          version,
+          status: "error",
+          auth: { status: "unknown" },
+          message: broken,
+        },
+      }),
+    );
   }
 
   const resolvedLaunchArgs = resolveKimiLaunchArgs(settings.launchArgs);
   if (!resolvedLaunchArgs.ok) {
-    return buildServerProvider({
-      presentation: KIMI_PRESENTATION,
-      enabled: true,
-      checkedAt,
-      models: fallbackModels,
-      probe: {
-        installed: true,
-        version,
-        status: "error",
-        auth: { status: "unknown" },
-        message: resolvedLaunchArgs.message,
-      },
-    });
+    return withRuntimePaths(
+      buildServerProvider({
+        presentation: KIMI_PRESENTATION,
+        enabled: true,
+        checkedAt,
+        models: fallbackModels,
+        probe: {
+          installed: true,
+          version,
+          status: "error",
+          auth: { status: "unknown" },
+          message: resolvedLaunchArgs.message,
+        },
+      }),
+    );
   }
 
   // Spawn short-lived `kimi web --port 0 --json` to probe auth, userinfo, usage, models, config.
@@ -687,13 +750,16 @@ export const checkKimiProviderStatus = Effect.fn("KimiProviderStatus.check")(fun
   ).pipe(Effect.timeoutOption(discoveryTimeoutMs), Effect.exit);
 
   if (Exit.isSuccess(discoveryExit) && Option.isSome(discoveryExit.value)) {
-    return buildDraftFromDiscovery({
-      settings,
-      discovery: discoveryExit.value.value,
-      version,
-      checkedAt,
-      apiKeyPresent,
-    });
+    return withRuntimePaths(
+      buildDraftFromDiscovery({
+        settings,
+        discovery: discoveryExit.value.value,
+        version,
+        checkedAt,
+        apiKeyPresent,
+        apiKeySource: options?.apiKeySource,
+      }),
+    );
   }
 
   if (Exit.isFailure(discoveryExit)) {
@@ -723,7 +789,7 @@ export const checkKimiProviderStatus = Effect.fn("KimiProviderStatus.check")(fun
       : undefined;
 
   const fallbackAuth: ServerProviderAuth = apiKeyPresent
-    ? { status: "authenticated", type: "apiKey", label: "API Key" }
+    ? { status: "authenticated", type: "apiKey", label: kimiApiKeyLabel(options?.apiKeySource) }
     : { status: "unknown" };
   const models = kimiModelsFromSettings(settings.customModels, parsedProviderList?.models ?? []);
 
@@ -732,41 +798,45 @@ export const checkKimiProviderStatus = Effect.fn("KimiProviderStatus.check")(fun
     (parsedProviderList !== undefined &&
       (parsedProviderList.models.length > 0 || parsedProviderList.hasProviders))
   ) {
-    return buildServerProvider({
+    return withRuntimePaths(
+      buildServerProvider({
+        presentation: KIMI_PRESENTATION,
+        enabled: true,
+        checkedAt,
+        models,
+        slashCommands: [COMPACT_SLASH_COMMAND],
+        probe: {
+          installed: true,
+          version,
+          status: "ready",
+          auth: fallbackAuth,
+          ...(parsedProviderList === undefined || parsedProviderList.models.length === 0
+            ? {
+                message:
+                  "Kimi Code is available, but N1 Code could not refresh its live server status. The live session will retry startup.",
+              }
+            : {}),
+        },
+      }),
+    );
+  }
+
+  return withRuntimePaths(
+    buildServerProvider({
       presentation: KIMI_PRESENTATION,
       enabled: true,
       checkedAt,
-      models,
+      models: fallbackModels,
       slashCommands: [COMPACT_SLASH_COMMAND],
       probe: {
         installed: true,
         version,
-        status: "ready",
+        status: "warning",
         auth: fallbackAuth,
-        ...(parsedProviderList === undefined || parsedProviderList.models.length === 0
-          ? {
-              message:
-                "Kimi Code is available, but N1 Code could not refresh its live server status. The live session will retry startup.",
-            }
-          : {}),
+        message: `N1 Code could not verify Kimi Code sign-in or model catalog. Run \`kimi login\` or configure ${KIMI_API_KEY_ENV_VAR} and refresh status.`,
       },
-    });
-  }
-
-  return buildServerProvider({
-    presentation: KIMI_PRESENTATION,
-    enabled: true,
-    checkedAt,
-    models: fallbackModels,
-    slashCommands: [COMPACT_SLASH_COMMAND],
-    probe: {
-      installed: true,
-      version,
-      status: "warning",
-      auth: fallbackAuth,
-      message: `N1 Code could not verify Kimi Code sign-in or model catalog. Run \`kimi login\` or configure ${KIMI_API_KEY_ENV_VAR} and refresh status.`,
-    },
-  });
+    }),
+  );
 });
 
 export const enrichKimiSnapshot = (input: {

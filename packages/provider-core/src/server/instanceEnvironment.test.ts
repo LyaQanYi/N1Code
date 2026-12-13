@@ -138,4 +138,40 @@ describe("mergeProviderInstanceEnvironment", () => {
       });
     }),
   );
+
+  it.effect(
+    "strips listed host variables without mutating baseEnv while keeping explicit instance values",
+    () =>
+      Effect.gen(function* () {
+        const hostEnv = {
+          PATH: "/bin",
+          KIMI_API_KEY: "sk-host-secret",
+          OTHER_VAR: "keep",
+        };
+
+        const strippedEmpty = yield* mergeProviderInstanceEnvironment(undefined, hostEnv, {
+          stripHostVariables: ["KIMI_API_KEY"],
+        }).pipe(Effect.provideService(HostProcess.Platform, "linux"));
+        expect(strippedEmpty).toEqual({ PATH: "/bin", OTHER_VAR: "keep" });
+        expect(hostEnv.KIMI_API_KEY).toBe("sk-host-secret");
+
+        const explicitOverride = yield* mergeProviderInstanceEnvironment(
+          [{ name: "KIMI_API_KEY", value: "sk-instance-key", sensitive: true }],
+          hostEnv,
+          { stripHostVariables: ["KIMI_API_KEY"] },
+        ).pipe(Effect.provideService(HostProcess.Platform, "linux"));
+        expect(explicitOverride).toEqual({
+          PATH: "/bin",
+          OTHER_VAR: "keep",
+          KIMI_API_KEY: "sk-instance-key",
+        });
+
+        const winStripped = yield* mergeProviderInstanceEnvironment(
+          [],
+          { PATH: "/bin", kimi_api_key: "sk-win-host" },
+          { stripHostVariables: ["KIMI_API_KEY"] },
+        ).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+        expect(winStripped).toEqual({ PATH: "/bin" });
+      }),
+  );
 });

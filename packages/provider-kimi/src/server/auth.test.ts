@@ -795,6 +795,234 @@ it.layer(driverTestLayer)("KimiDriver setup.canAuthenticate & auth wiring", (it)
         assert.strictEqual(missingSnap.auth.canLogout, false);
       }),
   );
+
+  it.effect(
+    "isolates independent homeDir Kimi instances from host KIMI_API_KEY unless inheritHostAuthEnv is enabled",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "kimi-dual-home-" });
+        const defaultHome = path.join(fakeHome, ".kimi-code");
+        const workHome = path.join(fakeHome, "kimi-work");
+        const defaultCred = path.join(defaultHome, "credentials", "kimi-code.json");
+        const workCred = path.join(workHome, "credentials", "kimi-code.json");
+        yield* fs.makeDirectory(path.dirname(defaultCred), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(workCred), { recursive: true });
+        yield* fs.writeFileString(defaultCred, '{"access_token":"default-oauth"}');
+        yield* fs.writeFileString(workCred, '{"access_token":"work-oauth"}');
+
+        const hostEnv = {
+          HOME: fakeHome,
+          KIMI_API_KEY: "sk-host-super-secret",
+        };
+        const spawnedLogins: SpawnRecord[] = [];
+
+        const makeDualSpawner = () =>
+          ChildProcessSpawner.make((cmd) => {
+            if (!ChildProcess.isStandardCommand(cmd)) {
+              return Effect.die("Expected standard command");
+            }
+            const args = stringifyWords(cmd.args);
+            const env = stringifyEnv(cmd.options.env);
+            if (args[0] === "--version") {
+              return Effect.succeed(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(900_003_001),
+                  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                  exitStatus: Effect.succeed({
+                    _tag: "Exited",
+                    code: ChildProcessSpawner.ExitCode(0),
+                  }),
+                  isRunning: Effect.succeed(false),
+                  kill: () => Effect.void,
+                  unref: Effect.succeed(Effect.void),
+                  stdin: Sink.drain,
+                  stdout: Stream.succeed(encoder.encode("2.9.1\n")),
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                }),
+              );
+            }
+            if (args[0] === "provider") {
+              return Effect.succeed(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(900_003_002),
+                  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                  exitStatus: Effect.succeed({
+                    _tag: "Exited",
+                    code: ChildProcessSpawner.ExitCode(0),
+                  }),
+                  isRunning: Effect.succeed(false),
+                  kill: () => Effect.void,
+                  unref: Effect.succeed(Effect.void),
+                  stdin: Sink.drain,
+                  stdout: Stream.succeed(encoder.encode('{"providers":{},"models":{}}')),
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                }),
+              );
+            }
+            if (args[0] === "login") {
+              spawnedLogins.push({ command: cmd.command, args, env });
+              return Effect.succeed(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(900_003_003),
+                  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                  exitStatus: Effect.succeed({
+                    _tag: "Exited",
+                    code: ChildProcessSpawner.ExitCode(0),
+                  }),
+                  isRunning: Effect.succeed(false),
+                  kill: () => Effect.void,
+                  unref: Effect.succeed(Effect.void),
+                  stdin: Sink.drain,
+                  stdout: Stream.empty,
+                  stderr: Stream.succeed(
+                    encoder.encode(
+                      "Opening browser for Kimi device login: https://www.kimi.ai/code/authorize_device?user_code=WORK-2026\n",
+                    ),
+                  ),
+                  all: Stream.empty,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                }),
+              );
+            }
+            return Effect.fail(
+              PlatformError.systemError({
+                _tag: "NotFound",
+                module: "ChildProcess",
+                method: "spawn",
+                pathOrDescriptor: "kimi",
+              }),
+            );
+          });
+
+        const spawner = makeDualSpawner();
+
+        // 1. Default instance (`kimi`, no custom homeDir) inherits host KIMI_API_KEY by default.
+        const defaultInstance = yield* KimiDriver.create({
+          instanceId: ProviderInstanceId.make("kimi"),
+          displayName: "Kimi Code",
+          environment: [],
+          enabled: true,
+          config: { ...BASE_SETTINGS, enabled: true },
+        }).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, fakeHome),
+          Effect.provideService(HostProcess.Environment, hostEnv),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const defaultSnap = yield* defaultInstance.snapshot.refresh;
+        assert.strictEqual(defaultSnap.setup?.canAuthenticate, false);
+        assert.strictEqual(defaultSnap.auth.canLogout, false);
+        assert.strictEqual(defaultSnap.auth.type, "apiKey");
+        assert.strictEqual(defaultSnap.auth.label, "Host env (KIMI_API_KEY)");
+        assert.strictEqual(defaultSnap.runtimePaths?.homePath, defaultHome);
+        assert.strictEqual(JSON.stringify(defaultSnap).includes("sk-host-super-secret"), false);
+
+        const defaultLogoutExit = yield* Effect.exit(defaultInstance.auth!.logout(Effect.void));
+        assert.strictEqual(Exit.isFailure(defaultLogoutExit), true);
+
+        // 2. Non-default custom-homeDir instance strips host KIMI_API_KEY by default so OAuth login/logout work independently.
+        const isolatedInstance = yield* KimiDriver.create({
+          instanceId: ProviderInstanceId.make("kimi-work"),
+          displayName: "Kimi Work",
+          environment: [],
+          enabled: true,
+          config: { ...BASE_SETTINGS, enabled: true, homeDir: workHome },
+        }).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, fakeHome),
+          Effect.provideService(HostProcess.Environment, hostEnv),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const isolatedSnap = yield* isolatedInstance.snapshot.refresh;
+        assert.strictEqual(isolatedSnap.setup?.canAuthenticate, true);
+        assert.strictEqual(isolatedSnap.auth.canLogout, true);
+        assert.strictEqual(isolatedSnap.runtimePaths?.homePath, workHome);
+        assert.strictEqual(JSON.stringify(isolatedSnap).includes("sk-host-super-secret"), false);
+
+        yield* isolatedInstance.auth!.start("client-work", Effect.void, KIMI_AUTH_METHOD_GLOBAL);
+        yield* waitForAuthState(
+          isolatedInstance.auth!.subscribe("client-work"),
+          (state) => state.phase === "failed" || state.phase === "succeeded",
+        );
+        assert.strictEqual(spawnedLogins.length, 1);
+        assert.strictEqual(spawnedLogins[0]!.env?.KIMI_CODE_HOME, workHome);
+        assert.isUndefined(spawnedLogins[0]!.env?.KIMI_API_KEY);
+
+        // Logging out isolated work instance falls back to removing ONLY workCred, leaving defaultCred intact.
+        const workLoggedOut = yield* isolatedInstance.auth!.logout(Effect.void);
+        assert.strictEqual(workLoggedOut.phase, "idle");
+        assert.strictEqual(yield* fs.exists(workCred), false);
+        assert.strictEqual(
+          yield* fs.readFileString(defaultCred),
+          '{"access_token":"default-oauth"}',
+        );
+
+        // 3. Explicit opt-in (`inheritHostAuthEnv: true`) on custom-homeDir instance inherits host KIMI_API_KEY.
+        const optInInstance = yield* KimiDriver.create({
+          instanceId: ProviderInstanceId.make("kimi-shared"),
+          displayName: "Kimi Shared",
+          environment: [],
+          enabled: true,
+          config: {
+            ...BASE_SETTINGS,
+            enabled: true,
+            homeDir: workHome,
+            inheritHostAuthEnv: true,
+          },
+        }).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, fakeHome),
+          Effect.provideService(HostProcess.Environment, hostEnv),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const optInSnap = yield* optInInstance.snapshot.refresh;
+        assert.strictEqual(optInSnap.setup?.canAuthenticate, false);
+        assert.strictEqual(optInSnap.auth.label, "Host env (KIMI_API_KEY)");
+        assert.strictEqual(JSON.stringify(optInSnap).includes("sk-host-super-secret"), false);
+
+        // 4. Explicit opt-out (`inheritHostAuthEnv: false`) on default instance strips host KIMI_API_KEY.
+        const optOutDefault = yield* KimiDriver.create({
+          instanceId: ProviderInstanceId.make("kimi"),
+          displayName: "Kimi Code",
+          environment: [],
+          enabled: true,
+          config: { ...BASE_SETTINGS, enabled: true, inheritHostAuthEnv: false },
+        }).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, fakeHome),
+          Effect.provideService(HostProcess.Environment, hostEnv),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const optOutSnap = yield* optOutDefault.snapshot.refresh;
+        assert.strictEqual(optOutSnap.setup?.canAuthenticate, true);
+        assert.strictEqual(optOutSnap.auth.canLogout, true);
+
+        // 5. Explicit per-instance KIMI_API_KEY on an isolated instance still overrides cleanly without leaking plaintext.
+        const ownKeyInstance = yield* KimiDriver.create({
+          instanceId: ProviderInstanceId.make("kimi-own-key"),
+          displayName: "Kimi Own Key",
+          environment: [
+            { name: "KIMI_API_KEY", value: "sk-instance-only-secret", sensitive: true },
+          ],
+          enabled: true,
+          config: { ...BASE_SETTINGS, enabled: true, homeDir: workHome },
+        }).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, fakeHome),
+          Effect.provideService(HostProcess.Environment, hostEnv),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const ownKeySnap = yield* ownKeyInstance.snapshot.refresh;
+        assert.strictEqual(ownKeySnap.setup?.canAuthenticate, false);
+        assert.strictEqual(ownKeySnap.auth.label, "Instance env (KIMI_API_KEY)");
+        assert.strictEqual(JSON.stringify(ownKeySnap).includes("sk-instance-only-secret"), false);
+        assert.strictEqual(JSON.stringify(ownKeySnap).includes("sk-host-super-secret"), false);
+      }),
+  );
 });
 
 // Keep ProviderSetupError imported & exercised for failure typing verification.

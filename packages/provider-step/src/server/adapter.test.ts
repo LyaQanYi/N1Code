@@ -306,6 +306,14 @@ describe("provider-step adapter & driver helpers", () => {
       expect(collected).toContain("message.updated");
       expect(collected).toContain("runtime_request.updated");
       expect(collected).toContain("provider_turn.updated");
+
+      const caps = yield* adapter.getCapabilities();
+      expect(caps.tools.supportsMcpTools).toBe(false);
+      expect(caps.orchestration).toEqual({
+        canRunAsWorker: true,
+        canLeadOrchestration: false,
+        degradedReason: "provider_unsupported",
+      });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

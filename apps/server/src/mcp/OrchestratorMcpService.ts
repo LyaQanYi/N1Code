@@ -59,6 +59,7 @@ import {
   type ProviderOptionSelection,
   ProviderRequestKind,
   resolveOrchestrationMode,
+  resolveProviderOrchestrationCapabilities,
   type RuntimeMode,
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
@@ -3039,6 +3040,9 @@ const make = Effect.gen(function* () {
               (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
               isFavorite(model),
           });
+          const orchestrationCaps = resolveProviderOrchestrationCapabilities({
+            orchestration: provider.orchestrationCapabilities,
+          });
           return {
             providerInstanceId: provider.instanceId,
             driverKind: provider.driver,
@@ -3061,6 +3065,9 @@ const make = Effect.gen(function* () {
               : { runtimeModes: [...provider.supportedRuntimeModes] }),
             canRunChildTask: constraints.length === 0,
             canRunCrossProviderChildTask: constraints.length === 0,
+            canRunAsWorker: constraints.length === 0 && orchestrationCaps.canRunAsWorker,
+            canLeadOrchestration:
+              constraints.length === 0 && orchestrationCaps.canLeadOrchestration,
             constraints: [...constraints],
           };
         }),

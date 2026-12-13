@@ -1,9 +1,16 @@
 name: Setup APT mirrors
 description: Configure Ubuntu package downloads with automatic mirror failover.
+inputs:
+  components:
+    description: Optional APT Components list override for ubuntu.sources (e.g. "main universe").
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
     - shell: bash
+      env:
+        APT_COMPONENTS: ${{ inputs.components }}
       run: |
         mirrors=(
           https://archive.ubuntu.com/ubuntu
@@ -23,14 +30,28 @@ runs:
         done
         (( ${#live[@]} )) || live=("${mirrors[@]}")
 
-        # Replace the existing Blacksmith mirror list as well as direct sources.
+        mirror_file=/etc/apt/ubuntu-mirrors.txt
         for i in "${!live[@]}"; do printf '%s\tpriority:%s\n' "${live[i]}" "$((i + 1))"; done \
-          | sudo tee /etc/apt/blacksmith-ubuntu-mirrors.txt > /dev/null
+          | sudo tee "$mirror_file" > /dev/null
+
+        # Also update the Blacksmith mirror list when running on a Blacksmith runner.
+        if [ -f /etc/apt/blacksmith-ubuntu-mirrors.txt ]; then
+          sudo cp "$mirror_file" /etc/apt/blacksmith-ubuntu-mirrors.txt
+          sudo sed -i 's|http://|https://|g' /etc/apt/blacksmith-ubuntu-mirrors.txt
+        fi
 
         # APT's mirror transport retries each file against the next server.
         sudo find /etc/apt -maxdepth 2 -type f \( -name '*.list' -o -name '*.sources' \) \
           -exec sed -i -E \
-          's#https?://(([^/]+\.)?archive|security)\.ubuntu\.com/ubuntu/?#mirror+file:/etc/apt/blacksmith-ubuntu-mirrors.txt#g' {} +
+          "s#https?://(([^/]+\.)?archive|security)\.ubuntu\.com/ubuntu/?#mirror+file:${mirror_file}#g" {} +
+
+        if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+          sed_args=(-e 's|http://|https://|g')
+          if [ -n "$APT_COMPONENTS" ]; then
+            sed_args+=(-e "s|^Components: .*|Components: ${APT_COMPONENTS}|")
+          fi
+          sudo sed -i "${sed_args[@]}" /etc/apt/sources.list.d/ubuntu.sources
+        fi
 
         # Move on to a fallback before an unreachable server exhausts the job. apt tries every
         # file on a stalled server first and waits this long for each one.

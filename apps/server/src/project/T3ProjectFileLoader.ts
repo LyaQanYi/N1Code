@@ -7,10 +7,28 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
-import { PROJECT_FILE_NAMES, type ProjectFileName, type T3ProjectFile } from "@n1code/contracts";
+import {
+  PROJECT_FILE_NAMES,
+  ProjectFileNameSchema,
+  type ProjectFileName,
+  type ProjectId,
+  type ProjectResolveConfigResult,
+  type ServerSettings,
+  type T3ProjectFile,
+} from "@n1code/contracts";
+import {
+  type LegacyProjectSettingsFields,
+  resolveProjectSettings,
+} from "@n1code/shared/projectSettings";
 import { T3ProjectFileFromJson } from "@n1code/shared/t3ProjectFile";
 
 const decodeT3ProjectFileJson = Schema.decodeEffect(T3ProjectFileFromJson);
+
+const formatSchemaErrorReason = (error: Schema.SchemaError): string =>
+  error.message
+    .replace(/\s*\n\s*/g, " ")
+    .trim()
+    .slice(0, 500);
 
 export interface LoadedProjectFileText {
   readonly fileName: ProjectFileName;
@@ -18,10 +36,23 @@ export interface LoadedProjectFileText {
   readonly contents: string;
 }
 
+interface LoadedProjectFile {
+  readonly fileName: ProjectFileName;
+  readonly filePath: string;
+  readonly file: T3ProjectFile;
+}
+
 export interface ProjectFileReadFailure {
   readonly fileName: ProjectFileName;
   readonly filePath: string;
   readonly error: PlatformError.PlatformError;
+}
+
+interface ResolveProjectConfigServiceInput {
+  readonly cwd: string;
+  readonly projectId?: ProjectId | null | undefined;
+  readonly settings: ServerSettings;
+  readonly project?: LegacyProjectSettingsFields | null | undefined;
 }
 
 /**
@@ -85,20 +116,85 @@ export class T3ProjectFileLoadError extends Schema.TaggedError<T3ProjectFileLoad
   {
     operation: Schema.Literals(["read", "decode"]),
     workspaceRoot: Schema.String,
+    fileName: ProjectFileNameSchema,
     filePath: Schema.String,
+    reason: Schema.optional(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    return `Failed to ${this.operation} project config at ${this.filePath}.`;
+    return this.reason
+      ? `Failed to ${this.operation} project config at ${this.filePath}: ${this.reason}`
+      : `Failed to ${this.operation} project config at ${this.filePath}.`;
   }
 }
+
+/**
+ * Loads and validates `n1.json` (falling back to `t3.json` ONLY when `n1.json` does not exist).
+ * An existing file that fails to read or fails JSON/schema validation fails explicitly without fallback.
+ */
+export const loadProjectFileStrict = Effect.fn("T3ProjectFileLoader.loadStrict")(function* (
+  workspaceRoot: string,
+  options?: {
+    readonly regularFileOnly?: boolean;
+    readonly path?: Path.Path;
+  },
+): Effect.fn.Return<
+  Option.Option<LoadedProjectFile>,
+  T3ProjectFileLoadError,
+  FileSystem.FileSystem
+> {
+  const loaded = yield* readProjectFileText(workspaceRoot, options).pipe(
+    Effect.mapError(
+      (failure) =>
+        new T3ProjectFileLoadError({
+          operation: "read",
+          workspaceRoot,
+          fileName: failure.fileName,
+          filePath: failure.filePath,
+          reason: failure.error.reason._tag,
+          cause: failure.error,
+        }),
+    ),
+  );
+  if (Option.isNone(loaded)) {
+    return Option.none<LoadedProjectFile>();
+  }
+  const file = yield* decodeT3ProjectFileJson(loaded.value.contents).pipe(
+    Effect.catchTags({
+      SchemaError: (error) =>
+        Effect.fail(
+          new T3ProjectFileLoadError({
+            operation: "decode",
+            workspaceRoot,
+            fileName: loaded.value.fileName,
+            filePath: loaded.value.filePath,
+            reason: formatSchemaErrorReason(error),
+            cause: error,
+          }),
+        ),
+    }),
+  );
+  return Option.some<LoadedProjectFile>({
+    fileName: loaded.value.fileName,
+    filePath: loaded.value.filePath,
+    file,
+  });
+});
 
 export class T3ProjectFileLoader extends Context.Service<
   T3ProjectFileLoader,
   {
     /** Never fails; missing/unreadable/invalid files return none, with warnings for invalid files. */
     readonly load: (workspaceRoot: string) => Effect.Effect<Option.Option<T3ProjectFile>>;
+    /** Fails explicitly on unreadable or invalid `n1.json`/`t3.json` without falling back across files. */
+    readonly loadStrict: (
+      workspaceRoot: string,
+    ) => Effect.Effect<Option.Option<LoadedProjectFile>, T3ProjectFileLoadError>;
+    /** Resolves authoritative project config, settings, sources, scripts, and any config error. */
+    readonly resolveConfig: (
+      input: ResolveProjectConfigServiceInput,
+    ) => Effect.Effect<ProjectResolveConfigResult>;
   }
 >()("@n1-code/cli/project/T3ProjectFileLoader") {}
 
@@ -107,52 +203,127 @@ const logT3ProjectFileLoadError = (error: T3ProjectFileLoadError) =>
     Effect.annotateLogs({
       operation: error.operation,
       workspaceRoot: error.workspaceRoot,
+      fileName: error.fileName,
       filePath: error.filePath,
       errorTag: error._tag,
     }),
   );
+
+const buildResolvedConfigResult = (
+  input: ResolveProjectConfigServiceInput,
+  loaded:
+    | { readonly kind: "missing" }
+    | { readonly kind: "valid"; readonly value: LoadedProjectFile }
+    | { readonly kind: "invalid"; readonly error: T3ProjectFileLoadError },
+): ProjectResolveConfigResult => {
+  const file = loaded.kind === "valid" ? loaded.value.file : null;
+  const fileName = loaded.kind === "valid" ? loaded.value.fileName : null;
+  const resolved = resolveProjectSettings(
+    input.settings,
+    input.projectId ?? null,
+    input.project,
+    file,
+    fileName,
+  );
+  const effectiveSettings = {
+    defaultThreadEnvMode: resolved.settings.defaultThreadEnvMode,
+    worktreeSubmodules: resolved.settings.worktreeSubmodules,
+    newWorktreesStartFromOrigin: resolved.settings.newWorktreesStartFromOrigin,
+    defaultRuntimeMode: resolved.settings.defaultRuntimeMode,
+    defaultModelSelection: resolved.settings.defaultModelSelection,
+  };
+  const sources = {
+    defaultThreadEnvMode: resolved.sources.defaultThreadEnvMode,
+    worktreeSubmodules: resolved.sources.worktreeSubmodules,
+    newWorktreesStartFromOrigin: resolved.sources.newWorktreesStartFromOrigin,
+    defaultRuntimeMode: resolved.sources.defaultRuntimeMode,
+    defaultModelSelection: resolved.sources.defaultModelSelection,
+  };
+  if (loaded.kind === "valid") {
+    return {
+      status: "valid",
+      fileName: loaded.value.fileName,
+      filePath: loaded.value.filePath,
+      file: loaded.value.file,
+      scripts: loaded.value.file.scripts ?? [],
+      effectiveSettings,
+      sources,
+      error: null,
+    };
+  }
+  if (loaded.kind === "invalid") {
+    return {
+      status: "invalid",
+      fileName: loaded.error.fileName,
+      filePath: loaded.error.filePath,
+      file: null,
+      scripts: [],
+      effectiveSettings,
+      sources,
+      error: {
+        operation: loaded.error.operation,
+        fileName: loaded.error.fileName,
+        filePath: loaded.error.filePath,
+        message: loaded.error.message,
+      },
+    };
+  }
+  return {
+    status: "missing",
+    fileName: null,
+    filePath: null,
+    file: null,
+    scripts: [],
+    effectiveSettings,
+    sources,
+    error: null,
+  };
+};
 
 /** @public */
 export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
+  const loadStrict: T3ProjectFileLoader["Service"]["loadStrict"] = Effect.fn(
+    "T3ProjectFileLoader.loadStrict",
+  )(function* (workspaceRoot) {
+    return yield* loadProjectFileStrict(workspaceRoot, { path }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+    );
+  });
+
   const load: T3ProjectFileLoader["Service"]["load"] = Effect.fn("T3ProjectFileLoader.load")(
     function* (workspaceRoot) {
-      const loaded = yield* readProjectFileText(workspaceRoot, { path }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.catch((failure) =>
-          logT3ProjectFileLoadError(
-            new T3ProjectFileLoadError({
-              operation: "read",
-              workspaceRoot,
-              filePath: failure.filePath,
-              cause: failure.error,
-            }),
-          ).pipe(Effect.as(Option.none<LoadedProjectFileText>())),
-        ),
-      );
-      if (Option.isNone(loaded)) {
-        return Option.none<T3ProjectFile>();
-      }
-      return yield* decodeT3ProjectFileJson(loaded.value.contents).pipe(
-        Effect.asSome,
+      return yield* loadStrict(workspaceRoot).pipe(
+        Effect.map(Option.map((loaded) => loaded.file)),
         Effect.catchTags({
-          SchemaError: (error) =>
-            logT3ProjectFileLoadError(
-              new T3ProjectFileLoadError({
-                operation: "decode",
-                workspaceRoot,
-                filePath: loaded.value.filePath,
-                cause: error,
-              }),
-            ).pipe(Effect.as(Option.none<T3ProjectFile>())),
+          T3ProjectFileLoadError: (error) =>
+            logT3ProjectFileLoadError(error).pipe(Effect.as(Option.none<T3ProjectFile>())),
         }),
       );
     },
   );
 
-  return T3ProjectFileLoader.of({ load });
+  const resolveConfig: T3ProjectFileLoader["Service"]["resolveConfig"] = Effect.fn(
+    "T3ProjectFileLoader.resolveConfig",
+  )(function* (input) {
+    return yield* loadStrict(input.cwd).pipe(
+      Effect.map((loaded) =>
+        Option.isSome(loaded)
+          ? buildResolvedConfigResult(input, { kind: "valid", value: loaded.value })
+          : buildResolvedConfigResult(input, { kind: "missing" }),
+      ),
+      Effect.catchTags({
+        T3ProjectFileLoadError: (error) =>
+          logT3ProjectFileLoadError(error).pipe(
+            Effect.as(buildResolvedConfigResult(input, { kind: "invalid", error })),
+          ),
+      }),
+    );
+  });
+
+  return T3ProjectFileLoader.of({ load, loadStrict, resolveConfig });
 });
 
 export const layer = Layer.effect(T3ProjectFileLoader, make);

@@ -229,6 +229,11 @@ export const StepProviderCapabilitiesV2 = {
     nativeItemIds: "strong",
     nativeRequestIds: "strong",
   },
+  orchestration: {
+    canRunAsWorker: true,
+    canLeadOrchestration: false,
+    degradedReason: "provider_unsupported",
+  },
 } satisfies OrchestrationV2ProviderCapabilities;
 
 export interface StepAdapterV2Options {

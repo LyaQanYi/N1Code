@@ -93,6 +93,7 @@ import {
   type ProjectMutation,
   ProjectListEntriesError,
   ProjectReadFileError,
+  ProjectResolveConfigError,
   ProjectSearchContentsError,
   ProjectSearchEntriesError,
   ProjectWriteFileError,
@@ -252,6 +253,7 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
@@ -1568,6 +1570,7 @@ export const layerWsRpc = (
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
       const projectStore = yield* ProjectStore.ProjectStoreV2;
       const projectService = yield* ProjectService.ProjectService;
+      const projectFileLoader = yield* T3ProjectFileLoader.make;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
@@ -3385,6 +3388,31 @@ export const layerWsRpc = (
                 new ProjectReadFileError({
                   ...input,
                   ...projectFileFailureContext(cause),
+                  cause,
+                }),
+            ),
+          ),
+        [WS_METHODS.projectsResolveConfig]: (input) =>
+          Effect.all({
+            settings: serverSettings.getSettings,
+            project:
+              input.projectId !== undefined
+                ? projectService.getById(input.projectId)
+                : projectService.getByWorkspaceRoot(input.cwd),
+          }).pipe(
+            Effect.flatMap(({ settings, project }) => {
+              const record = Option.getOrUndefined(project);
+              return projectFileLoader.resolveConfig({
+                cwd: input.cwd,
+                projectId: input.projectId ?? record?.id ?? null,
+                settings,
+                project: record,
+              });
+            }),
+            Effect.mapError(
+              (cause) =>
+                new ProjectResolveConfigError({
+                  cwd: input.cwd,
                   cause,
                 }),
             ),

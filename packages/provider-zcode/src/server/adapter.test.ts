@@ -1458,6 +1458,13 @@ describe("ZcodeAdapterV2", () => {
       );
       assert.strictEqual(interruptedTerminal.status, "interrupted");
       assert.strictEqual(h.adapter.driver, ZCODE_PROVIDER);
+      const caps = yield* h.adapter.getCapabilities();
+      assert.strictEqual(caps.tools.supportsMcpTools, false);
+      assert.deepStrictEqual(caps.orchestration, {
+        canRunAsWorker: true,
+        canLeadOrchestration: false,
+        degradedReason: "provider_unsupported",
+      });
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });

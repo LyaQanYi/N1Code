@@ -5,8 +5,8 @@ import {
 } from "@n1code/client-runtime/environment";
 import {
   DEFAULT_SERVER_SETTINGS,
+  type ProjectResolveConfigResult,
   type ScopedProjectRef,
-  type T3ProjectFile,
   type ThreadId,
 } from "@n1code/contracts";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
@@ -44,7 +44,7 @@ import {
 } from "../lib/chatThreadActions";
 import type { EnvironmentProject } from "@n1code/client-runtime/state/shell";
 import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
-import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
+import { peekResolvedProjectConfig, readResolvedProjectConfig } from "../lib/t3ProjectFileDefaults";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
@@ -204,13 +204,16 @@ export function createNewThreadHandler(router: AnyRouter) {
           currentRouteTarget?.kind === "draft" ? currentRouteTarget.draftId : null,
         destinationDraftId,
       });
-    const envModeFor = (projectFile: T3ProjectFile | null): DraftThreadEnvMode =>
-      resolveNewThreadEnvMode({
+    const envModeFor = (resolvedConfig: ProjectResolveConfigResult | null): DraftThreadEnvMode => {
+      const projectFile = resolvedConfig?.status === "valid" ? resolvedConfig.file : null;
+      const projectFileSource = resolvedConfig?.status === "valid" ? resolvedConfig.fileName : null;
+      return resolveNewThreadEnvMode({
         projectSettings: resolveProjectSettings(
           targetServerSettings,
           project?.id ?? null,
           project,
           projectFile,
+          projectFileSource,
         ),
         workspaceRoot: project?.workspaceRoot ?? null,
         newProjectsRoot: environmentServerConfigs.get(projectRef.environmentId)?.newProjectsRoot,
@@ -225,12 +228,13 @@ export function createNewThreadHandler(router: AnyRouter) {
             [],
           ) > 0,
       });
+    };
     const startFromOriginFor = (envMode: DraftThreadEnvMode) =>
       resolveNewDraftStartFromOrigin({
         envMode,
         newWorktreesStartFromOrigin: projectSettings.settings.newWorktreesStartFromOrigin,
       });
-    // The draft opens without waiting on t3.json: a cold read takes seconds on a loaded host.
+    // The draft opens without waiting on n1.json/t3.json: a cold read takes seconds on a loaded host.
     // Its workspace default lands afterwards unless the user picked a workspace or sent first.
     const resolveDefaultEnvMode = () => {
       // Environment queries wait for a connection, so an offline machine's file is never read.
@@ -241,10 +245,18 @@ export function createNewThreadHandler(router: AnyRouter) {
           .get(environmentSummaries.connectedEnvironmentIdsAtom)
           .includes(project.environmentId);
       if (!consultProjectFile) return { envMode: envModeFor(null), applyProjectFile: () => {} };
-      const projectFileRead = readT3ProjectFile(project.environmentId, project.workspaceRoot);
-      const cachedProjectFile = peekT3ProjectFile(project.environmentId, project.workspaceRoot);
-      if (cachedProjectFile !== undefined) {
-        return { envMode: envModeFor(cachedProjectFile), applyProjectFile: () => {} };
+      const projectConfigRead = readResolvedProjectConfig(
+        project.environmentId,
+        project.workspaceRoot,
+        { projectId: project.id },
+      );
+      const cachedProjectConfig = peekResolvedProjectConfig(
+        project.environmentId,
+        project.workspaceRoot,
+        project.id,
+      );
+      if (cachedProjectConfig !== undefined) {
+        return { envMode: envModeFor(cachedProjectConfig), applyProjectFile: () => {} };
       }
       const envMode = envModeFor(null);
       const applyProjectFile = (draftId: DraftId) => {
@@ -252,8 +264,8 @@ export function createNewThreadHandler(router: AnyRouter) {
           draftId,
           projectRef,
           { envMode, startFromOrigin: startFromOriginFor(envMode) },
-          projectFileRead.then((projectFile) => {
-            const envMode = envModeFor(projectFile);
+          projectConfigRead.then((resolvedConfig) => {
+            const envMode = envModeFor(resolvedConfig);
             return { envMode, startFromOrigin: startFromOriginFor(envMode) };
           }),
         );

@@ -27,6 +27,7 @@ import {
   mergePathEntries,
   mergePathValues,
   npmShimExecutable,
+  npmShimTarget,
   preferGitForWindowsBinary,
   readEnvironmentFromLoginShell,
   readEnvironmentFromWindowsShell,
@@ -433,6 +434,117 @@ describe("npmShimExecutable", () => {
   });
 });
 
+// Modern npm cmd-shim format for Node.js CLI entrypoints.
+const NPM_NODE_SHIM = [
+  "@ECHO off",
+  "GOTO start",
+  ":find_dp0",
+  "SET dp0=%~dp0",
+  "EXIT /b",
+  ":start",
+  "SETLOCAL",
+  "CALL :find_dp0",
+  'IF EXIST "%dp0%\\node.exe" (',
+  '  SET "_prog=%dp0%\\node.exe"',
+  ") ELSE (",
+  '  SET "_prog=node"',
+  "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+  ")",
+  'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@tencent-ai\\codebuddy-code\\cli.js" %*',
+  "",
+].join("\r\n");
+
+const LEGACY_NPM_NODE_SHIM = [
+  '@IF EXIST "%~dp0\\node.exe" (',
+  '  "%~dp0\\node.exe"  "%~dp0\\node_modules\\@minimax-ai\\code\\cli.js" %*',
+  ") ELSE (",
+  "  @SETLOCAL",
+  "  @SET PATHEXT=%PATHEXT:;.JS;=;%",
+  '  node  "%~dp0\\node_modules\\@minimax-ai\\code\\cli.js" %*',
+  ")",
+  "",
+].join("\r\n");
+
+describe("npmShimTarget", () => {
+  const shimPath = "C:\\Users\\me\\AppData\\Roaming\\npm\\codebuddy.cmd";
+  const entryJs =
+    "C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@tencent-ai\\codebuddy-code\\cli.js";
+  const siblingNode = "C:\\Users\\me\\AppData\\Roaming\\npm\\node.exe";
+
+  it("resolves modern and legacy npm .cmd/.bat Node.js shims and native .exe shims", () => {
+    const exists = (filePath: string) => filePath === entryJs;
+    expect(npmShimTarget(shimPath, () => NPM_NODE_SHIM, exists)).toEqual({
+      kind: "node",
+      scriptPath: entryJs,
+      nodeArgs: [],
+      siblingNodeExecutable: undefined,
+    });
+    expect(
+      npmShimTarget(
+        shimPath.replace(".cmd", ".bat"),
+        () => NPM_NODE_SHIM.replace('"%_prog%"  ', '"%_prog%" --no-warnings '),
+        (filePath) => filePath === entryJs || filePath === siblingNode,
+      ),
+    ).toEqual({
+      kind: "node",
+      scriptPath: entryJs,
+      nodeArgs: ["--no-warnings"],
+      siblingNodeExecutable: siblingNode,
+    });
+
+    const legacyEntry =
+      "C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@minimax-ai\\code\\cli.js";
+    expect(
+      npmShimTarget(
+        "C:\\Users\\me\\AppData\\Roaming\\npm\\mcode.cmd",
+        () => LEGACY_NPM_NODE_SHIM,
+        (filePath) => filePath === legacyEntry,
+      ),
+    ).toEqual({
+      kind: "node",
+      scriptPath: legacyEntry,
+      nodeArgs: [],
+      siblingNodeExecutable: undefined,
+    });
+
+    const exeTarget =
+      "C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\opencode-ai\\bin\\opencode.exe";
+    expect(
+      npmShimTarget(
+        "C:\\Users\\me\\AppData\\Roaming\\npm\\opencode.cmd",
+        () => NPM_OPENCODE_SHIM,
+        (filePath) => filePath === exeTarget,
+      ),
+    ).toEqual({ kind: "executable", executable: exeTarget });
+  });
+
+  it("rejects custom shims with extra SET commands, missing scripts, or executable targets", () => {
+    const withCustomEnv = NPM_NODE_SHIM.replace("SETLOCAL", "SETLOCAL\r\nSET CUSTOM_FLAG=1");
+    expect(
+      npmShimTarget(
+        shimPath,
+        () => withCustomEnv,
+        () => true,
+      ),
+    ).toBeUndefined();
+    expect(
+      npmShimTarget(
+        shimPath,
+        () => NPM_NODE_SHIM,
+        () => false,
+      ),
+    ).toBeUndefined();
+    const staleExeTarget = NPM_NODE_SHIM.replace("cli.js", "cli.exe");
+    expect(
+      npmShimTarget(
+        shimPath,
+        () => staleExeTarget,
+        () => true,
+      ),
+    ).toBeUndefined();
+  });
+});
+
 effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
   it.effect("preserves PATH and PATHEXT order and discovers executables after a miss", () =>
     Effect.scoped(
@@ -532,6 +644,112 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
         shell: true,
       });
     }),
+  );
+
+  it.effect(
+    "bypasses Windows .cmd and .bat npm Node shims to preserve multiline and leading-dash args",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "n1-npm-node-shim-" });
+          const entryJs = path.join(dir, "node_modules", "@tencent-ai", "codebuddy-code", "cli.js");
+          const cmdShim = path.join(dir, "codebuddy.cmd");
+          const batShim = path.join(dir, "codebuddy.bat");
+          yield* fs.makeDirectory(path.dirname(entryJs), { recursive: true });
+          yield* fs.writeFileString(entryJs, "console.log('ok');\n");
+          yield* fs.writeFileString(cmdShim, NPM_NODE_SHIM);
+          yield* fs.writeFileString(batShim, NPM_NODE_SHIM);
+
+          const multilinePrompt = "line1\n\nline2\r\nline3";
+          const leadingDashArgs = ["--", "--version", "-h", "-p foo", multilinePrompt];
+          const nodeExe = "C:\\Program Files\\nodejs\\node.exe";
+
+          const withBypass = yield* resolveSpawnCommand("codebuddy", leadingDashArgs, {
+            env: { PATH: dir, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+            bypassNpmShim: true,
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "win32"),
+            Effect.provideService(CommandResolutionCache, new Map()),
+            Effect.provideService(SpawnExecutableResolution, (cmd) =>
+              cmd === "node" ? nodeExe : cmdShim,
+            ),
+          );
+          expect(withBypass).toEqual({
+            command: nodeExe,
+            args: [entryJs, ...leadingDashArgs],
+            shell: false,
+          });
+
+          // Even without bypassNpmShim, multiline args unwrap standard npm shims to avoid cmd.exe truncation.
+          const autoBypass = yield* resolveSpawnCommand("codebuddy", ["--", multilinePrompt], {
+            env: { PATH: dir, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "win32"),
+            Effect.provideService(CommandResolutionCache, new Map()),
+            Effect.provideService(SpawnExecutableResolution, (cmd) =>
+              cmd === "node" ? nodeExe : cmdShim,
+            ),
+          );
+          expect(autoBypass).toEqual({
+            command: nodeExe,
+            args: [entryJs, "--", multilinePrompt],
+            shell: false,
+          });
+
+          // A sibling node.exe beside a .bat shim wins over PATH lookup.
+          const siblingNode = path.join(dir, "node.exe");
+          yield* fs.writeFileString(siblingNode, "");
+          const fromBat = yield* resolveSpawnCommand("codebuddy", ["--", multilinePrompt], {
+            env: { PATH: dir, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+            bypassNpmShim: true,
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "win32"),
+            Effect.provideService(CommandResolutionCache, new Map()),
+            Effect.provideService(SpawnExecutableResolution, () => batShim),
+          );
+          expect(fromBat).toEqual({
+            command: siblingNode,
+            args: [entryJs, "--", multilinePrompt],
+            shell: false,
+          });
+        }),
+      ),
+  );
+
+  it.effect(
+    "guards CR/LF line breaks on the cmd.exe fallback path without truncation or command injection",
+    () =>
+      Effect.gen(function* () {
+        const command = yield* resolveSpawnCommand(
+          "custom-tool",
+          ["--", "line1\n\nline2\r\nline3", "safe\n& calc.exe", "--version", "-h", "-p foo"],
+          {
+            env: { PATH: "", PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+            bypassNpmShim: false,
+          },
+        ).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(CommandResolutionCache, new Map()),
+          Effect.provideService(SpawnExecutableResolution, () => "C:\\Tools\\custom-tool.cmd"),
+        );
+
+        expect(command.shell).toBe(true);
+        expect(command.args).toEqual([]);
+        expect(command.command).not.toMatch(/[\r\n]/);
+        expect(command.command).toBe(
+          [
+            String.raw`^"C:\Tools\custom-tool.cmd^"`,
+            String.raw`^"--^"`,
+            String.raw`^"line1^ ^ line2^ line3^"`,
+            String.raw`^"safe^ ^&^ calc.exe^"`,
+            String.raw`^"--version^"`,
+            String.raw`^"-h^"`,
+            String.raw`^"-p^ foo^"`,
+          ].join(" "),
+        );
+      }),
   );
 
   it.effect("resolves against the effective environment when extending host env", () =>

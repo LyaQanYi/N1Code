@@ -25,10 +25,13 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
+  detectQoderEditionBinaryMismatch,
+  formatQoderEditionMismatchMessage,
   resolveQoderAuthPayload,
   resolveQoderBinaryPath,
   resolveQoderBrand,
   resolveQoderConfigDir,
+  type QoderPatSource,
   type QoderSettings,
 } from "../settings.ts";
 
@@ -97,6 +100,24 @@ function classifyQoderLoginFailure(brandDisplayName: string, rawOutput: string):
   return `${brandDisplayName} sign-in failed. Start sign-in again.`;
 }
 
+export function resolveQoderEffectiveConfigDir(input: {
+  readonly settings: Pick<QoderSettings, "edition" | "configDir">;
+  readonly environment: Readonly<Record<string, string | undefined>>;
+  readonly homeDirectory: string;
+}): string {
+  const brand = resolveQoderBrand(input.settings.edition);
+  const explicitConfigDir = resolveQoderConfigDir(input.settings, input.environment);
+  if (explicitConfigDir !== undefined) {
+    return expandHomePath(explicitConfigDir, input.homeDirectory);
+  }
+  const cliHome =
+    input.environment[brand.cliHomeEnv]?.trim() ||
+    input.environment.HOME?.trim() ||
+    input.environment.USERPROFILE?.trim() ||
+    input.homeDirectory;
+  return expandHomePath(`~/${brand.configDirName}`, cliHome);
+}
+
 export function resolveQoderCredentialFilePath(input: {
   readonly settings: Pick<QoderSettings, "edition" | "configDir">;
   readonly environment: Readonly<Record<string, string | undefined>>;
@@ -104,16 +125,7 @@ export function resolveQoderCredentialFilePath(input: {
   readonly pathService: Path.Path;
 }): string {
   const brand = resolveQoderBrand(input.settings.edition);
-  const explicitConfigDir = resolveQoderConfigDir(input.settings, input.environment);
-  const cliHome =
-    input.environment[brand.cliHomeEnv]?.trim() ||
-    input.environment.HOME?.trim() ||
-    input.environment.USERPROFILE?.trim() ||
-    input.homeDirectory;
-  const configDir =
-    explicitConfigDir !== undefined
-      ? expandHomePath(explicitConfigDir, input.homeDirectory)
-      : input.pathService.join(cliHome, brand.configDirName);
+  const configDir = resolveQoderEffectiveConfigDir(input);
 
   const envVarName = brand.edition === "cn" ? "QODERCN_ENV" : "QODER_ENV";
   const qoderEnv = input.environment[envVarName]?.trim();
@@ -146,6 +158,7 @@ export interface QoderAuthOptions {
   readonly cwd: string;
   readonly credentialBindingKey: string;
   readonly onChanged: (signedIn: boolean) => Effect.Effect<void, ProviderSetupError>;
+  readonly patSource?: QoderPatSource | undefined;
 }
 
 export const makeQoderAuth = Effect.fn("makeQoderAuth")(function* (options: QoderAuthOptions) {
@@ -156,6 +169,7 @@ export const makeQoderAuth = Effect.fn("makeQoderAuth")(function* (options: Qode
   const homeDirectory = yield* HostProcess.HomeDirectory;
 
   const brand = resolveQoderBrand(options.settings.edition);
+  const editionMismatch = detectQoderEditionBinaryMismatch(options.settings);
   const hasApiKeyEnv =
     resolveQoderAuthPayload(options.settings.edition, options.environment).type === "accessToken";
 
@@ -176,6 +190,11 @@ export const makeQoderAuth = Effect.fn("makeQoderAuth")(function* (options: Qode
       ...(cause === undefined ? {} : { cause }),
     });
 
+  const effectiveConfigDir = resolveQoderEffectiveConfigDir({
+    settings: options.settings,
+    environment: options.environment,
+    homeDirectory,
+  });
   const credentialFilePath = resolveQoderCredentialFilePath({
     settings: options.settings,
     environment: options.environment,
@@ -334,10 +353,18 @@ export const makeQoderAuth = Effect.fn("makeQoderAuth")(function* (options: Qode
     if (!options.settings.enabled) {
       return yield* failure("start", `Enable ${brand.displayName} before signing in.`);
     }
+    if (editionMismatch !== undefined) {
+      return yield* failure(
+        "start",
+        formatQoderEditionMismatchMessage(editionMismatch, effectiveConfigDir),
+      );
+    }
     if (hasApiKeyEnv) {
       return yield* failure(
         "start",
-        `Remove ${brand.accessTokenEnv} from this provider's environment before using browser sign-in.`,
+        options.patSource === "host-env"
+          ? `${brand.accessTokenEnv} is inherited from the host environment. Unset ${brand.accessTokenEnv} before using browser sign-in.`
+          : `Remove ${brand.accessTokenEnv} from this provider's environment before using browser sign-in.`,
       );
     }
 
@@ -384,10 +411,18 @@ export const makeQoderAuth = Effect.fn("makeQoderAuth")(function* (options: Qode
   });
 
   const logout = Effect.gen(function* () {
+    if (editionMismatch !== undefined) {
+      return yield* failure(
+        "logout",
+        formatQoderEditionMismatchMessage(editionMismatch, effectiveConfigDir),
+      );
+    }
     if (hasApiKeyEnv) {
       return yield* failure(
         "logout",
-        `Remove ${brand.accessTokenEnv} from this provider's environment to disconnect it.`,
+        options.patSource === "host-env"
+          ? `${brand.accessTokenEnv} is inherited from the host environment. Unset ${brand.accessTokenEnv} to disconnect it.`
+          : `Remove ${brand.accessTokenEnv} from this provider's environment to disconnect it.`,
       );
     }
 
@@ -415,5 +450,8 @@ export const makeQoderAuth = Effect.fn("makeQoderAuth")(function* (options: Qode
   return {
     controller,
     usesApiKey: hasApiKeyEnv,
+    hasEditionMismatch: editionMismatch !== undefined,
+    effectiveConfigDir,
+    credentialFilePath,
   };
 });

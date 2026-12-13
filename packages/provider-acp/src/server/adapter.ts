@@ -1081,6 +1081,10 @@ export const AcpProviderCapabilitiesV2 = {
     nativeItemIds: "weak",
     nativeRequestIds: "weak",
   },
+  orchestration: {
+    canRunAsWorker: true,
+    canLeadOrchestration: true,
+  },
   runtimePolicy: {
     enforcement: "client-boundary",
   },

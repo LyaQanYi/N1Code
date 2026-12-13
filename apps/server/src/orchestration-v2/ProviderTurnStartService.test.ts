@@ -24,6 +24,7 @@ import {
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
   type OrchestrationV2Checkpoint,
+  type OrchestrationV2ProviderSession,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   OrchestrationV2DomainEvent,
@@ -56,7 +57,9 @@ import { layerNoTaskFolders, layerRealGit } from "./ProviderTurnStartService.tes
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
 import * as EventSink from "./EventSink.ts";
@@ -571,6 +574,9 @@ function makeLocalCommandHarness(input: {
     readonly switchedProvider?: boolean;
     readonly threadRuntimeMode?: OrchestrationV2ThreadProjection["thread"]["runtimeMode"];
   };
+  readonly extraLayer?: Layer.Layer<
+    McpProviderSessions.McpProviderSessions | ProviderRegistry.ProviderRegistry
+  >;
 }) {
   const settledRuns: Array<string> = [];
   const now = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
@@ -1498,6 +1504,7 @@ function makeLocalCommandHarness(input: {
         Layer.mock(RuntimePolicy.RuntimePolicyV2)({
           resolve: resolveRuntimePolicy,
         }),
+        input.extraLayer ?? Layer.empty,
       ),
     ),
   );
@@ -2961,4 +2968,259 @@ it("disables ultracode on root threads running in orchestrate mode", () => {
       },
     }),
   ).toBe(baseSelection);
+  // Worker-only provider (degraded to Solo) leaves model options untouched.
+  expect(
+    ProviderTurnStart.resolveEffectiveModelSelectionForOrchestrationMode(
+      baseSelection,
+      {
+        orchestrationMode: "orchestrate",
+        lineage: rootLineage,
+      },
+      { canLeadOrchestration: false },
+    ),
+  ).toBe(baseSelection);
 });
+
+effectIt.effect.each([
+  {
+    name: "Lead-capable provider with MCP ready injects Lead preamble",
+    sessionCapabilities: CodexProviderCapabilitiesV2,
+    mcpProvisioned: true,
+    expectPreamble: true,
+    expectedOrchestration: {
+      canRunAsWorker: true,
+      canLeadOrchestration: true,
+      mcpReady: true,
+      degradedReason: null,
+    },
+  },
+  {
+    name: "worker-only provider (Step/ZCode) omits Lead preamble and publishes provider_unsupported",
+    sessionCapabilities: {
+      ...CodexProviderCapabilitiesV2,
+      tools: { ...CodexProviderCapabilitiesV2.tools, supportsMcpTools: false },
+      orchestration: {
+        canRunAsWorker: true,
+        canLeadOrchestration: false,
+        degradedReason: "provider_unsupported" as const,
+      },
+    },
+    mcpProvisioned: true,
+    expectPreamble: false,
+    expectedOrchestration: {
+      canRunAsWorker: true,
+      canLeadOrchestration: false,
+      degradedReason: "provider_unsupported" as const,
+    },
+  },
+  {
+    name: "Lead-capable provider with missing MCP session omits Lead preamble and publishes mcp_unavailable",
+    sessionCapabilities: CodexProviderCapabilitiesV2,
+    mcpProvisioned: false,
+    expectPreamble: false,
+    expectedOrchestration: {
+      canRunAsWorker: true,
+      canLeadOrchestration: false,
+      mcpReady: false,
+      degradedReason: "mcp_unavailable" as const,
+    },
+  },
+  {
+    name: "Kimi session whose ensureThread degrades MCP to unavailable omits Lead preamble",
+    sessionCapabilities: {
+      ...CodexProviderCapabilitiesV2,
+      orchestration: {
+        canRunAsWorker: true,
+        canLeadOrchestration: true,
+        mcpReady: true,
+        degradedReason: null,
+      },
+    },
+    afterEnsureCapabilities: {
+      ...CodexProviderCapabilitiesV2,
+      tools: { ...CodexProviderCapabilitiesV2.tools, supportsMcpTools: false },
+      orchestration: {
+        canRunAsWorker: true,
+        canLeadOrchestration: false,
+        mcpReady: false,
+        degradedReason: "mcp_unavailable" as const,
+      },
+    },
+    mcpProvisioned: true,
+    expectPreamble: false,
+    expectedOrchestration: {
+      canRunAsWorker: true,
+      canLeadOrchestration: false,
+      mcpReady: false,
+      degradedReason: "mcp_unavailable" as const,
+    },
+  },
+  {
+    name: "Kimi session whose ensureThread recovers MCP injects Lead preamble",
+    sessionCapabilities: {
+      ...CodexProviderCapabilitiesV2,
+      tools: { ...CodexProviderCapabilitiesV2.tools, supportsMcpTools: false },
+      orchestration: {
+        canRunAsWorker: true,
+        canLeadOrchestration: false,
+        mcpReady: false,
+        degradedReason: "mcp_unavailable" as const,
+      },
+    },
+    afterEnsureCapabilities: {
+      ...CodexProviderCapabilitiesV2,
+      tools: { ...CodexProviderCapabilitiesV2.tools, supportsMcpTools: true },
+      orchestration: {
+        canRunAsWorker: true,
+        canLeadOrchestration: true,
+        mcpReady: true,
+        degradedReason: null,
+      },
+    },
+    mcpProvisioned: true,
+    expectPreamble: true,
+    expectedOrchestration: {
+      canRunAsWorker: true,
+      canLeadOrchestration: true,
+      mcpReady: true,
+      degradedReason: null,
+    },
+  },
+])(
+  "aligns Lead preamble injection and published session capabilities: $name",
+  ({
+    sessionCapabilities,
+    afterEnsureCapabilities,
+    mcpProvisioned,
+    expectPreamble,
+    expectedOrchestration,
+  }) =>
+    Effect.gen(function* () {
+      const mcpLayer = Layer.mock(McpProviderSessions.McpProviderSessions)({
+        read: (threadId) =>
+          Effect.succeed(
+            mcpProvisioned
+              ? {
+                  environmentId: "env-local" as never,
+                  threadId,
+                  providerSessionId: "new-provider-session",
+                  providerInstanceId: ProviderInstanceId.make("codex"),
+                  endpoint: "http://127.0.0.1:4321/mcp/test",
+                  authorizationHeader: "Bearer test-token",
+                  browserToolsAvailable: false,
+                }
+              : undefined,
+          ),
+      });
+      const registryLayer = Layer.mock(ProviderRegistry.ProviderRegistry)({
+        getProviders: Effect.succeed([
+          {
+            instanceId: ProviderInstanceId.make("codex"),
+            driver: ProviderDriverKind.make("codex"),
+            displayName: "Codex",
+            enabled: true,
+            installed: true,
+            version: "1.0.0",
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-09-04T12:00:00Z",
+            models: [],
+            slashCommands: [],
+            skills: [],
+            orchestrationCapabilities: {
+              canRunAsWorker: true,
+              canLeadOrchestration: true,
+              degradedReason: null,
+            },
+          },
+          {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            driver: ProviderDriverKind.make("step"),
+            displayName: "Step Worker",
+            enabled: true,
+            installed: true,
+            version: "1.0.0",
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-09-04T12:00:00Z",
+            models: [],
+            slashCommands: [],
+            skills: [],
+            orchestrationCapabilities: {
+              canRunAsWorker: true,
+              canLeadOrchestration: false,
+              degradedReason: "provider_unsupported",
+            },
+          },
+        ]),
+      });
+
+      const harness = makeLocalCommandHarness({
+        text: "Build the feature",
+        extraLayer: Layer.merge(mcpLayer, registryLayer),
+      });
+      const initial = harness.projection();
+      harness.setProjection({
+        ...initial,
+        thread: {
+          ...initial.thread,
+          orchestrationMode: "orchestrate",
+        },
+      });
+      const providerThread = initial.providerThreads[0]!;
+      let liveSession: OrchestrationV2ProviderSession = {
+        id: ProviderSessionId.make("new-provider-session"),
+        driver: providerThread.driver,
+        providerInstanceId: harness.newInstanceId,
+        status: "ready",
+        cwd: "/tmp/native-account-command",
+        model: null,
+        capabilities: sessionCapabilities,
+        extensionStatuses: [],
+        createdAt: initial.updatedAt,
+        updatedAt: initial.updatedAt,
+        lastError: null,
+      };
+      harness.open.mockReturnValue(
+        Effect.succeed({
+          driver: providerThread.driver,
+          get providerSession() {
+            return liveSession;
+          },
+          ensureThread: () =>
+            Effect.sync(() => {
+              if (afterEnsureCapabilities !== undefined) {
+                liveSession = { ...liveSession, capabilities: afterEnsureCapabilities };
+              }
+              return providerThread;
+            }),
+        } as never),
+      );
+
+      yield* harness.start;
+
+      expect(harness.startRootRun).toHaveBeenCalledTimes(1);
+      const startInput = harness.startRootRun.mock.calls[0]?.[0] as
+        | { readonly message: { readonly text: string } }
+        | undefined;
+      if (expectPreamble) {
+        expect(startInput?.message.text).toContain("<n1_orchestration_mode>");
+        expect(startInput?.message.text).toContain("claudeAgent [step]");
+      } else {
+        expect(startInput?.message.text).not.toContain("<n1_orchestration_mode>");
+      }
+
+      const publishedSessionEvent = harness.events.find(
+        (event) => event.type === "provider-session.updated",
+      );
+      expect(publishedSessionEvent?.type).toBe("provider-session.updated");
+      if (publishedSessionEvent?.type === "provider-session.updated") {
+        expect(publishedSessionEvent.payload.capabilities.orchestration).toEqual(
+          expectedOrchestration,
+        );
+        expect(publishedSessionEvent.payload.capabilities.tools.supportsMcpTools).toBe(
+          expectedOrchestration.canLeadOrchestration,
+        );
+      }
+    }),
+);

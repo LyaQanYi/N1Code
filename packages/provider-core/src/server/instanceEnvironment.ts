@@ -5,19 +5,46 @@ import * as Effect from "effect/Effect";
 
 import { expandHomeVariable } from "./pathExpansion.ts";
 
+export interface MergeProviderInstanceEnvironmentOptions {
+  /**
+   * Host environment variable names to strip before applying instance-configured variables.
+   * Variables explicitly set in `environment` still apply.
+   */
+  readonly stripHostVariables?: ReadonlyArray<string> | undefined;
+}
+
 export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   environment: ProviderInstanceEnvironment | undefined,
   baseEnv: NodeJS.ProcessEnv = process.env,
+  options?: MergeProviderInstanceEnvironmentOptions,
 ) {
   // Commands the agent runs inherit this env; the AppImage mount's libraries would shadow the system's.
   const hostEnv = stripAppImageRuntimeEnv(baseEnv);
-  if (!environment || environment.length === 0) {
+  const stripVariables = options?.stripHostVariables;
+  const hasStripVariables = stripVariables !== undefined && stripVariables.length > 0;
+  if ((!environment || environment.length === 0) && !hasStripVariables) {
     return hostEnv;
   }
 
-  const home = yield* HostProcess.HomeDirectory;
   const windows = (yield* HostProcess.Platform) === "win32";
   const next: NodeJS.ProcessEnv = { ...hostEnv };
+
+  if (hasStripVariables) {
+    const stripSet = new Set(
+      windows ? stripVariables.map((name) => name.toUpperCase()) : stripVariables,
+    );
+    for (const inherited of Object.keys(next)) {
+      if (stripSet.has(windows ? inherited.toUpperCase() : inherited)) {
+        delete next[inherited];
+      }
+    }
+  }
+
+  if (!environment || environment.length === 0) {
+    return next;
+  }
+
+  const home = yield* HostProcess.HomeDirectory;
   for (const variable of environment) {
     // Windows reads names without regard to case, and a child gets the first spelling in sort
     // order. Upper case sorts first, so the configured value wins even where a spawn merges the

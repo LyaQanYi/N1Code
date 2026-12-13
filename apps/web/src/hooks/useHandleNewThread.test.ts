@@ -232,8 +232,31 @@ vi.mock("../lib/chatThreadActions", async (importOriginal) => ({
 }));
 vi.mock("../providerInstances", () => ({ resolveDefaultProviderModelSelection: () => null }));
 vi.mock("../lib/t3ProjectFileDefaults", () => ({
-  readT3ProjectFile: () => testState.projectFileRead,
-  peekT3ProjectFile: () => undefined,
+  readResolvedProjectConfig: () =>
+    testState.projectFileRead.then((file) =>
+      file === null
+        ? {
+            status: "missing" as const,
+            fileName: null,
+            filePath: null,
+            file: null,
+            scripts: [],
+            effectiveSettings: {},
+            sources: {},
+            error: null,
+          }
+        : {
+            status: "valid" as const,
+            fileName: "n1.json" as const,
+            filePath: "/remote/project/n1.json",
+            file,
+            scripts: [],
+            effectiveSettings: {},
+            sources: {},
+            error: null,
+          },
+    ),
+  peekResolvedProjectConfig: () => undefined,
 }));
 vi.mock("../lib/utils", () => ({
   newDraftId: () => "draft-delayed",

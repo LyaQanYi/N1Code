@@ -44,13 +44,16 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   KIMI_API_KEY_ENV_VAR,
+  KIMI_HOME_ENV_VAR,
   KimiSettings,
   resolveKimiBinaryPath,
   resolveKimiHomeDir,
+  resolveKimiInheritHostAuthEnv,
   resolveKimiServerUrl,
+  type KimiApiKeySource,
 } from "../settings.ts";
 import { KIMI_PROVIDER, makeKimiAdapterV2, type KimiAdapterV2DriverEnv } from "./adapter.ts";
-import { makeKimiAuth } from "./auth.ts";
+import { makeKimiAuth, resolveKimiEffectiveHomeDir } from "./auth.ts";
 import {
   checkKimiProviderStatus,
   discoverKimiSkillsForCwd,
@@ -173,10 +176,17 @@ export const KimiDriver: ProviderDriver<KimiSettings, KimiDriverEnv> = {
     const eventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
     const hostEnvironment = yield* HostProcess.Environment;
     const homeDirectory = yield* HostProcess.HomeDirectory;
+    const platform = yield* HostProcess.Platform;
 
-    const processEnvironment = yield* mergeProviderInstanceEnvironment(
+    const inheritHostAuthEnv = resolveKimiInheritHostAuthEnv({
+      settings: config,
+      instanceId,
+      instanceEnvironment: environment,
+    });
+    const mergedEnvironment = yield* mergeProviderInstanceEnvironment(
       environment,
       hostEnvironment,
+      inheritHostAuthEnv ? undefined : { stripHostVariables: [KIMI_API_KEY_ENV_VAR] },
     );
     const expandedBinaryPath = config.binaryPath.trim()
       ? expandHomePath(config.binaryPath, homeDirectory)
@@ -191,9 +201,18 @@ export const KimiDriver: ProviderDriver<KimiSettings, KimiDriverEnv> = {
       homeDir: expandedHomeDir,
     } satisfies KimiSettings;
 
-    const resolvedHomeDir = resolveKimiHomeDir(effectiveConfig, processEnvironment);
+    const resolvedHomeDir = resolveKimiHomeDir(effectiveConfig, mergedEnvironment);
     const normalizedHomeDir =
       resolvedHomeDir !== undefined ? expandHomePath(resolvedHomeDir, homeDirectory) : undefined;
+    const processEnvironment: NodeJS.ProcessEnv =
+      normalizedHomeDir !== undefined
+        ? { ...mergedEnvironment, [KIMI_HOME_ENV_VAR]: normalizedHomeDir }
+        : mergedEnvironment;
+    const effectiveHomeDir = resolveKimiEffectiveHomeDir({
+      settings: effectiveConfig,
+      environment: processEnvironment,
+      homeDirectory,
+    });
     const resolvedServerUrl = resolveKimiServerUrl(effectiveConfig);
     const continuationIdentity = kimiContinuationIdentity({
       homeDir: normalizedHomeDir,
@@ -206,11 +225,31 @@ export const KimiDriver: ProviderDriver<KimiSettings, KimiDriverEnv> = {
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
-    const hasApiKeyEnv = Boolean(processEnvironment[KIMI_API_KEY_ENV_VAR]?.trim());
+    const hasInstanceApiKey = environment.some(
+      (variable) =>
+        (platform === "win32"
+          ? variable.name.toUpperCase() === KIMI_API_KEY_ENV_VAR
+          : variable.name === KIMI_API_KEY_ENV_VAR) && variable.value.trim().length > 0,
+    );
+    const hasApiKeyEnv =
+      platform === "win32"
+        ? Object.entries(processEnvironment).some(
+            ([key, value]) => key.toUpperCase() === KIMI_API_KEY_ENV_VAR && Boolean(value?.trim()),
+          )
+        : Boolean(processEnvironment[KIMI_API_KEY_ENV_VAR]?.trim());
+    const apiKeySource: KimiApiKeySource = hasInstanceApiKey
+      ? "instance-env"
+      : hasApiKeyEnv
+        ? "host-env"
+        : "none";
     const stampSnapshot: typeof stampIdentity = (draft) => {
       const canAuthenticate = !hasApiKeyEnv && draft.installed;
       return stampIdentity({
         ...draft,
+        runtimePaths: {
+          homePath: effectiveHomeDir,
+          shadowHomePath: null,
+        },
         setup: { canAuthenticate, canInstall: false },
         auth: {
           ...draft.auth,
@@ -242,6 +281,7 @@ export const KimiDriver: ProviderDriver<KimiSettings, KimiDriverEnv> = {
             processEnvironment,
             probeCwd,
             host.compatibility,
+            { apiKeySource },
           ),
         ),
         Effect.map(stampSnapshot),
@@ -290,6 +330,7 @@ export const KimiDriver: ProviderDriver<KimiSettings, KimiDriverEnv> = {
       homeDirectory,
       cwd: probeCwd,
       credentialBindingKey: continuationIdentity.continuationKey,
+      apiKeySource,
       onChanged: (signedIn): Effect.Effect<void, ProviderSetupError> =>
         snapshot.refresh.pipe(
           Effect.flatMap((provider) =>

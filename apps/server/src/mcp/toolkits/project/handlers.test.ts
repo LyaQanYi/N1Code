@@ -886,6 +886,70 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect(
+  "a corrupted n1.json fails t3_thread_launch explicitly without falling back to t3.json, honors explicit override, and reflects reload",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const repo = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n1-launch-corrupt-" });
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, dependencies } = clientLaunchHarness({
+        runtimeModeCeiling: "auto",
+        launched,
+        workspaceRoot: repo,
+      });
+      const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provide(dependencies));
+      for (const args of [
+        ["init", "-b", "main"],
+        ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "init"],
+      ]) {
+        yield* git.execute({ operation: "test.setupRepo", cwd: repo, args });
+      }
+      yield* fileSystem.writeFileString(`${repo}/n1.json`, "{ broken json");
+      yield* fileSystem.writeFileString(
+        `${repo}/t3.json`,
+        JSON.stringify({ defaultThreadEnvMode: "worktree" }),
+      );
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+
+      // Corrupted n1.json fails explicitly with file path and does NOT fall back to t3.json.
+      const failed = (yield* toolkit
+        .handle("t3_thread_launch", { title: "Fix", projectId })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies))).at(-1)?.result;
+      expect(failed).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining(`${repo}/n1.json`),
+      });
+      expect(launched).toHaveLength(0);
+
+      // Explicit workspaceStrategy overrides config file resolution.
+      yield* toolkit
+        .handle("t3_thread_launch", {
+          title: "Explicit root",
+          projectId,
+          workspaceStrategy: { type: "root" },
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      expect(launched.map((entry) => entry.workspaceStrategy.type)).toEqual(["root"]);
+
+      // Fixing n1.json on disk is reflected on the next call (reload).
+      yield* fileSystem.writeFileString(
+        `${repo}/n1.json`,
+        JSON.stringify({ defaultThreadEnvMode: "worktree" }),
+      );
+      yield* toolkit
+        .handle("t3_thread_launch", { title: "Reloaded", projectId })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      expect(launched.map((entry) => entry.workspaceStrategy.type)).toEqual(["root", "worktree"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("a defaulted worktree launch stays shared only when Git says HEAD has no commit", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

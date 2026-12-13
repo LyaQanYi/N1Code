@@ -170,6 +170,58 @@ N1 Code hard-disables upstream **Clerk cloud auth**, **T3 Connect cloud relay (`
 - **Keep `knip:check` green via scoped `knip.jsonc` exemptions:** Dormant upstream files and exports gated off by pure-local mode are explicitly listed with file-scoped `ignore` / `ignoreIssues` entries in [`knip.jsonc`](../../knip.jsonc) so `vp run knip:check` and Git pre-commit hooks pass natively without weakening dead-code detection on new code.
 - **Clean genuine clutter immediately:** Stray compiled `.d.ts` files, truly unused `package.json` dependencies (e.g., unused desktop Clerk packages), and duplicate/dead exports in fork-owned code should be removed rather than added to `knip.jsonc`. If a future upstream merge introduces newly gated dormant files, add narrowly scoped, commented entries to `knip.jsonc` instead of bypassing hooks with `--no-verify`.
 
+## Disabling redundant upstream GitHub Actions workflows
+
+Like dormant cloud/relay source modules, upstream workflow files under `.github/workflows/` are **kept intact in git** (do not delete or edit upstream `release.yml`, `windows-tests.yml`, or upstream PR/mobile/relay workflows) so future upstream release merges avoid recurring `modify/delete` conflicts.
+
+Because scheduled and PR-triggered upstream workflows (`release.yml` every 30 minutes, `pr-limits.yml`, `pr-size.yml`, `stale-needs-more-info.yml`, `relay-preview-cleanup.yml`, `pr-vouch.yml`, etc.) still enqueue noisy skipped/failed runs on `LyaQanYi/N1Code`, maintainers should disable them once in GitHub Actions settings (or via `gh workflow disable`) while keeping N1 Code's active workflows enabled (`ci.yml`, `n1-windows-tests.yml`, `n1-release.yml`, plus optional `agent-context-budget.yml` and `thread-transfer-report.yml`):
+
+```bash
+# Disable scheduled / high-noise upstream workflows
+for wf in \
+  release.yml \
+  stale-needs-more-info.yml \
+  relay-preview-cleanup.yml \
+  mobile-android-apk.yml \
+  pr-limits.yml; do
+  gh workflow disable "$wf" --repo LyaQanYi/N1Code
+done
+
+# Disable PR / push / issue-triggered upstream workflows (relay, Vercel, EAS, vouching, Blacksmith previews)
+for wf in \
+  deploy-relay.yml \
+  desktop-macos-preview.yml \
+  desktop-macos-preview-publish.yml \
+  issue-labels.yml \
+  issue-vouch.yml \
+  mobile-dev-client.yml \
+  mobile-eas-preview.yml \
+  mobile-eas-preview-fork.yml \
+  mobile-eas-production.yml \
+  mobile-fingerprint-check.yml \
+  mobile-fingerprint-label.yml \
+  mobile-nitro-cd.yml \
+  pr-size.yml \
+  pr-vouch.yml \
+  relay-preview.yml \
+  web-preview.yml; do
+  gh workflow disable "$wf" --repo LyaQanYi/N1Code
+done
+
+# Optional: hide manual/reusable upstream workflows superseded by n1-windows-tests.yml and n1-release.yml
+for wf in \
+  windows-tests.yml \
+  mobile-showcase-screenshots.yml \
+  publish-aur.yml \
+  mobile-eas-preview-build.yml \
+  mobile-eas-production-build.yml \
+  release-desktop.yml; do
+  gh workflow disable "$wf" --repo LyaQanYi/N1Code
+done
+```
+
+Verify the remaining active workflows with `gh workflow list --repo LyaQanYi/N1Code`. After any upstream sync that adds a new upstream-only workflow file, disable the newly added workflow using the same command.
+
 ## Operational guardrails
 
 - **Never `pkill -f`** or kill processes by name/path pattern—kill only PIDs you spawned.

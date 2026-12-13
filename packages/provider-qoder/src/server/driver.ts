@@ -40,8 +40,10 @@ import {
   QODER_EDITION_BRANDS,
   QoderSettings,
   resolveQoderBinaryPath,
+  resolveQoderBrand,
   resolveQoderConfigDir,
   type QoderEdition,
+  type QoderPatSource,
 } from "../settings.ts";
 import { makeQoderAdapterV2, QODER_PROVIDER, type QoderAdapterV2DriverEnv } from "./adapter.ts";
 import { makeQoderAuth } from "./auth.ts";
@@ -123,6 +125,7 @@ export const QoderDriver: ProviderDriver<QoderSettings, QoderDriverEnv> = {
     const eventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
     const hostEnvironment = yield* HostProcess.Environment;
     const homeDirectory = yield* HostProcess.HomeDirectory;
+    const platform = yield* HostProcess.Platform;
 
     const processEnvironment = yield* mergeProviderInstanceEnvironment(
       environment,
@@ -140,6 +143,20 @@ export const QoderDriver: ProviderDriver<QoderSettings, QoderDriverEnv> = {
       binaryPath: expandedBinaryPath,
       configDir: expandedConfigDir,
     } satisfies QoderSettings;
+
+    const brand = resolveQoderBrand(effectiveConfig.edition);
+    const hasInstancePat = environment.some(
+      (variable) =>
+        (platform === "win32"
+          ? variable.name.toUpperCase() === brand.accessTokenEnv
+          : variable.name === brand.accessTokenEnv) && variable.value.trim().length > 0,
+    );
+    const hasEffectivePat = Boolean(processEnvironment[brand.accessTokenEnv]?.trim());
+    const patSource: QoderPatSource | undefined = hasInstancePat
+      ? "instance-env"
+      : hasEffectivePat
+        ? "host-env"
+        : undefined;
 
     const resolvedConfigDir = resolveQoderConfigDir(effectiveConfig, processEnvironment);
     const normalizedConfigDir =
@@ -167,6 +184,7 @@ export const QoderDriver: ProviderDriver<QoderSettings, QoderDriverEnv> = {
       environment: processEnvironment,
       cwd: probeCwd,
       credentialBindingKey: continuationIdentity.continuationKey,
+      patSource,
       onChanged: (signedIn) =>
         snapshot.refresh.pipe(
           Effect.flatMap((provider) =>
@@ -186,7 +204,13 @@ export const QoderDriver: ProviderDriver<QoderSettings, QoderDriverEnv> = {
     });
 
     const stampSnapshot: typeof stampIdentity = (draft) =>
-      stampIdentity(withQoderAuthSetup(draft, auth.usesApiKey));
+      stampIdentity({
+        ...withQoderAuthSetup(draft, auth.usesApiKey, auth.hasEditionMismatch),
+        runtimePaths: {
+          homePath: auth.effectiveConfigDir,
+          shadowHomePath: null,
+        },
+      });
 
     const maintenanceResolver = QODER_MAINTENANCE_BY_EDITION[effectiveConfig.edition];
     const resolveMaintenance = yield* makeCachedProviderMaintenanceResolution(
@@ -211,6 +235,7 @@ export const QoderDriver: ProviderDriver<QoderSettings, QoderDriverEnv> = {
             processEnvironment,
             probeCwd,
             host.compatibility,
+            { patSource },
           ),
         ),
         Effect.map(stampSnapshot),

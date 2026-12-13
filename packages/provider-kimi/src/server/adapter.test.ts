@@ -92,6 +92,7 @@ interface MockKapServer {
   readonly sessions: Map<string, MockSessionRecord>;
   readonly mcpServers: Map<string, Record<string, unknown>>;
   readonly setFailMcpUpsert: (fail: boolean) => void;
+  readonly setMetaMcpSupported: (supported: boolean) => void;
   readonly broadcastToSession: (sessionId: string, frame: Record<string, unknown>) => void;
   readonly close: () => Promise<void>;
 }
@@ -126,6 +127,7 @@ async function startMockKapServer(workspaceCwd: string): Promise<MockKapServer> 
   const sessions = new Map<string, MockSessionRecord>();
   const mcpServers = new Map<string, Record<string, unknown>>();
   let failMcpUpsert = false;
+  let metaMcpSupported = true;
   const subscribers = new Map<string, Set<WebSocket>>();
   let sessionSeq = 0;
   let turnSeq = 0;
@@ -205,7 +207,7 @@ async function startMockKapServer(workspaceCwd: string): Promise<MockKapServer> 
             websocket: true,
             file_upload: true,
             fs_query: true,
-            mcp: true,
+            mcp: metaMcpSupported,
             tasks: true,
             interactions_list: true,
             session_wait: true,
@@ -1385,6 +1387,9 @@ async function startMockKapServer(workspaceCwd: string): Promise<MockKapServer> 
     mcpServers,
     setFailMcpUpsert: (fail) => {
       failMcpUpsert = fail;
+    },
+    setMetaMcpSupported: (supported) => {
+      metaMcpSupported = supported;
     },
     broadcastToSession,
     close: async () => {
@@ -2607,6 +2612,13 @@ describe("KimiAdapterV2 & KimiDriver", () => {
           modelSelection: selection,
           runtimePolicy,
         });
+        assert.strictEqual(session.providerSession.capabilities.tools.supportsMcpTools, false);
+        assert.deepStrictEqual(session.providerSession.capabilities.orchestration, {
+          canRunAsWorker: true,
+          canLeadOrchestration: false,
+          mcpReady: false,
+          degradedReason: "mcp_unavailable",
+        });
         const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         yield* session.events.pipe(
           Stream.runForEach((event) => Queue.offer(eventQueue, event)),
@@ -2629,9 +2641,16 @@ describe("KimiAdapterV2 & KimiDriver", () => {
           threadId,
         });
 
-        // Turn 1: MCP sync still failing -> runtime instructions sent, orchestration prompt omitted.
+        // Turn 1: MCP sync still failing -> runtime instructions sent, orchestration prompt omitted, capabilities degraded.
         yield* session.startTurn(turnInput(1, "First turn while MCP is down"));
         yield* collectUntil(eventQueue, (e) => e.type === "turn.terminal");
+        assert.strictEqual(session.providerSession.capabilities.tools.supportsMcpTools, false);
+        assert.deepStrictEqual(session.providerSession.capabilities.orchestration, {
+          canRunAsWorker: true,
+          canLeadOrchestration: false,
+          mcpReady: false,
+          degradedReason: "mcp_unavailable",
+        });
 
         const promptRequests = () =>
           mock.requests.filter((req) => req.method === "POST" && req.path.endsWith("/prompts"));
@@ -2641,10 +2660,24 @@ describe("KimiAdapterV2 & KimiDriver", () => {
         assert.include(turn1Prompt, "<runtime_info>");
         assert.notInclude(turn1Prompt, "## N1 Code orchestration");
 
-        // Turn 2: MCP recovers -> orchestration prompt must now be injected even though runtime instructions were already sent.
+        // Turn 2: MCP recovers -> live providerSession capabilities update & orchestration prompt is injected.
         mock.setFailMcpUpsert(false);
         yield* session.startTurn(turnInput(2, "Second turn after MCP recovers"));
-        yield* collectUntil(eventQueue, (e) => e.type === "turn.terminal");
+        const turn2Events = yield* collectUntil(eventQueue, (e) => e.type === "turn.terminal");
+        assert.strictEqual(session.providerSession.capabilities.tools.supportsMcpTools, true);
+        assert.deepStrictEqual(session.providerSession.capabilities.orchestration, {
+          canRunAsWorker: true,
+          canLeadOrchestration: true,
+          mcpReady: true,
+          degradedReason: null,
+        });
+        assert.isTrue(
+          turn2Events.some(
+            (event) =>
+              event.type === "provider_session.updated" &&
+              event.providerSession.capabilities.orchestration?.mcpReady === true,
+          ),
+        );
 
         const turn2Prompt = extractPromptText(
           (promptRequests()[1]?.body as { content?: unknown } | undefined)?.content,
@@ -2686,7 +2719,6 @@ describe("KimiAdapterV2 & KimiDriver", () => {
           Effect.promise(() => startMockKapServer(workspaceCwd)),
           (srv) => Effect.promise(() => srv.close()),
         );
-
         const settings = yield* decodeKimiSettings({
           enabled: true,
           serverUrl: mock.origin,
@@ -2766,6 +2798,97 @@ describe("KimiAdapterV2 & KimiDriver", () => {
           url: "http://127.0.0.1:5002/mcp",
           enabled: true,
         });
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "degrades live session capabilities to mcp_unavailable and skips MCP registration when server meta disables MCP",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const workspaceCwd = yield* fs.makeTempDirectoryScoped({ prefix: "kimi-mcp-disabled-" });
+        const mock = yield* Effect.acquireRelease(
+          Effect.promise(() => startMockKapServer(workspaceCwd)),
+          (srv) => Effect.promise(() => srv.close()),
+        );
+        mock.setMetaMcpSupported(false);
+
+        const settings = yield* decodeKimiSettings({
+          enabled: true,
+          serverUrl: mock.origin,
+          serverToken: mock.token,
+        });
+        const adapter = yield* makeKimiAdapterV2({
+          instanceId: INSTANCE_ID,
+          settings,
+          environment: {},
+        });
+
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const threadId = ThreadId.make("thread-kimi-meta-no-mcp");
+        yield* mcpSessions.set({
+          environmentId: "env-local" as never,
+          threadId,
+          providerSessionId: "prov-sess-no-mcp",
+          providerInstanceId: INSTANCE_ID,
+          endpoint: "http://127.0.0.1:4321/mcp/no-mcp",
+          authorizationHeader: "Bearer token-no-mcp",
+          browserToolsAvailable: false,
+        });
+
+        const now = yield* DateTime.now;
+        const appThread = { ...makeTestAppThread(now), id: threadId };
+        const selection = { instanceId: INSTANCE_ID, model: "kimi-code/k3.1-pro" };
+        const runtimePolicy = {
+          cwd: workspaceCwd,
+          runtimeMode: "auto" as const,
+          interactionMode: "default" as const,
+        };
+
+        const session = yield* adapter.openSession({
+          providerSessionId: ProviderSessionId.make("prov-sess-no-mcp"),
+          threadId,
+          modelSelection: selection,
+          runtimePolicy,
+        });
+        assert.strictEqual(session.providerSession.capabilities.tools.supportsMcpTools, false);
+        assert.deepStrictEqual(session.providerSession.capabilities.orchestration, {
+          canRunAsWorker: true,
+          canLeadOrchestration: false,
+          mcpReady: false,
+          degradedReason: "mcp_unavailable",
+        });
+
+        const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* session.events.pipe(
+          Stream.runForEach((event) => Queue.offer(eventQueue, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection: selection,
+          runtimePolicy,
+        });
+        yield* session.startTurn({
+          ...makeTurnInput({
+            appThread,
+            providerThread,
+            runOrdinal: 1,
+            text: "Run without MCP",
+            cwd: workspaceCwd,
+          }),
+          threadId,
+        });
+        yield* collectUntil(eventQueue, (e) => e.type === "turn.terminal");
+
+        assert.strictEqual(mock.mcpServers.size, 0);
+        const promptReq = mock.requests.find(
+          (req) => req.method === "POST" && req.path.endsWith("/prompts"),
+        );
+        const promptText = extractPromptText(
+          (promptReq?.body as { content?: unknown } | undefined)?.content,
+        );
+        assert.notInclude(promptText, "## N1 Code orchestration");
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });

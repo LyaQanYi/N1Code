@@ -27,7 +27,7 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
-import { readProjectFileText } from "../../../project/T3ProjectFileLoader.ts";
+import { loadProjectFileStrict } from "../../../project/T3ProjectFileLoader.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -39,7 +39,6 @@ import {
   resolveProjectSettings,
 } from "@n1code/shared/projectSettings";
 import { resolveProjectScripts } from "@n1code/shared/projectScripts";
-import { parseT3ProjectFile } from "@n1code/shared/t3ProjectFile";
 import {
   providerOptionDescriptors,
   refuseAgentModePick,
@@ -127,13 +126,20 @@ const projectWorktreePath = Effect.fn("mcp.assertProjectWorktree")(function* (
 const projectFileThreadEnvMode = Effect.fn("mcp.projectFileThreadEnvMode")(function* (
   workspaceRoot: string,
 ) {
-  const loaded = yield* readProjectFileText(workspaceRoot).pipe(
-    Effect.orElseSucceed(() => Option.none()),
+  const loaded = yield* loadProjectFileStrict(workspaceRoot).pipe(
+    Effect.mapError(
+      (error) =>
+        new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `${error.message} Fix the project config file or pass an explicit workspaceStrategy.`,
+        }),
+    ),
   );
   return resolveProjectFileBackedSetting(
     "defaultThreadEnvMode",
     null,
-    Option.isSome(loaded) ? parseT3ProjectFile(loaded.value.contents) : null,
+    Option.isSome(loaded) ? loaded.value.file : null,
+    Option.isSome(loaded) ? loaded.value.fileName : null,
   ).value;
 });
 
@@ -553,6 +559,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       }),
     // The launched thread carries the caller's link, if it has one.
     "stamped",
+    { disallowInSoloMode: true },
   ),
   t3_thread_import: McpToolAccess.startsThreads(
     (input) => input,

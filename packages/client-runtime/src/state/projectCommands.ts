@@ -123,6 +123,13 @@ export function createProjectEnvironmentAtoms<R, E>(
           : fileMetadata.rememberFile(input.cwd, result, isCurrent),
       ),
   });
+  const resolveConfig = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:projects:resolve-config",
+    tag: WS_METHODS.projectsResolveConfig,
+    // Config files (`n1.json`/`t3.json`) can change outside this client, so re-reads fetch fresh state.
+    staleTimeMs: 0,
+    idleTtlMs: 5 * 60_000,
+  });
   const projectConcurrency = {
     mode: "serial" as const,
     key: ({ environmentId, input }: { environmentId: string; input: { projectId: string } }) =>
@@ -171,6 +178,7 @@ export function createProjectEnvironmentAtoms<R, E>(
       staleTimeMs: 15_000,
     }),
     readFile,
+    resolveConfig,
     optimisticFile: (target: OptimisticProjectFileTarget) =>
       optimisticFileFamily(optimisticProjectFileKey(target)),
     create: createEnvironmentCommand(runtime, {
