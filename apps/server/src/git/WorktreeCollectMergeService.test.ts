@@ -6,8 +6,14 @@ import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 
-import { collectAndMergeWorktree } from "./WorktreeCollectMergeService.ts";
+import {
+  __testing as worktreeCollectMergeTesting,
+  collectAndMergeWorktree,
+} from "./WorktreeCollectMergeService.ts";
+
+vi.mock("node:fs/promises", { spy: true });
 
 function git(cwd: string, args: ReadonlyArray<string>): string {
   return NodeChildProcess.execFileSync("git", args, {
@@ -1824,5 +1830,152 @@ describe("WorktreeCollectMergeService", () => {
           expect(git(repoDir, ["rev-parse", `refs/heads/${branchName}`])).toBe(baseSha);
         }
       }),
+  );
+
+  it.effect(
+    "stops opening untracked files once maxDiffBytes is exhausted and caps changedFiles for 1,000 untracked files",
+    () =>
+      Effect.gen(function* () {
+        const { repoDir, wtDir, branchName } = yield* Effect.promise(() =>
+          createRepoWithWorktree("worker/many-untracked"),
+        );
+        const fileCount = 1_000;
+        const payload = `${"line of untracked content\n".repeat(10)}`;
+        yield* Effect.promise(async () => {
+          const batchSize = 100;
+          for (let start = 0; start < fileCount; start += batchSize) {
+            await Promise.all(
+              Array.from({ length: Math.min(batchSize, fileCount - start) }, (_, offset) =>
+                NodeFSP.writeFile(
+                  NodePath.join(wtDir, `file-${String(start + offset).padStart(4, "0")}.txt`),
+                  payload,
+                  "utf8",
+                ),
+              ),
+            );
+          }
+        });
+
+        const actualFsp = yield* Effect.promise(() =>
+          vi.importActual<typeof import("node:fs/promises")>("node:fs/promises"),
+        );
+        let openedFiles = 0;
+        let totalBytesRead = 0;
+        const openSpy = vi.spyOn(NodeFSP, "open").mockImplementation(async (...args) => {
+          openedFiles += 1;
+          const handle = await actualFsp.open(...args);
+          const originalRead = handle.read.bind(handle);
+          handle.read = (async (...readArgs: Parameters<typeof handle.read>) => {
+            const readResult = await originalRead(...readArgs);
+            totalBytesRead += readResult.bytesRead;
+            return readResult;
+          }) as typeof handle.read;
+          return handle;
+        });
+
+        try {
+          const budget = 1_024;
+          const result = yield* collectAndMergeWorktree({
+            parentCwd: repoDir,
+            childWorktreePath: wtDir,
+            childBranch: branchName,
+            strategy: "diff_only",
+            maxDiffBytes: budget,
+          });
+
+          expect(result.errorCode).toBeNull();
+          expect(result.diffTruncated).toBe(true);
+          expect(result.changedFiles.length).toBe(worktreeCollectMergeTesting.MAX_CHANGED_FILES);
+          expect(openedFiles).toBeGreaterThan(0);
+          expect(openedFiles).toBeLessThanOrEqual(20);
+          expect(totalBytesRead).toBeGreaterThan(0);
+          expect(totalBytesRead).toBeLessThanOrEqual(budget * 2);
+          expect(result.diff).toContain("line counts are partial");
+          expect(result.diff).toContain(
+            `changedFiles capped at ${worktreeCollectMergeTesting.MAX_CHANGED_FILES}`,
+          );
+          expect(result.message).toContain("line counts partial");
+          expect(result.diff).not.toContain("\uFFFD");
+        } finally {
+          openSpy.mockRestore();
+        }
+      }),
+  );
+
+  it.effect("stream-truncates large tracked diffs early instead of buffering megabytes", () =>
+    Effect.gen(function* () {
+      const { repoDir, wtDir, branchName } = yield* Effect.promise(() =>
+        createRepoWithWorktree("worker/large-tracked-diff"),
+      );
+      const largeContent = `${"0123456789abcdef中文测试🚀\n".repeat(80_000)}`; // ~2.5 MiB
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(NodePath.join(wtDir, "big-tracked.txt"), largeContent, "utf8"),
+      );
+      git(wtDir, ["add", "big-tracked.txt"]);
+      git(wtDir, ["commit", "-m", "add large tracked file"]);
+
+      const budget = 2_048;
+      const direct = yield* worktreeCollectMergeTesting.runGit(
+        repoDir,
+        ["--no-optional-locks", "-c", "core.quotepath=false", "diff", `main..${branchName}`],
+        { maxStdoutBytes: budget },
+      );
+      expect(direct.exitCode).toBe(0);
+      expect(direct.stdoutTruncated).toBe(true);
+      expect(Buffer.byteLength(direct.stdout, "utf8")).toBeLessThanOrEqual(budget);
+      expect(direct.stdout).not.toContain("\uFFFD");
+      // Stops reading after the first pipe chunk(s), well below the full ~2.5 MiB diff.
+      expect(direct.stdoutBytesRead ?? 0).toBeLessThan(512 * 1024);
+
+      const preview = yield* collectAndMergeWorktree({
+        parentCwd: repoDir,
+        childWorktreePath: wtDir,
+        childBranch: branchName,
+        strategy: "diff_only",
+        maxDiffBytes: budget,
+      });
+      expect(preview.errorCode).toBeNull();
+      expect(preview.diffTruncated).toBe(true);
+      expect(preview.changedFiles).toEqual(["big-tracked.txt"]);
+      expect(preview.insertions).toBe(80_000);
+      expect(preview.diff).toContain(`diff truncated at ${budget} bytes`);
+      expect(preview.diff).not.toContain("\uFFFD");
+      expect(Buffer.byteLength(preview.diff, "utf8")).toBeLessThan(budget + 512);
+    }),
+  );
+
+  it.effect("releases repository merge locks back to 0 once merges complete", () =>
+    Effect.gen(function* () {
+      const repoA = yield* Effect.promise(() => createRepoWithWorktree("worker/lock-a"));
+      const repoB = yield* Effect.promise(() => createRepoWithWorktree("worker/lock-b"));
+      yield* Effect.promise(() =>
+        Promise.all([
+          NodeFSP.writeFile(NodePath.join(repoA.wtDir, "a.txt"), "alpha\n"),
+          NodeFSP.writeFile(NodePath.join(repoB.wtDir, "b.txt"), "beta\n"),
+        ]),
+      );
+
+      const [resA, resB] = yield* Effect.all(
+        [
+          collectAndMergeWorktree({
+            parentCwd: repoA.repoDir,
+            childWorktreePath: repoA.wtDir,
+            childBranch: repoA.branchName,
+            strategy: "squash",
+          }),
+          collectAndMergeWorktree({
+            parentCwd: repoB.repoDir,
+            childWorktreePath: repoB.wtDir,
+            childBranch: repoB.branchName,
+            strategy: "merge",
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
+
+      expect(resA.merged).toBe(true);
+      expect(resB.merged).toBe(true);
+      expect(yield* worktreeCollectMergeTesting.activeMergeLockKeys).toEqual([]);
+    }),
   );
 });

@@ -5,7 +5,6 @@ import {
   DEFAULT_ORCHESTRATION_MODE,
   DEFAULT_SERVER_SETTINGS,
   managedRuntimeModeDenial,
-  resolveOrchestrationMode,
   type EffectiveOrchestrationState,
   type EnvironmentId,
   type ModelSelection,
@@ -57,6 +56,8 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  type OrchestrationModeSyncStatus,
+  resolveThreadOrchestrationMode,
   selectThreadModel,
   setComposerOrchestrationMode,
   setComposerRuntimeMode,
@@ -152,9 +153,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
         option.selection.instanceId === selection?.instanceId &&
         option.selection.model === selection.model,
     ) ?? null;
-  const preferredOrchestrationMode: OrchestrationMode =
-    settings.orchestrationMode ??
-    (shell ? resolveOrchestrationMode(shell.orchestrationMode) : DEFAULT_ORCHESTRATION_MODE);
+  const preferredOrchestrationMode = resolveThreadOrchestrationMode(settings, shell);
   const orchestrationState = resolveNitroOrchestrationState({
     preferredMode: preferredOrchestrationMode,
     isSubagentThread: shell?.lineage.relationshipToParent === "subagent",
@@ -173,6 +172,8 @@ export function useThreadPicks(ref: ThreadRef | null) {
       shell?.runtimeMode ??
       (draftProjectId ? defaultNewThreadRuntimeMode(config, draftProject) : "full-access"),
     orchestrationMode: preferredOrchestrationMode,
+    orchestrationModeSyncStatus: settings.orchestrationModeSyncStatus ?? "idle",
+    orchestrationModeError: settings.orchestrationModeError ?? null,
     effectiveOrchestrationMode: orchestrationState.effectiveOrchestrationMode,
     orchestrationDegradedReason: orchestrationState.orchestrationDegradedReason,
     orchestrationState,
@@ -256,6 +257,8 @@ type OptionsState = {
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModes: ReadonlyArray<{ readonly mode: RuntimeMode; readonly label: string }>;
   readonly orchestrationMode: OrchestrationMode;
+  readonly orchestrationModeSyncStatus: OrchestrationModeSyncStatus;
+  readonly orchestrationModeError: string | null;
   readonly orchestrationState: EffectiveOrchestrationState;
   readonly showOrchestrationMode: boolean;
   readonly isFirstTurn: boolean;
@@ -586,12 +589,19 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
       },
       { mode: "solo", label: msg("Solo") },
     ];
+    const baseOrchestrationValue = nitroOrchestrationValueLabel(state.orchestrationState, m);
+    const orchestrationValue =
+      state.orchestrationModeSyncStatus === "syncing"
+        ? `${baseOrchestrationValue} · ${m(msg("Saving…"))}`
+        : state.orchestrationModeSyncStatus === "pending"
+          ? `${baseOrchestrationValue} · ${m(msg("Offline"))}`
+          : baseOrchestrationValue;
     rows.push({
       key: "orchestration",
       node: (
         <OptionMenuRow
           label={m(msg("Orchestration"))}
-          value={nitroOrchestrationValueLabel(state.orchestrationState, m)}
+          value={orchestrationValue}
           items={orchestrationChoices.map((choice) => ({
             id: choice.mode,
             title: m(choice.label),
@@ -609,6 +619,7 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
   const degradedReason = state.showOrchestrationMode
     ? state.orchestrationState.orchestrationDegradedReason
     : null;
+  const orchestrationError = state.showOrchestrationMode ? state.orchestrationModeError : null;
   const isFullAccess = state.runtimeMode === "full-access";
   const workspaceDir = state.workspaceCwd ? nitroWorkspaceDirectoryLabel(state.workspaceCwd) : null;
   const workspaceModeText =
@@ -658,6 +669,20 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
           </Fragment>
         ))}
       </View>
+      {orchestrationError !== null ? (
+        <View
+          layout={{ paddingLeft: 12, paddingRight: 12, paddingTop: 8, paddingBottom: 8 }}
+          style={{
+            background: themeColorWithAlpha(theme.danger, 0.12),
+            cornerRadius: 12,
+            cornerCurve: "continuous",
+          }}
+        >
+          <Text fontSize={12} color={theme.danger} numberOfLines={0}>
+            {orchestrationError}
+          </Text>
+        </View>
+      ) : null}
       {degradedReason !== null ? (
         <View
           layout={{ paddingLeft: 12, paddingRight: 12, paddingTop: 8, paddingBottom: 8 }}
@@ -774,6 +799,10 @@ function ModelPickerContent() {
   const orchestrationMode = draftTarget
     ? (draftTarget.orchestrationMode ?? DEFAULT_ORCHESTRATION_MODE)
     : threadPicks.orchestrationMode;
+  const orchestrationModeSyncStatus: OrchestrationModeSyncStatus = draftTarget
+    ? "idle"
+    : threadPicks.orchestrationModeSyncStatus;
+  const orchestrationModeError = draftTarget ? null : threadPicks.orchestrationModeError;
   const showOrchestrationMode = draftTarget
     ? draftTarget.onUpdateOrchestrationMode !== undefined
     : threadPicks.canEditOrchestrationMode;
@@ -920,7 +949,7 @@ function ModelPickerContent() {
           target.onUpdateOrchestrationMode?.(mode);
           return;
         }
-        setComposerOrchestrationMode(target, mode);
+        void setComposerOrchestrationMode(target, mode);
       },
     };
   });
@@ -971,7 +1000,7 @@ function ModelPickerContent() {
     runtimeMode,
     runtimeModes.map((choice) => choice.mode).join(","),
     showOrchestrationMode
-      ? `${orchestrationMode}:${orchestrationState.effectiveOrchestrationMode}:${orchestrationState.orchestrationDegradedReason ?? ""}:${orchestrationState.leadUnavailableReason ?? ""}`
+      ? `${orchestrationMode}:${orchestrationModeSyncStatus}:${orchestrationModeError ?? ""}:${orchestrationState.effectiveOrchestrationMode}:${orchestrationState.orchestrationDegradedReason ?? ""}:${orchestrationState.leadUnavailableReason ?? ""}`
       : "",
     isFirstTurn ? `1:${workspaceMode}:${workspaceCwd ?? ""}` : "0",
     descriptors
@@ -987,6 +1016,8 @@ function ModelPickerContent() {
     runtimeMode,
     runtimeModes,
     orchestrationMode,
+    orchestrationModeSyncStatus,
+    orchestrationModeError,
     orchestrationState,
     showOrchestrationMode,
     isFirstTurn,

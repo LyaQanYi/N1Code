@@ -66,6 +66,9 @@ it("installs exactly the bundled payload offline and leaves other extensions alo
     );
   }
   expect(await NodeFSP.readFile(NodePath.join(other, "keep.txt"), "utf8")).toBe("keep");
+  await installGnomeCaptureBundle({ bundle, dataHome });
+  const backups = await NodeFSP.readdir(NodePath.join(dataHome, "n1code", "extension-backups"));
+  expect(backups).toHaveLength(1);
 });
 
 it.each([

@@ -2,6 +2,7 @@
 // Counts copy that `t3code/no-untranslated-copy` flags, per directory.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
+import { vitePlusCommand } from "./check-changed-command.ts";
 
 const ROOTS = [
   "apps/web/src",
@@ -17,10 +18,14 @@ const SPLIT = new Set([
   "apps/mobile-nitro/src/features",
 ]);
 
-const lint = NodeChildProcess.spawnSync("vp", ["lint", "--format=json", ...ROOTS], {
+const [lintCommand, lintArgs] = vitePlusCommand(["lint", "--format=json", ...ROOTS]);
+const lint = NodeChildProcess.spawnSync(lintCommand, lintArgs, {
   encoding: "utf8",
   maxBuffer: 512 * 1024 * 1024,
 });
+if (lint.error) {
+  throw lint.error;
+}
 const report: { diagnostics: ReadonlyArray<{ code?: string; filename: string }> } = JSON.parse(
   lint.stdout,
 );

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  type AuthEnvironmentScope,
   AuthFilesystemWriteScope,
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   EnvironmentId,
   ProjectId,
   ProjectReadFileError,
@@ -151,6 +154,7 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
   });
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+  registry.mount(sessions(ENVIRONMENT_ID));
   registry.set(
     sessions(ENVIRONMENT_ID),
     AsyncResult.success({
@@ -161,8 +165,8 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
         sessionMethods: [],
         sessionCookieName: "test",
       },
-      scopes: [AuthFilesystemWriteScope],
-      permissions: [AuthFilesystemWriteScope],
+      scopes: [AuthFilesystemWriteScope, AuthOrchestrationOperateScope],
+      permissions: [AuthFilesystemWriteScope, AuthOrchestrationOperateScope],
     }),
   );
   const openScratch = Effect.exit(
@@ -302,6 +306,88 @@ describe("resolveConfig", () => {
       expect(reloaded.status).toBe("invalid");
       expect(reloaded.file).toBeNull();
       expect(reloaded.error?.filePath).toBe("/repo/n1.json");
+    }),
+  );
+});
+
+describe("permission enforcement", () => {
+  it.effect("fails closed before hitting the RPC client when required scopes are missing", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const setScopes = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+        h.registry.set(
+          sessions(ENVIRONMENT_ID),
+          AsyncResult.success({
+            authenticated: true,
+            auth: {
+              policy: "remote-reachable" as const,
+              bootstrapMethods: [],
+              sessionMethods: [],
+              sessionCookieName: "test",
+            },
+            scopes,
+            permissions: scopes,
+          }),
+        );
+
+      setScopes([]);
+      expect(h.registry.get(h.commands.writeFile.permissionAtom(ENVIRONMENT_ID))).toBe(false);
+      expect(h.registry.get(h.commands.openScratch.permissionAtom(ENVIRONMENT_ID))).toBe(false);
+      expect(h.registry.get(h.commands.update.permissionAtom(ENVIRONMENT_ID))).toBe(false);
+
+      const writeDenied = yield* h.commands.writeFile
+        .run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { cwd: "/repo", relativePath: "foo", contents: "bar" },
+        })
+        .pipe(Effect.flip);
+      expect(writeDenied).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthFilesystemWriteScope,
+      });
+
+      const scratchDenied = yield* h.commands.openScratch
+        .run(h.registry, { environmentId: ENVIRONMENT_ID, input: {} })
+        .pipe(Effect.flip);
+      expect(scratchDenied).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthOrchestrationOperateScope,
+      });
+
+      const updateDenied = yield* h.commands.update
+        .run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { projectId: PROJECT_ID, title: "Renamed" },
+        })
+        .pipe(Effect.flip);
+      expect(updateDenied).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthOrchestrationOperateScope,
+      });
+
+      // Updating host-executed scripts also requires settings:write at the request boundary.
+      setScopes([AuthOrchestrationOperateScope]);
+      const scriptsDenied = yield* h.commands.update
+        .run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: {
+            projectId: PROJECT_ID,
+            scripts: [
+              {
+                id: "test",
+                name: "Test",
+                command: "pnpm test",
+                icon: "play",
+                runOnWorktreeCreate: false,
+              },
+            ],
+          },
+        })
+        .pipe(Effect.flip);
+      expect(scriptsDenied).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthSettingsWriteScope,
+      });
     }),
   );
 });

@@ -1,4 +1,6 @@
 import {
+  AuthEnvironmentMaintainScope,
+  type AuthSessionState,
   EnvironmentId,
   ServerSelfUpdateError,
   ProviderInstanceId,
@@ -10,6 +12,7 @@ import {
   WS_METHODS,
 } from "@n1code/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -36,7 +39,6 @@ import {
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import { RpcPermissionGuard } from "../rpc/client.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
@@ -60,6 +62,26 @@ import {
 } from "./server.ts";
 import { errorDisplayMessage, errorI18nMessage } from "../errors/translatable.ts";
 import { runAtomCommand } from "./runtime.ts";
+
+vi.mock("./session.ts", () => ({
+  createEnvironmentSessionAtoms: () => ({ sessionStateAtom: sessions }),
+}));
+
+const sessions = Atom.family((_id: EnvironmentId) =>
+  Atom.make<AsyncResult.AsyncResult<AuthSessionState>>(
+    AsyncResult.success({
+      authenticated: true,
+      auth: {
+        policy: "remote-reachable" as const,
+        bootstrapMethods: [],
+        sessionMethods: [],
+        sessionCookieName: "test",
+      },
+      scopes: [AuthEnvironmentMaintainScope],
+      permissions: [AuthEnvironmentMaintainScope],
+    }),
+  ),
+);
 
 const CONFIG = {
   availableEditors: [],
@@ -273,7 +295,6 @@ describe("accepted server update recovery", () => {
       const runtime = Atom.runtime(
         Layer.mergeAll(
           Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
-          Layer.succeed(RpcPermissionGuard, { authorize: () => Effect.void }),
           Layer.succeed(Persistence.EnvironmentCacheStore, {
             loadServerConfig: () => Effect.succeedNone,
           } as unknown as Persistence.EnvironmentCacheStore["Service"]),

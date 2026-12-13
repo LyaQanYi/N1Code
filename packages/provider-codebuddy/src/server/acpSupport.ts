@@ -1,7 +1,8 @@
-import type {
-  ProviderApprovalOption,
-  ProviderInteractionMode,
-  RuntimeMode,
+import {
+  ProviderDriverKind,
+  type ProviderApprovalOption,
+  type ProviderInteractionMode,
+  type RuntimeMode,
 } from "@n1code/contracts";
 import * as AcpSessionRuntime from "@n1code/provider-acp/server/AcpSessionRuntime";
 import {
@@ -9,9 +10,10 @@ import {
   type AcpPermissionDisposition,
   type AcpRuntimePolicy,
 } from "@n1code/provider-acp/server/clientPolicy";
+import * as ProviderAdapter from "@n1code/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import type * as EffectAcpSchema from "effect-acp/compat";
-import type * as EffectAcpErrors from "effect-acp/errors";
+import * as EffectAcpErrors from "effect-acp/errors";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -28,6 +30,7 @@ import {
   WORKBUDDY_MACOS_BUNDLED_CLI,
   resolveCodebuddyConfigDir,
   resolveCodebuddyLaunchArgs,
+  type CodebuddyLaunchArgsResolution,
   type CodebuddySettings,
 } from "../settings.ts";
 
@@ -290,6 +293,43 @@ export interface CodebuddyAcpRuntimeInput extends Omit<
   readonly homeDirectory?: string;
 }
 
+function hasUnclosedCliQuote(args: string): boolean {
+  let quote: "'" | '"' | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const char = args[index];
+    if (quote !== undefined) {
+      if (char === quote) {
+        quote = undefined;
+      } else if (char === "\\" && quote === '"') {
+        const next = args[index + 1];
+        if (next !== undefined && ['"', "\\", "$", "`"].includes(next)) {
+          index += 1;
+        }
+      }
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+    } else if (char === "\\") {
+      const next = args[index + 1];
+      if (next !== undefined && /[\s'"]/u.test(next)) {
+        index += 1;
+      }
+    }
+  }
+  return quote !== undefined;
+}
+
+export function validateCodebuddyLaunchArgs(launchArgs: string): CodebuddyLaunchArgsResolution {
+  if (hasUnclosedCliQuote(launchArgs)) {
+    return {
+      ok: false,
+      message: "CodeBuddy launch arguments contain an unclosed quote.",
+    };
+  }
+  return resolveCodebuddyLaunchArgs(launchArgs);
+}
+
 export const makeCodebuddyAcpRuntime = Effect.fn("CodebuddyAcpSupport.makeAcpRuntime")(function* (
   input: CodebuddyAcpRuntimeInput,
 ): Effect.fn.Return<
@@ -303,8 +343,16 @@ export const makeCodebuddyAcpRuntime = Effect.fn("CodebuddyAcpSupport.makeAcpRun
 > {
   const { settings, environment, homeDirectory, ...runtimeOptions } = input;
   const target = yield* resolveCodebuddyLaunchTarget(settings, environment, homeDirectory);
-  const resolvedLaunch = resolveCodebuddyLaunchArgs(settings?.launchArgs ?? "");
-  const extraArgs = resolvedLaunch.ok ? resolvedLaunch.args : [];
+  const resolvedLaunch = validateCodebuddyLaunchArgs(settings?.launchArgs ?? "");
+  if (!resolvedLaunch.ok) {
+    return yield* new EffectAcpErrors.AcpSpawnError({
+      command: target.binaryPath,
+      cause: new ProviderAdapter.ProviderAdapterProtocolError({
+        driver: ProviderDriverKind.make("codebuddy"),
+        detail: resolvedLaunch.message,
+      }),
+    });
+  }
   const spawnEnv: NodeJS.ProcessEnv = {
     ...(environment ?? process.env),
     ...target.envOverrides,
@@ -315,7 +363,7 @@ export const makeCodebuddyAcpRuntime = Effect.fn("CodebuddyAcpSupport.makeAcpRun
       transformStdout: stripCodebuddyStdoutNoise,
       spawn: {
         command: target.binaryPath,
-        args: buildCodebuddyAcpArgs(target, extraArgs),
+        args: buildCodebuddyAcpArgs(target, resolvedLaunch.args),
         cwd: input.cwd,
         env: spawnEnv,
       },

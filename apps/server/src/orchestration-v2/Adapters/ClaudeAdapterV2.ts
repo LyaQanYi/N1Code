@@ -1790,25 +1790,43 @@ export const layerQueryRunner: Layer.Layer<
         ).pipe(Effect.map((marked) => marked.flat()));
       }
       // macOS `ps -E` appends each process's launch environment to its argv with spaces.
-      return processRunner
-        .run({
-          command: "ps",
-          args: ["-E", "-ww", "-o", "pid=,command=", "-p", rows.map((row) => row.pid).join(",")],
-          timeout: "5 seconds",
-          maxOutputBytes: 8 * 1024 * 1024,
-        })
-        .pipe(
-          Effect.map((result) => {
-            const marked = new Set(
-              result.stdout.split("\n").flatMap((line) => {
-                const [pid, ...words] = line.trim().split(/\s+/);
-                return words.includes(marker) ? [Number(pid)] : [];
+      const batches: Array<ReadonlyArray<ClaudeProcessRow>> = [];
+      for (let index = 0; index < rows.length; index += 64) {
+        batches.push(rows.slice(index, index + 64));
+      }
+      return Effect.forEach(
+        batches,
+        (batch) =>
+          processRunner
+            .run({
+              command: "ps",
+              args: [
+                "-E",
+                "-ww",
+                "-o",
+                "pid=,command=",
+                "-p",
+                batch.map((row) => row.pid).join(","),
+              ],
+              env: { LC_ALL: "C" },
+              timeout: "5 seconds",
+              maxOutputBytes: 8 * 1024 * 1024,
+              outputMode: "truncate",
+            })
+            .pipe(
+              Effect.map((result) => {
+                const marked = new Set(
+                  result.stdout.split("\n").flatMap((line) => {
+                    const [pid, ...words] = line.trim().split(/\s+/);
+                    return words.includes(marker) ? [Number(pid)] : [];
+                  }),
+                );
+                return batch.filter((row) => marked.has(row.pid));
               }),
-            );
-            return rows.filter((row) => marked.has(row.pid));
-          }),
-          Effect.orElseSucceed(() => []),
-        );
+              Effect.orElseSucceed(() => []),
+            ),
+        { concurrency: 4 },
+      ).pipe(Effect.map((matched) => matched.flat()));
     };
     const trackDescendants = (cliPid: number, marker: string) => {
       const tracker = descendantPoll.track(cliPid);

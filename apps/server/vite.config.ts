@@ -1,4 +1,5 @@
 import "vite-plus/test/config";
+import * as NodeOS from "node:os";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- tsdown needs the asset path when it reads this config.
 import * as NodePath from "node:path";
 import { defineConfig, mergeConfig } from "vite-plus";
@@ -173,8 +174,10 @@ export default mergeConfig(
       },
     },
     test: {
-      // Parallel sqlite/git/worktree/orchestration tests introduce load-sensitive flakes.
-      fileParallelism: false,
+      // Bound parallelism to isolated fork workers unless cached-test orchestration already fans out.
+      fileParallelism: !process.env.T3_CACHED_TESTS,
+      pool: "forks",
+      maxWorkers: Math.min(4, Math.max(2, Math.floor(NodeOS.availableParallelism() / 2))),
       sequence: { sequencer: WeightedShardSequencer },
       setupFiles: [
         "./src/testUtils/gitConfig.setup.ts",

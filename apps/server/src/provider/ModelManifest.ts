@@ -249,9 +249,13 @@ export const make = Effect.gen(function* () {
     if (!force && isWithin(lastAttemptMs, MANIFEST_RETRY_MS)) return manifest;
 
     const settings = yield* settingsService.getSettings.pipe(
-      Effect.catchCause(() => Effect.succeed(null)),
+      Effect.catchCause(() =>
+        Effect.logWarning(
+          "Could not read server settings; skipping remote model manifest refresh.",
+        ).pipe(Effect.as(null)),
+      ),
     );
-    if (settings !== null && !settings.enableProviderUpdateChecks) return manifest;
+    if (settings === null || !settings.enableProviderUpdateChecks) return manifest;
 
     lastAttemptMs = now;
     const fetched = yield* httpClient.get(MODEL_MANIFEST_URL).pipe(

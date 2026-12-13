@@ -21,9 +21,11 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts";
 
-const PREVIEW_PARTITION_PREFIX = "persist:t3code-preview-";
+const PREVIEW_PARTITION_PREFIX = "persist:n1code-preview-";
 /** Ephemeral partitions omit persist: but retain a product prefix so the webview gate recognizes them. */
-const PREVIEW_EPHEMERAL_PARTITION_PREFIX = "t3code-preview-ephemeral-";
+const PREVIEW_EPHEMERAL_PARTITION_PREFIX = "n1code-preview-ephemeral-";
+const LEGACY_PREVIEW_PARTITION_PREFIX = "persist:t3code-preview-";
+const LEGACY_PREVIEW_EPHEMERAL_PARTITION_PREFIX = "t3code-preview-ephemeral-";
 const PROFILE_PARTITION_MARKER = "profile-";
 
 export type BrowserSessionPartitionNamespace = "profile";
@@ -161,7 +163,8 @@ const certificateApprovalKey = ({ origin, fingerprint, error }: CertificateAppro
   JSON.stringify([origin, fingerprint, error]);
 
 /** Kept beside the profile's cookies, so it lives and dies with them. */
-const CERTIFICATE_APPROVALS_FILE = "t3code-certificate-approvals.json";
+const CERTIFICATE_APPROVALS_FILE = "n1code-certificate-approvals.json";
+const LEGACY_CERTIFICATE_APPROVALS_FILE = "t3code-certificate-approvals.json";
 
 /** Server-chosen certificate names must not add lines or flood the prompt. */
 const promptCertificateName = (name: string): string => {
@@ -439,6 +442,22 @@ ${{ url: truncateForPrompt(url) }}`),
 
   const certificateTrust = new WeakMap<Session, CertificateTrust>();
   const writeCertificateApprovals = yield* Semaphore.make(1);
+  const readApprovalsFile = Effect.fn("BrowserSession.readApprovalsFile")(function* (
+    file: string,
+  ): Effect.fn.Return<ReadonlyArray<CertificateApproval> | undefined> {
+    return yield* fileSystem.readFileString(file).pipe(
+      Effect.flatMap(decodeCertificateApprovals),
+      Effect.catchTags({
+        PlatformError: (error) =>
+          error.reason._tag === "NotFound" ? Effect.undefined : Effect.fail(error),
+      }),
+      Effect.catch((cause) =>
+        Effect.logWarning("Ignored saved certificate approvals.", { file, cause }).pipe(
+          Effect.as([] as ReadonlyArray<CertificateApproval>),
+        ),
+      ),
+    );
+  });
   const loadCertificateTrust = Effect.fn("BrowserSession.loadCertificateTrust")(function* (
     browserSession: Session,
   ) {
@@ -446,21 +465,16 @@ ${{ url: truncateForPrompt(url) }}`),
       browserSession.storagePath == null
         ? null
         : path.join(browserSession.storagePath, CERTIFICATE_APPROVALS_FILE);
+    const legacyFile =
+      browserSession.storagePath == null
+        ? null
+        : path.join(browserSession.storagePath, LEGACY_CERTIFICATE_APPROVALS_FILE);
     const approvals: ReadonlyArray<CertificateApproval> =
       file === null
         ? []
-        : yield* fileSystem.readFileString(file).pipe(
-            Effect.flatMap(decodeCertificateApprovals),
-            Effect.catchTags({
-              PlatformError: (error) =>
-                error.reason._tag === "NotFound" ? Effect.succeed([]) : Effect.fail(error),
-            }),
-            Effect.catch((cause) =>
-              Effect.logWarning("Ignored saved certificate approvals.", { file, cause }).pipe(
-                Effect.as([]),
-              ),
-            ),
-          );
+        : ((yield* readApprovalsFile(file)) ??
+          (legacyFile === null ? undefined : yield* readApprovalsFile(legacyFile)) ??
+          []);
     const trust: CertificateTrust = {
       file,
       approvals: new Map(approvals.map((approval) => [certificateApprovalKey(approval), approval])),
@@ -472,12 +486,18 @@ ${{ url: truncateForPrompt(url) }}`),
     file: string,
     approvals: ReadonlyMap<string, CertificateApproval>,
   ) {
-    if (approvals.size === 0) return yield* fileSystem.remove(file, { force: true });
+    const legacyFile = path.join(path.dirname(file), LEGACY_CERTIFICATE_APPROVALS_FILE);
+    if (approvals.size === 0) {
+      yield* fileSystem.remove(file, { force: true });
+      yield* fileSystem.remove(legacyFile, { force: true });
+      return;
+    }
     yield* fileSystem.makeDirectory(path.dirname(file), { recursive: true });
     yield* fileSystem.writeFileString(
       file,
       yield* encodeCertificateApprovals([...approvals.values()]),
     );
+    yield* fileSystem.remove(legacyFile, { force: true });
   });
   /**
    * Saved before it is trusted, so a failed write cannot leave an approval that
@@ -967,7 +987,9 @@ ${{ url: truncateForPrompt(url) }}`),
     getPartition,
     isPartition: (partition) =>
       partition.startsWith(PREVIEW_PARTITION_PREFIX) ||
-      partition.startsWith(PREVIEW_EPHEMERAL_PARTITION_PREFIX),
+      partition.startsWith(PREVIEW_EPHEMERAL_PARTITION_PREFIX) ||
+      partition.startsWith(LEGACY_PREVIEW_PARTITION_PREFIX) ||
+      partition.startsWith(LEGACY_PREVIEW_EPHEMERAL_PARTITION_PREFIX),
     getSession,
     clearCookies: Effect.fn("BrowserSession.clearCookies")(function* (partitions?) {
       const sessions = yield* SynchronizedRef.get(sessionsRef);

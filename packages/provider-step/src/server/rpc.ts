@@ -397,6 +397,8 @@ const terminateStepProcess = Effect.fn("StepRpc.terminateStepProcess")(function*
   yield* Effect.sleep(TERMINATION_POLL_INTERVAL).pipe(
     Effect.repeat({ until: groupGone }),
     Effect.timeoutOption(TERMINATION_GRACE),
+    // Process teardown polls wall-clock time so TestClock tests never stall.
+    Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
   );
   if (hasExited()) return;
   kill("SIGKILL");

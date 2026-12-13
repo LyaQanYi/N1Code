@@ -495,3 +495,60 @@ it.effect("rejects protected unary and streamed RPCs outside a guarded command",
     expect(writes).toBe(0);
   }),
 );
+
+it.effect(
+  "gates newly guarded mutating RPCs on restricted clients until the exact required scope is granted",
+  () =>
+    Effect.gen(function* () {
+      const registry = yield* setup;
+      const readOnlySession: AuthSessionState = {
+        ...grant(false),
+        scopes: [AuthOrchestrationReadScope],
+        permissions: [AuthOrchestrationReadScope],
+      };
+      registry.set(sessions(env), AsyncResult.success(readOnlySession));
+
+      const guarded = [
+        { method: WS_METHODS.projectsWriteFile, scope: "filesystem:write" as const },
+        { method: WS_METHODS.terminalWrite, scope: AuthTerminalOperateScope },
+        { method: WS_METHODS.serverSignalProcess, scope: AuthEnvironmentMaintainScope },
+        { method: WS_METHODS.secretsAnswerRequest, scope: AuthOrchestrationOperateScope },
+        { method: WS_METHODS.projectsMutate, scope: AuthOrchestrationOperateScope },
+        { method: WS_METHODS.serverUpdateSettings, scope: AuthSettingsWriteScope },
+      ] as const;
+
+      for (const { method, scope } of guarded) {
+        const command = createCommandPermissions(runtime, method);
+        expect(registry.get(command.permissionAtom(env))).toBe(false);
+        expect((yield* command.authorize(registry, env).pipe(Effect.flip)).requiredPermission).toBe(
+          scope,
+        );
+      }
+
+      const secretRefAnswer = createCommandPermissions(runtime, WS_METHODS.secretsAnswerRequest);
+      const refInput = {
+        threadId: ThreadId.make("thread"),
+        turnItemId: "item-1",
+        answer: {
+          type: "reference" as const,
+          reference: { provider: "env", reference: "API_KEY" },
+        },
+      };
+      registry.set(sessions(env), AsyncResult.success(grant(true)));
+      expect(registry.get(secretRefAnswer.permissionAtom(env, refInput))).toBe(false);
+      expect(
+        (yield* secretRefAnswer.authorize(registry, env, refInput).pipe(Effect.flip))
+          .requiredPermission,
+      ).toBe(AuthProvidersManageScope);
+      registry.set(
+        sessions(env),
+        AsyncResult.success({
+          ...grant(true),
+          scopes: [AuthOrchestrationOperateScope, AuthProvidersManageScope],
+          permissions: [AuthOrchestrationOperateScope, AuthProvidersManageScope],
+        }),
+      );
+      expect(registry.get(secretRefAnswer.permissionAtom(env, refInput))).toBe(true);
+      yield* secretRefAnswer.authorize(registry, env, refInput);
+    }),
+);

@@ -1,10 +1,15 @@
-import type { ProviderApprovalOption, RuntimeMode } from "@n1code/contracts";
+import {
+  ProviderDriverKind,
+  type ProviderApprovalOption,
+  type RuntimeMode,
+} from "@n1code/contracts";
 import * as AcpSessionRuntime from "@n1code/provider-acp/server/AcpSessionRuntime";
 import {
   acpPermissionDisposition,
   type AcpPermissionDisposition,
   type AcpRuntimePolicy,
 } from "@n1code/provider-acp/server/clientPolicy";
+import * as ProviderAdapter from "@n1code/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -14,11 +19,12 @@ import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpSchema from "effect-acp/compat";
-import type * as EffectAcpErrors from "effect-acp/errors";
+import * as EffectAcpErrors from "effect-acp/errors";
 
 import {
   MINIMAX_DEFAULT_BINARY,
   resolveMinimaxLaunchArgs,
+  type MinimaxLaunchArgsResolution,
   type MinimaxSettings,
 } from "../settings.ts";
 
@@ -146,6 +152,43 @@ export interface MinimaxAcpRuntimeInput extends Omit<
   readonly homeDirectory?: string;
 }
 
+function hasUnclosedCliQuote(args: string): boolean {
+  let quote: "'" | '"' | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const char = args[index];
+    if (quote !== undefined) {
+      if (char === quote) {
+        quote = undefined;
+      } else if (char === "\\" && quote === '"') {
+        const next = args[index + 1];
+        if (next !== undefined && ['"', "\\", "$", "`"].includes(next)) {
+          index += 1;
+        }
+      }
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+    } else if (char === "\\") {
+      const next = args[index + 1];
+      if (next !== undefined && /[\s'"]/u.test(next)) {
+        index += 1;
+      }
+    }
+  }
+  return quote !== undefined;
+}
+
+export function validateMinimaxLaunchArgs(launchArgs: string): MinimaxLaunchArgsResolution {
+  if (hasUnclosedCliQuote(launchArgs)) {
+    return {
+      ok: false,
+      message: "MiniMax Code launch arguments contain an unclosed quote.",
+    };
+  }
+  return resolveMinimaxLaunchArgs(launchArgs);
+}
+
 export const makeMinimaxAcpRuntime = Effect.fn("MinimaxAcpSupport.makeMinimaxAcpRuntime")(
   function* (
     input: MinimaxAcpRuntimeInput,
@@ -160,14 +203,22 @@ export const makeMinimaxAcpRuntime = Effect.fn("MinimaxAcpSupport.makeMinimaxAcp
   > {
     const { settings, environment, homeDirectory, ...runtimeOptions } = input;
     const command = yield* resolveMinimaxBinaryPath(settings, environment, homeDirectory);
-    const resolvedLaunch = resolveMinimaxLaunchArgs(settings?.launchArgs ?? "");
-    const extraArgs = resolvedLaunch.ok ? resolvedLaunch.args : [];
+    const resolvedLaunch = validateMinimaxLaunchArgs(settings?.launchArgs ?? "");
+    if (!resolvedLaunch.ok) {
+      return yield* new EffectAcpErrors.AcpSpawnError({
+        command,
+        cause: new ProviderAdapter.ProviderAdapterProtocolError({
+          driver: ProviderDriverKind.make("minimax"),
+          detail: resolvedLaunch.message,
+        }),
+      });
+    }
     const context = yield* Layer.build(
       AcpSessionRuntime.layer({
         ...runtimeOptions,
         spawn: {
           command,
-          args: ["acp", ...extraArgs],
+          args: ["acp", ...resolvedLaunch.args],
           cwd: input.cwd,
           ...(environment === undefined ? {} : { env: environment }),
         },

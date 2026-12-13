@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => {
     update: null as DesktopUpdateState | null,
     hasUpdates: false,
     rows: [] as ReadonlyArray<UpdateEverythingRow>,
+    updateEverythingCalls: 0,
+    updateEverythingRunCalls: 0,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -43,6 +45,7 @@ vi.mock("./useUpdateEverything", async () => {
   const { useSyncExternalStore } = await import("react");
   return {
     useUpdateEverything: () => {
+      mocks.updateEverythingCalls += 1;
       useSyncExternalStore(mocks.subscribe, () => mocks.version);
       return {
         hasUpdates: mocks.hasUpdates,
@@ -56,6 +59,13 @@ vi.mock("./useUpdateEverything", async () => {
     },
   };
 });
+vi.mock("./updateEverythingRun", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./updateEverythingRun")>()),
+  useUpdateEverythingRun: () => {
+    mocks.updateEverythingRunCalls += 1;
+    return null;
+  },
+}));
 
 function nightlyUpdate(releaseNotes: DesktopUpdateState["releaseNotes"]): DesktopUpdateState {
   return {
@@ -94,6 +104,8 @@ function setup(
   mocks.update = update;
   mocks.hasUpdates = hasUpdates;
   mocks.rows = rows;
+  mocks.updateEverythingCalls = 0;
+  mocks.updateEverythingRunCalls = 0;
 }
 
 describe("SidebarUpdatePill update everything", () => {
@@ -134,5 +146,30 @@ describe("SidebarUpdatePill update everything", () => {
     await expect.element(page.getByText("Update 0 machines?")).not.toBeInTheDocument();
     await expect.element(page.getByRole("table")).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Update", exact: true })).toBeDisabled();
+  });
+
+  it("returns null without mounting update subscriptions when desktop updates are disabled", async () => {
+    const disabled: DesktopUpdateState = {
+      ...nightlyUpdate([]),
+      enabled: false,
+      status: "disabled",
+      availableVersion: null,
+      message: "Remote auto-updates are disabled in N1 Code local-only mode.",
+    };
+    setup(disabled, { isElectron: true, hasUpdates: true });
+    await using screen = await render(<SidebarUpdatePill />);
+
+    expect(screen.container.innerHTML).toBe("");
+    expect(mocks.updateEverythingCalls).toBe(0);
+    expect(mocks.updateEverythingRunCalls).toBe(0);
+  });
+
+  it("returns null without mounting update subscriptions in pure-local web mode", async () => {
+    setup(null, { isElectron: false, hasUpdates: true });
+    await using screen = await render(<SidebarUpdatePill />);
+
+    expect(screen.container.innerHTML).toBe("");
+    expect(mocks.updateEverythingCalls).toBe(0);
+    expect(mocks.updateEverythingRunCalls).toBe(0);
   });
 });

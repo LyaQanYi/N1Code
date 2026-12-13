@@ -257,6 +257,33 @@ export function shouldToastDesktopUpdateActionResult(result: DesktopUpdateAction
   return getDesktopUpdateActionError(result) !== null;
 }
 
+export function isDesktopUpdateDisabled(state: DesktopUpdateState | null): boolean {
+  return state !== null && (!state.enabled || state.status === "disabled");
+}
+
+export function hasDesktopUpdateCapability(state: DesktopUpdateState | null): boolean {
+  return state !== null && state.enabled && state.status !== "disabled";
+}
+
+export function shouldMountSidebarUpdateControl({
+  isElectron,
+  state,
+  hasCloudConfig,
+  hasDesktopBridge,
+}: {
+  readonly isElectron: boolean;
+  readonly state: DesktopUpdateState | null;
+  readonly hasCloudConfig: boolean;
+  readonly hasDesktopBridge: boolean;
+}): boolean {
+  if (!isElectron && !hasCloudConfig) return false;
+  if (isDesktopUpdateDisabled(state)) return false;
+  // Wait for the initial desktop IPC snapshot so disabled local-only Electron builds
+  // never mount fleet update subscriptions before state settles.
+  if (isElectron && hasDesktopBridge && state === null) return false;
+  return true;
+}
+
 export function canCheckForUpdate(state: DesktopUpdateState | null): boolean {
   if (!state || !state.enabled) return false;
   return (

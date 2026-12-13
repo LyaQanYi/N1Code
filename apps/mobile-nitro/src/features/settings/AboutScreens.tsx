@@ -347,19 +347,22 @@ export function LicenseDetailScreen() {
   );
 }
 
-const LEGAL_URL = "https://t3.codes/legal";
+const LEGAL_REPOSITORY_URL = "https://github.com/LyaQanYi/N1Code";
+const LEGAL_URL = `${LEGAL_REPOSITORY_URL}/blob/main/LICENSE`;
 
-// apps/mobile's legal-document-url allow list: the legal index and the pages it links to.
+// apps/mobile's legal-document-url allow list: the N1 Code license and related legal/policy docs.
 const LEGAL_DOCUMENT_URLS = [
   LEGAL_URL,
-  "https://t3.codes/privacy-policy",
-  "https://t3.codes/terms-of-service",
-  "https://t3.codes/security-policy",
+  `${LEGAL_REPOSITORY_URL}/blob/main/TRADEMARK.md`,
+  `${LEGAL_REPOSITORY_URL}/blob/main/SECURITY.md`,
+  `${LEGAL_REPOSITORY_URL}/blob/main/docs/user/telemetry.md`,
+  LEGAL_REPOSITORY_URL,
 ];
 
 function isLegalDocumentUrl(value: string): boolean {
   if (!URL.canParse(value)) return false;
   const url = new URL(value);
+  if (url.protocol !== "https:" && url.protocol !== "http:") return false;
   const identity = `${url.origin}${url.pathname.replace(/\/+$/, "") || "/"}`;
   return LEGAL_DOCUMENT_URLS.includes(identity);
 }
@@ -620,7 +623,7 @@ export function DiagnosticsScreen() {
           onPress={() => {
             setSharingCrash(true);
             const bytes = new TextEncoder().encode(crashReportText());
-            void shareFile(bytes, "t3code-crash-report.txt").finally(() => setSharingCrash(false));
+            void shareFile(bytes, "n1code-crash-report.txt").finally(() => setSharingCrash(false));
           }}
         />
         {records.length > 0 ? (

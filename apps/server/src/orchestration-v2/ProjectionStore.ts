@@ -3360,6 +3360,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json,
                 inline_work_output = excluded.inline_work_output
+              WHERE orchestration_v2_projection_turn_items.payload_json IS NOT excluded.payload_json
+                OR orchestration_v2_projection_turn_items.inline_work_output IS NOT excluded.inline_work_output
             `;
               break;
             }

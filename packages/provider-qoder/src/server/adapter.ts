@@ -369,19 +369,19 @@ function nonNegativeInt(value: unknown): number | undefined {
     : undefined;
 }
 
-function buildMcpConfigPayload(
-  mcpSession: McpProviderSession.McpProviderSessionConfig,
-): QoderRecord {
-  const mcpServers: Record<string, QoderRecord> = {
-    "t3-code": {
-      type: "http",
-      url: mcpSession.endpoint,
-      headers: {
-        Authorization: mcpSession.authorizationHeader,
-      },
-    },
-  };
+const RESERVED_BUILTIN_MCP_NAME = "t3-code";
+
+function buildMcpConfigPayload(mcpSession: McpProviderSession.McpProviderSessionConfig): {
+  readonly payload: QoderRecord;
+  readonly skippedReservedCount: number;
+} {
+  const mcpServers: Record<string, QoderRecord> = {};
+  let skippedReservedCount = 0;
   for (const server of mcpSession.tools?.servers ?? []) {
+    if (server.name.trim() === RESERVED_BUILTIN_MCP_NAME) {
+      skippedReservedCount += 1;
+      continue;
+    }
     if (server.transport.type === "stdio") {
       const env = mcpServerVariableRecord(server.transport.env);
       mcpServers[server.name] = {
@@ -399,7 +399,15 @@ function buildMcpConfigPayload(
       };
     }
   }
-  return { mcpServers };
+  // Write the built-in orchestration MCP server last so user configs can never override it.
+  mcpServers[RESERVED_BUILTIN_MCP_NAME] = {
+    type: "http",
+    url: mcpSession.endpoint,
+    headers: {
+      Authorization: mcpSession.authorizationHeader,
+    },
+  };
+  return { payload: { mcpServers }, skippedReservedCount };
 }
 
 function parseUsageAccumulator(
@@ -510,8 +518,16 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
           ),
         );
         const configFile = pathService.join(tempDir, "mcp-config.json");
+        const { payload: mcpConfigPayload, skippedReservedCount } =
+          buildMcpConfigPayload(mcpSession);
+        if (skippedReservedCount > 0) {
+          yield* Effect.logWarning(
+            "Ignoring user MCP server configured with reserved built-in name.",
+            { serverName: RESERVED_BUILTIN_MCP_NAME, skippedCount: skippedReservedCount },
+          );
+        }
         yield* fileSystem
-          .writeFileString(configFile, encodeQoderJsonLine(buildMcpConfigPayload(mcpSession)), {
+          .writeFileString(configFile, encodeQoderJsonLine(mcpConfigPayload), {
             mode: 0o600,
           })
           .pipe(

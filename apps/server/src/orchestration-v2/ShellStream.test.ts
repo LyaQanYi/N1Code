@@ -38,19 +38,53 @@ const emptyShellSnapshot = {
   archivedThreads: [],
 } as OrchestrationV2ShellSnapshot;
 
-describe("subagent shell events", () => {
-  const stored = (threadId: string, type: string, itemType = "command_execution") =>
-    ({ event: { threadId, type, payload: { type: itemType } } }) as ApplicationStoredEvent;
+describe("subagent and parent shell events", () => {
+  const stored = (
+    threadId: string,
+    type: string,
+    itemType = "command_execution",
+    extraPayload: Record<string, unknown> = {},
+  ) =>
+    ({
+      event: { threadId, type, payload: { type: itemType, ...extraPayload } },
+    }) as ApplicationStoredEvent;
 
-  it("keeps regular threads and subagent state changes while omitting subagent transcript updates", () => {
+  it("omits ordinary transcript turn-items on both parent and subagent threads while keeping shell-derived transitions", () => {
     const subagents = new Set(["child"]);
-    expect(
-      shouldPublishShellApplicationEvent(stored("parent", "turn-item.updated"), subagents),
-    ).toBe(true);
-    expect(
-      shouldPublishShellApplicationEvent(stored("child", "turn-item.updated"), subagents),
-    ).toBe(false);
+    for (const ordinaryItemType of [
+      "assistant_message",
+      "reasoning",
+      "proposed_plan",
+      "todo_list",
+      "command_execution",
+      "file_change",
+      "file_search",
+      "web_search",
+      "dynamic_tool",
+    ]) {
+      expect(
+        shouldPublishShellApplicationEvent(
+          stored("parent", "turn-item.updated", ordinaryItemType),
+          subagents,
+        ),
+        `parent ordinary ${ordinaryItemType} should be dropped`,
+      ).toBe(false);
+      expect(
+        shouldPublishShellApplicationEvent(
+          stored("child", "turn-item.updated", ordinaryItemType),
+          subagents,
+        ),
+        `child ordinary ${ordinaryItemType} should be dropped`,
+      ).toBe(false);
+    }
+
     for (const itemType of ["secret_request", "link_request", "user_message"]) {
+      expect(
+        shouldPublishShellApplicationEvent(
+          stored("parent", "turn-item.updated", itemType),
+          subagents,
+        ),
+      ).toBe(true);
       expect(
         shouldPublishShellApplicationEvent(
           stored("child", "turn-item.updated", itemType),
@@ -58,6 +92,63 @@ describe("subagent shell events", () => {
         ),
       ).toBe(true);
     }
+
+    for (const itemType of ["approval_request", "user_input_request", "run_interrupt_request"]) {
+      expect(
+        shouldPublishShellApplicationEvent(
+          stored("parent", "turn-item.updated", itemType),
+          subagents,
+        ),
+      ).toBe(true);
+    }
+    expect(
+      shouldPublishShellApplicationEvent(
+        stored("parent", "turn-item.updated", "error", { status: "failed" }),
+        subagents,
+      ),
+    ).toBe(true);
+    expect(
+      shouldPublishShellApplicationEvent(
+        stored("parent", "turn-item.updated", "error", { status: "completed" }),
+        subagents,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(
+        stored("parent", "turn-item.updated", "dynamic_tool", {
+          toolName: "t3_thread_wait",
+          status: "running",
+        }),
+        subagents,
+      ),
+    ).toBe(true);
+    expect(
+      shouldPublishShellApplicationEvent(
+        stored("parent", "turn-item.updated", "dynamic_tool", {
+          toolName: "delegate_task",
+          input: { mode: "wait" },
+          status: "running",
+        }),
+        subagents,
+      ),
+    ).toBe(true);
+    expect(
+      shouldPublishShellApplicationEvent(
+        stored("parent", "turn-item.updated", "dynamic_tool", {
+          toolName: "mcp__test__search",
+          input: { query: "foo" },
+          status: "running",
+        }),
+        subagents,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(
+        stored("parent", "turn-item.updated", "command_execution", { monitor: true }),
+        subagents,
+      ),
+    ).toBe(true);
+
     expect(shouldPublishShellApplicationEvent(stored("child", "node.updated"), subagents)).toBe(
       false,
     );
@@ -639,4 +730,99 @@ describe("skipUnchangedThreadShells", () => {
       ),
     ).toBe(false);
   });
+
+  it.effect(
+    "triggers 0 getThreadShell reads on ordinary parent turn-item floods while pushing approval and question transitions immediately",
+    () =>
+      Effect.gen(function* () {
+        const subagents = new Set<string>();
+        const rootThreadId = ThreadId.make("root-streaming");
+        let getThreadShellCalls = 0;
+
+        const runPipeline = (events: ReadonlyArray<ApplicationStoredEvent>) =>
+          Stream.fromIterable(events).pipe(
+            Stream.filter((stored) => shouldPublishShellApplicationEvent(stored, subagents)),
+            Stream.map(toShellApplicationEvent),
+            Stream.grouped(512),
+            Stream.flatMap((batch) =>
+              Stream.fromIterable(coalesceShellApplicationEvents(Array.from(batch))),
+            ),
+            Stream.mapEffect((stored) =>
+              Effect.sync(() => {
+                getThreadShellCalls += 1;
+                return shellStreamItemFromThreadShell({
+                  stored: stored as Extract<typeof stored, { readonly event: unknown }>,
+                  shell: shell(rootThreadId, {
+                    updatedAt: at(stored.sequence * 1_000),
+                  }),
+                });
+              }),
+            ),
+            skipUnchangedThreadShells,
+            Stream.runCollect,
+          );
+
+        const streamingFlood: Array<ApplicationStoredEvent> = Array.from(
+          { length: 200 },
+          (_, index) =>
+            ({
+              sequence: index + 1,
+              event: {
+                threadId: rootThreadId,
+                type: "turn-item.updated",
+                payload:
+                  index % 4 === 0
+                    ? { type: "assistant_message", text: `delta-${index}`, streaming: true }
+                    : index % 4 === 1
+                      ? { type: "reasoning", text: `think-${index}`, streaming: true }
+                      : index % 4 === 2
+                        ? { type: "command_execution", input: "echo hi", status: "running" }
+                        : {
+                            type: "dynamic_tool",
+                            toolName: "mcp__test__read",
+                            input: { path: "a.ts" },
+                            status: "running",
+                          },
+              },
+            }) as ApplicationStoredEvent,
+        );
+
+        const floodItems = yield* runPipeline(streamingFlood);
+        expect(floodItems).toEqual([]);
+        expect(getThreadShellCalls).toBe(0);
+
+        const approvalEvent = {
+          sequence: 201,
+          event: {
+            threadId: rootThreadId,
+            type: "turn-item.updated",
+            payload: { type: "approval_request", status: "waiting" },
+          },
+        } as ApplicationStoredEvent;
+        const questionEvent = {
+          sequence: 202,
+          event: {
+            threadId: rootThreadId,
+            type: "turn-item.updated",
+            payload: { type: "user_input_request", status: "waiting" },
+          },
+        } as ApplicationStoredEvent;
+        const runtimeRequestEvent = {
+          sequence: 203,
+          event: {
+            threadId: rootThreadId,
+            type: "runtime-request.updated",
+            payload: { kind: "user_input", status: "pending" },
+          },
+        } as ApplicationStoredEvent;
+
+        for (const transition of [approvalEvent, questionEvent, runtimeRequestEvent]) {
+          const before = getThreadShellCalls;
+          const emitted = yield* runPipeline([transition]);
+          expect(getThreadShellCalls).toBe(before + 1);
+          expect(emitted).toHaveLength(1);
+          expect(emitted[0]?.kind).toBe("thread.updated");
+        }
+      }),
+  );
 });

@@ -11,13 +11,16 @@ import type {
   GitCollectAndMergeWorktreeResult,
 } from "@n1code/contracts";
 import * as HostProcess from "@n1code/shared/HostProcess";
+import * as KeyedLock from "@n1code/shared/KeyedLock";
 import * as Effect from "effect/Effect";
-import * as Semaphore from "effect/Semaphore";
 
 const DEFAULT_MAX_DIFF_BYTES = 65_536;
 const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 const MAX_UNTRACKED_FILE_PREVIEW_BYTES = 32_768;
+const MAX_CHANGED_FILES = 500;
 const MAX_SNAPSHOT_HASH_FILE_BYTES = 1_048_576;
+const MAX_SNAPSHOT_CONTENT_HASH_FILES = 32;
+const SNAPSHOT_FINGERPRINT_CONCURRENCY = 16;
 const BINARY_SNIFF_BYTES = 8_192;
 const DEFAULT_GIT_TIMEOUT_MS = 60_000;
 const PROCESS_KILL_GRACE_MS = 500;
@@ -61,26 +64,32 @@ const MERGE_HOOK_NAMES = [
 
 const GIT_OID_PATTERN = /^[0-9a-f]{40,64}$/iu;
 
-const repoMergeLocks = new Map<string, Semaphore.Semaphore>();
+let repoMergeLock: KeyedLock.KeyedLock<string> | undefined;
 
-function getRepoMergeLock(repoKey: string): Semaphore.Semaphore {
-  let lock = repoMergeLocks.get(repoKey);
-  if (!lock) {
-    lock = Semaphore.makeUnsafe(1);
-    repoMergeLocks.set(repoKey, lock);
+const getRepoMergeLock = Effect.fnUntraced(function* () {
+  if (repoMergeLock !== undefined) {
+    return repoMergeLock;
   }
-  return lock;
-}
+  const created = yield* KeyedLock.make<string>();
+  repoMergeLock ??= created;
+  return repoMergeLock;
+});
 
 interface GitExecResult {
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
+  readonly stdoutTruncated?: boolean | undefined;
+  readonly stdoutBytesRead?: number | undefined;
 }
 
 interface RunGitOptions {
   readonly timeoutMs?: number | undefined;
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+  /** Stop buffering stdout and terminate git cleanly once this byte budget is exceeded. */
+  readonly maxStdoutBytes?: number | undefined;
+  /** Consume stdout chunks incrementally without buffering them in memory. */
+  readonly onStdoutChunk?: ((chunk: Buffer) => void) | undefined;
 }
 
 function killWindowsProcessTree(pid: number): void {
@@ -135,6 +144,12 @@ function runGit(
     rawTimeout !== undefined && Number.isFinite(rawTimeout) && rawTimeout > 0
       ? Math.floor(rawTimeout)
       : DEFAULT_GIT_TIMEOUT_MS;
+  const rawMaxStdout = options?.maxStdoutBytes;
+  const maxStdoutBytes =
+    rawMaxStdout !== undefined && Number.isFinite(rawMaxStdout) && rawMaxStdout >= 0
+      ? Math.min(MAX_BUFFER_BYTES, Math.floor(rawMaxStdout))
+      : undefined;
+  const onStdoutChunk = options?.onStdoutChunk;
 
   return Effect.flatMap(HostProcess.isWindows, (isWindows) =>
     Effect.callback<GitExecResult>((resume) => {
@@ -163,10 +178,12 @@ function runGit(
       const stdoutChunks: Array<Buffer> = [];
       const stderrChunks: Array<Buffer> = [];
       let stdoutBytes = 0;
+      let stdoutBytesRead = 0;
       let stderrBytes = 0;
       let settled = false;
       let timedOut = false;
       let maxBufferExceeded = false;
+      let stdoutTruncated = false;
       let sigkillTimer: ReturnType<typeof setTimeout> | undefined;
       let settleFallbackTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -182,10 +199,15 @@ function runGit(
         }
       };
 
-      const decodeOutput = () => ({
-        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-        stderr: Buffer.concat(stderrChunks).toString("utf8"),
-      });
+      const decodeOutput = () => {
+        const rawStdout = Buffer.concat(stdoutChunks);
+        return {
+          stdout: (stdoutTruncated ? trimIncompleteTrailingUtf8(rawStdout) : rawStdout).toString(
+            "utf8",
+          ),
+          stderr: Buffer.concat(stderrChunks).toString("utf8"),
+        };
+      };
 
       const settle = (result: GitExecResult) => {
         clearAllTimers();
@@ -211,6 +233,16 @@ function runGit(
             child.stdout?.destroy();
             child.stderr?.destroy();
             const { stdout, stderr } = decodeOutput();
+            if (stdoutTruncated && !timedOut) {
+              settle({
+                exitCode: 0,
+                stdout,
+                stderr,
+                stdoutTruncated: true,
+                stdoutBytesRead,
+              });
+              return;
+            }
             const detail = timedOut
               ? `Git command timed out after ${timeoutMs}ms (git ${args.join(" ")})`
               : maxBufferExceeded
@@ -220,6 +252,8 @@ function runGit(
               exitCode: timedOut ? 124 : 1,
               stdout,
               stderr: stderr.trim() ? `${stderr.trim()}\n${detail}` : detail,
+              stdoutTruncated: false,
+              stdoutBytesRead,
             });
           }, PROCESS_KILL_GRACE_MS + PROCESS_SETTLE_FALLBACK_MS);
           settleFallbackTimer.unref();
@@ -234,9 +268,31 @@ function runGit(
       }, timeoutMs);
       timeoutTimer.unref();
 
+      child.stdout?.on("error", () => undefined);
       child.stdout?.on("data", (chunk: Buffer | string) => {
-        if (settled || maxBufferExceeded) return;
+        if (settled || maxBufferExceeded || stdoutTruncated) return;
         const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+        stdoutBytesRead += buf.byteLength;
+        if (onStdoutChunk !== undefined) {
+          onStdoutChunk(buf);
+          return;
+        }
+        if (maxStdoutBytes !== undefined) {
+          if (stdoutBytes + buf.byteLength > maxStdoutBytes) {
+            const remaining = Math.max(0, maxStdoutBytes - stdoutBytes);
+            if (remaining > 0) {
+              stdoutChunks.push(buf.subarray(0, remaining));
+              stdoutBytes += remaining;
+            }
+            stdoutTruncated = true;
+            child.stdout?.destroy();
+            terminateProcessTree(true);
+            return;
+          }
+          stdoutBytes += buf.byteLength;
+          stdoutChunks.push(buf);
+          return;
+        }
         stdoutBytes += buf.byteLength;
         if (stdoutBytes > MAX_BUFFER_BYTES) {
           maxBufferExceeded = true;
@@ -246,8 +302,9 @@ function runGit(
         stdoutChunks.push(buf);
       });
 
+      child.stderr?.on("error", () => undefined);
       child.stderr?.on("data", (chunk: Buffer | string) => {
-        if (settled || maxBufferExceeded) return;
+        if (settled || maxBufferExceeded || stdoutTruncated) return;
         const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
         stderrBytes += buf.byteLength;
         if (stderrBytes > MAX_BUFFER_BYTES) {
@@ -264,6 +321,8 @@ function runGit(
           exitCode: 1,
           stdout,
           stderr: stderr.trim() ? `${stderr.trim()}\n${error.message}` : error.message,
+          stdoutTruncated,
+          stdoutBytesRead,
         });
       });
 
@@ -275,6 +334,18 @@ function runGit(
             exitCode: 124,
             stdout,
             stderr: stderr.trim() ? `${stderr.trim()}\n${timeoutMsg}` : timeoutMsg,
+            stdoutTruncated: false,
+            stdoutBytesRead,
+          });
+          return;
+        }
+        if (stdoutTruncated) {
+          settle({
+            exitCode: 0,
+            stdout,
+            stderr,
+            stdoutTruncated: true,
+            stdoutBytesRead,
           });
           return;
         }
@@ -284,6 +355,8 @@ function runGit(
             exitCode: 1,
             stdout,
             stderr: stderr.trim() ? `${stderr.trim()}\n${overflowMsg}` : overflowMsg,
+            stdoutTruncated: false,
+            stdoutBytesRead,
           });
           return;
         }
@@ -294,6 +367,8 @@ function runGit(
           exitCode,
           stdout,
           stderr: stderr.trim() || !signalNote ? stderr : signalNote,
+          stdoutTruncated: false,
+          stdoutBytesRead,
         });
       });
 
@@ -403,7 +478,11 @@ function parseNumstat(output: string): {
   return { files, insertions, deletions };
 }
 
-function parsePorcelainZPaths(output: string): ReadonlyArray<string> {
+function parsePorcelainZPaths(
+  output: string,
+  options?: { readonly includeUntracked?: boolean },
+): ReadonlyArray<string> {
+  const includeUntracked = options?.includeUntracked ?? true;
   const files: Array<string> = [];
   const entries = output.split("\0");
   for (let i = 0; i < entries.length; i += 1) {
@@ -411,7 +490,9 @@ function parsePorcelainZPaths(output: string): ReadonlyArray<string> {
     if (!entry || entry.length < 4) continue;
     const status = entry.slice(0, 2);
     const filePath = entry.slice(3);
-    if (filePath) files.push(filePath);
+    if (filePath && (includeUntracked || status !== "??")) {
+      files.push(filePath);
+    }
     // In `-z` porcelain output, rename/copy entries emit a second NUL-terminated original path.
     if (status.includes("R") || status.includes("C")) {
       i += 1;
@@ -443,6 +524,14 @@ async function readUntrackedFilePreview(
   readonly insertions: number;
   readonly truncated: boolean;
 }> {
+  const budget = Math.max(
+    0,
+    Math.min(Math.floor(remainingBytes), MAX_UNTRACKED_FILE_PREVIEW_BYTES),
+  );
+  if (budget <= 0) {
+    return { patch: "", insertions: 0, truncated: true };
+  }
+
   const canonicalRoot = await NodeFSP.realpath(worktreeRoot).catch(() => null);
   if (!canonicalRoot) {
     return { patch: "", insertions: 0, truncated: false };
@@ -469,8 +558,6 @@ async function readUntrackedFilePreview(
   if (!lstat) {
     return { patch: "", insertions: 0, truncated: false };
   }
-
-  const budget = Math.max(0, Math.min(remainingBytes, MAX_UNTRACKED_FILE_PREVIEW_BYTES));
 
   if (lstat.isSymbolicLink()) {
     const linkTarget = await NodeFSP.readlink(safeEntryPath).catch(() => null);
@@ -525,9 +612,9 @@ async function readUntrackedFilePreview(
     if (!fstat || !fstat.isFile()) {
       return { patch: "", insertions: 0, truncated: false };
     }
-    const readLen = Math.min(fstat.size, Math.max(BINARY_SNIFF_BYTES, budget));
+    const readLen = Math.min(fstat.size, budget);
     const buf = Buffer.alloc(readLen);
-    const { bytesRead } = await handle.read(buf, 0, readLen, 0);
+    const { bytesRead } = readLen > 0 ? await handle.read(buf, 0, readLen, 0) : { bytesRead: 0 };
     const slice = buf.subarray(0, bytesRead);
     const sniff = slice.subarray(0, Math.min(bytesRead, BINARY_SNIFF_BYTES));
     if (sniff.includes(0)) {
@@ -1213,6 +1300,40 @@ async function hashUntrackedEntryForSnapshot(
   }
 }
 
+async function statUntrackedEntryForSnapshot(
+  canonicalChild: string,
+  relPath: string,
+): Promise<string> {
+  const fullPath = NodePath.resolve(canonicalChild, relPath);
+  if (!isPathStrictlyWithin(canonicalChild, fullPath)) {
+    return `${relPath}:outside`;
+  }
+  const entryName = NodePath.basename(fullPath);
+  if (entryName.length === 0 || entryName === "." || entryName === "..") {
+    return `${relPath}:invalid`;
+  }
+  const parentReal = await NodeFSP.realpath(NodePath.dirname(fullPath)).catch(() => null);
+  if (!parentReal || !isPathWithinOrEqual(canonicalChild, parentReal)) {
+    return `${relPath}:outside-parent`;
+  }
+  const safeEntryPath = NodePath.join(parentReal, entryName);
+  if (!isPathStrictlyWithin(canonicalChild, safeEntryPath)) {
+    return `${relPath}:outside-entry`;
+  }
+  const lstat = await NodeFSP.lstat(safeEntryPath).catch(() => null);
+  if (!lstat) {
+    return `${relPath}:missing`;
+  }
+  if (lstat.isSymbolicLink()) {
+    const linkTarget = await NodeFSP.readlink(safeEntryPath).catch(() => "");
+    return `${relPath}:symlink:${linkTarget}`;
+  }
+  if (!lstat.isFile()) {
+    return `${relPath}:mode:${lstat.mode}`;
+  }
+  return `${relPath}:stat:${lstat.mode}:${lstat.size}:${lstat.mtimeMs}:${lstat.ctimeMs}:${lstat.ino}`;
+}
+
 const computeWorktreeSnapshotId = Effect.fn(
   "WorktreeCollectMergeService.computeWorktreeSnapshotId",
 )(function* (input: {
@@ -1224,12 +1345,18 @@ const computeWorktreeSnapshotId = Effect.fn(
   readonly childHeadSha: string;
   readonly gitOptions?: RunGitOptions;
 }): Effect.fn.Return<string | null> {
+  const childDiffHash = NodeCrypto.createHash("sha256");
   const [childStatusRes, childDiffRes, untrackedRes] = yield* Effect.all([
     runGit(input.canonicalChild, DEFENSIVE_STATUS_ARGS, input.gitOptions),
     runGit(
       input.canonicalChild,
       ["--no-optional-locks", "-c", "core.quotepath=false", "diff", "HEAD"],
-      input.gitOptions,
+      {
+        ...input.gitOptions,
+        onStdoutChunk: (chunk) => {
+          childDiffHash.update(chunk);
+        },
+      },
     ),
     runGit(
       input.canonicalChild,
@@ -1252,10 +1379,16 @@ const computeWorktreeSnapshotId = Effect.fn(
     .split("\0")
     .filter((file) => file.length > 0)
     .toSorted();
-  const untrackedFingerprints = yield* Effect.promise(() =>
-    Promise.all(
-      untrackedFiles.map((relPath) => hashUntrackedEntryForSnapshot(input.canonicalChild, relPath)),
-    ),
+  const useStatOnly = untrackedFiles.length > MAX_SNAPSHOT_CONTENT_HASH_FILES;
+  const untrackedFingerprints = yield* Effect.forEach(
+    untrackedFiles,
+    (relPath) =>
+      Effect.promise(() =>
+        useStatOnly
+          ? statUntrackedEntryForSnapshot(input.canonicalChild, relPath)
+          : hashUntrackedEntryForSnapshot(input.canonicalChild, relPath),
+      ),
+    { concurrency: SNAPSHOT_FINGERPRINT_CONCURRENCY },
   );
   const hash = NodeCrypto.createHash("sha256");
   hash.update("v1\0");
@@ -1267,7 +1400,7 @@ const computeWorktreeSnapshotId = Effect.fn(
   );
   hash.update(childStatusRes.stdout);
   hash.update("\0");
-  hash.update(childDiffRes.stdout);
+  hash.update(childDiffHash.digest("hex"));
   for (const fp of untrackedFingerprints) {
     hash.update("\0");
     hash.update(fp);
@@ -1399,9 +1532,10 @@ export const collectAndMergeWorktree = Effect.fn(
     };
   }
 
-  const lock = getRepoMergeLock(ownership.commonDir);
+  const mergeLock = yield* getRepoMergeLock();
 
-  return yield* lock.withPermits(1)(
+  return yield* mergeLock.withLock(
+    ownership.commonDir,
     Effect.gen(function* () {
       const [parentRefResult, childRefResult] = yield* Effect.all([
         readSymbolicBranchAndHead(canonicalParent, gitOptions),
@@ -1522,129 +1656,203 @@ export const collectAndMergeWorktree = Effect.fn(
         }
       }
 
-      const readDiffSummary = Effect.fn("WorktreeCollectMergeService.readDiffSummary")(function* (
-        baseRef: string,
-        headRef: string,
-        includeWorkingTree: boolean,
-      ) {
-        const mergeBaseRes = yield* execGit(canonicalParent, [
-          "--no-optional-locks",
-          "merge-base",
-          baseRef,
-          headRef,
-        ]);
-        const rangeStart =
-          mergeBaseRes.exitCode === 0 && mergeBaseRes.stdout.trim().length > 0
-            ? mergeBaseRes.stdout.trim()
-            : baseRef;
-
-        const [numstatRes, patchRes] = yield* Effect.all([
-          execGit(canonicalParent, [
+      const readDiffSummaryWithMeta = Effect.fn("WorktreeCollectMergeService.readDiffSummary")(
+        function* (baseRef: string, headRef: string, includeWorkingTree: boolean) {
+          const mergeBaseRes = yield* execGit(canonicalParent, [
             "--no-optional-locks",
-            "-c",
-            "core.quotepath=false",
-            "diff",
-            "--numstat",
-            `${rangeStart}..${headRef}`,
-          ]),
-          execGit(canonicalParent, [
-            "--no-optional-locks",
-            "-c",
-            "core.quotepath=false",
-            "diff",
-            `${rangeStart}..${headRef}`,
-          ]),
-        ]);
+            "merge-base",
+            baseRef,
+            headRef,
+          ]);
+          const rangeStart =
+            mergeBaseRes.exitCode === 0 && mergeBaseRes.stdout.trim().length > 0
+              ? mergeBaseRes.stdout.trim()
+              : baseRef;
 
-        const committedStats = parseNumstat(numstatRes.stdout);
-        const allFiles = new Set(committedStats.files);
-        let insertions = committedStats.insertions;
-        let deletions = committedStats.deletions;
-        let combinedDiff = patchRes.stdout;
-        let previewTruncated = false;
-
-        if (includeWorkingTree) {
-          const childStatus = yield* execGit(canonicalChild, DEFENSIVE_STATUS_ARGS);
-          if (childStatus.exitCode === 0 && childStatus.stdout.length > 0) {
-            for (const file of parsePorcelainZPaths(childStatus.stdout)) {
-              allFiles.add(file);
-            }
-            const wtNumstat = yield* execGit(canonicalChild, [
+          const [numstatRes, patchRes] = yield* Effect.all([
+            execGit(canonicalParent, [
               "--no-optional-locks",
               "-c",
               "core.quotepath=false",
               "diff",
               "--numstat",
-              "HEAD",
-            ]);
-            const wtParsed = parseNumstat(wtNumstat.stdout);
-            insertions += wtParsed.insertions;
-            deletions += wtParsed.deletions;
-            const wtPatch = yield* execGit(canonicalChild, [
-              "--no-optional-locks",
-              "-c",
-              "core.quotepath=false",
-              "diff",
-              "HEAD",
-            ]);
-            if (wtPatch.stdout.trim().length > 0) {
-              combinedDiff = combinedDiff
-                ? `${combinedDiff}\n# Uncommitted child worktree changes\n${wtPatch.stdout}`
-                : wtPatch.stdout;
-            }
+              `${rangeStart}..${headRef}`,
+            ]),
+            runGit(
+              canonicalParent,
+              [
+                "--no-optional-locks",
+                "-c",
+                "core.quotepath=false",
+                "diff",
+                `${rangeStart}..${headRef}`,
+              ],
+              { ...gitOptions, maxStdoutBytes: maxDiffBytes },
+            ),
+          ]);
 
-            const untrackedRes = yield* execGit(canonicalChild, [
-              "--no-optional-locks",
-              "-c",
-              "core.quotepath=false",
-              "ls-files",
-              "--others",
-              "--exclude-standard",
-              "-z",
-            ]);
-            if (untrackedRes.exitCode === 0 && untrackedRes.stdout.length > 0) {
-              const untrackedFiles = untrackedRes.stdout.split("\0").filter(Boolean);
-              const untrackedPatches: Array<string> = [];
-              let remainingBudget = Math.max(
-                0,
-                maxDiffBytes - Buffer.byteLength(combinedDiff, "utf8"),
-              );
-              for (const relPath of untrackedFiles) {
-                allFiles.add(relPath);
-                const preview = yield* Effect.promise(() =>
-                  readUntrackedFilePreview(canonicalChild, relPath, remainingBudget),
-                );
-                insertions += preview.insertions;
-                if (preview.truncated) {
+          const committedStats = parseNumstat(numstatRes.stdout);
+          const allFiles = new Set<string>();
+          let changedFilesTruncated = false;
+          let extraChangedFiles = 0;
+          const recordChangedFile = (file: string) => {
+            if (allFiles.has(file)) return;
+            if (allFiles.size < MAX_CHANGED_FILES) {
+              allFiles.add(file);
+            } else {
+              changedFilesTruncated = true;
+              extraChangedFiles += 1;
+            }
+          };
+          for (const file of committedStats.files) {
+            recordChangedFile(file);
+          }
+
+          let insertions = committedStats.insertions;
+          let deletions = committedStats.deletions;
+          let combinedDiff = patchRes.stdout;
+          let streamTruncated = patchRes.stdoutTruncated === true;
+          let previewTruncated = streamTruncated;
+          let untrackedSkippedForBudget = 0;
+
+          if (includeWorkingTree) {
+            const childStatus = yield* execGit(canonicalChild, DEFENSIVE_STATUS_ARGS);
+            if (childStatus.exitCode === 0 && childStatus.stdout.length > 0) {
+              for (const file of parsePorcelainZPaths(childStatus.stdout, {
+                includeUntracked: false,
+              })) {
+                recordChangedFile(file);
+              }
+              const wtNumstat = yield* execGit(canonicalChild, [
+                "--no-optional-locks",
+                "-c",
+                "core.quotepath=false",
+                "diff",
+                "--numstat",
+                "HEAD",
+              ]);
+              const wtParsed = parseNumstat(wtNumstat.stdout);
+              insertions += wtParsed.insertions;
+              deletions += wtParsed.deletions;
+
+              let remainingBudget = previewTruncated
+                ? 0
+                : Math.max(0, maxDiffBytes - Buffer.byteLength(combinedDiff, "utf8"));
+
+              if (wtParsed.files.length > 0) {
+                if (remainingBudget <= 0) {
                   previewTruncated = true;
-                }
-                if (preview.patch.length > 0) {
-                  untrackedPatches.push(preview.patch);
-                  remainingBudget = Math.max(
-                    0,
-                    remainingBudget - Buffer.byteLength(preview.patch, "utf8"),
+                  streamTruncated = true;
+                } else {
+                  const wtPatch = yield* runGit(
+                    canonicalChild,
+                    ["--no-optional-locks", "-c", "core.quotepath=false", "diff", "HEAD"],
+                    { ...gitOptions, maxStdoutBytes: remainingBudget },
                   );
+                  if (wtPatch.stdoutTruncated === true) {
+                    streamTruncated = true;
+                    previewTruncated = true;
+                  }
+                  if (wtPatch.stdout.trim().length > 0) {
+                    combinedDiff = combinedDiff
+                      ? `${combinedDiff}\n# Uncommitted child worktree changes\n${wtPatch.stdout}`
+                      : wtPatch.stdout;
+                  }
+                  remainingBudget = previewTruncated
+                    ? 0
+                    : Math.max(0, maxDiffBytes - Buffer.byteLength(combinedDiff, "utf8"));
                 }
               }
-              if (untrackedPatches.length > 0) {
-                const section = untrackedPatches.join("\n");
-                combinedDiff = combinedDiff
-                  ? `${combinedDiff}\n# Untracked child worktree files\n${section}`
-                  : section;
+
+              const untrackedRes = yield* execGit(canonicalChild, [
+                "--no-optional-locks",
+                "-c",
+                "core.quotepath=false",
+                "ls-files",
+                "--others",
+                "--exclude-standard",
+                "-z",
+              ]);
+              if (untrackedRes.exitCode === 0 && untrackedRes.stdout.length > 0) {
+                const untrackedFiles = untrackedRes.stdout.split("\0").filter(Boolean);
+                const untrackedPatches: Array<string> = [];
+                for (const relPath of untrackedFiles) {
+                  recordChangedFile(relPath);
+                  if (remainingBudget <= 0) {
+                    previewTruncated = true;
+                    untrackedSkippedForBudget += 1;
+                    continue;
+                  }
+                  const preview = yield* Effect.promise(() =>
+                    readUntrackedFilePreview(canonicalChild, relPath, remainingBudget),
+                  );
+                  insertions += preview.insertions;
+                  if (preview.truncated) {
+                    previewTruncated = true;
+                  }
+                  if (preview.patch.length > 0) {
+                    untrackedPatches.push(preview.patch);
+                    remainingBudget = Math.max(
+                      0,
+                      remainingBudget - Buffer.byteLength(preview.patch, "utf8"),
+                    );
+                  }
+                }
+                if (untrackedPatches.length > 0) {
+                  const section = untrackedPatches.join("\n");
+                  combinedDiff = combinedDiff
+                    ? `${combinedDiff}\n# Untracked child worktree files\n${section}`
+                    : section;
+                }
+              } else if (untrackedRes.exitCode !== 0) {
+                for (const file of parsePorcelainZPaths(childStatus.stdout)) {
+                  recordChangedFile(file);
+                }
               }
             }
           }
-        }
 
-        const bounded = truncateUtf8(combinedDiff, maxDiffBytes);
-        return {
-          changedFiles: Array.from(allFiles),
-          insertions,
-          deletions,
-          diff: bounded.text,
-          diffTruncated: bounded.truncated || previewTruncated,
-        };
-      });
+          const bounded = truncateUtf8(combinedDiff, maxDiffBytes);
+          const extraNotes: Array<string> = [];
+          if (streamTruncated && !bounded.truncated) {
+            extraNotes.push(`diff truncated at ${maxDiffBytes} bytes`);
+          }
+          if (untrackedSkippedForBudget > 0) {
+            extraNotes.push(
+              `skipped reading ${untrackedSkippedForBudget} additional untracked file(s); line counts are partial`,
+            );
+          }
+          if (changedFilesTruncated) {
+            extraNotes.push(
+              `changedFiles capped at ${MAX_CHANGED_FILES} of ${allFiles.size + extraChangedFiles} files`,
+            );
+          }
+          const diffText =
+            extraNotes.length === 0
+              ? bounded.text
+              : bounded.text
+                ? `${bounded.text}\n... [${extraNotes.join("; ")}]`
+                : `... [${extraNotes.join("; ")}]`;
+
+          return {
+            summary: {
+              changedFiles: Array.from(allFiles),
+              insertions,
+              deletions,
+              diff: diffText,
+              diffTruncated: bounded.truncated || previewTruncated,
+            },
+            statsIncomplete: untrackedSkippedForBudget > 0,
+            changedFilesTruncated,
+            totalChangedFiles: allFiles.size + extraChangedFiles,
+          };
+        },
+      );
+
+      const readDiffSummary = (baseRef: string, headRef: string, includeWorkingTree: boolean) =>
+        readDiffSummaryWithMeta(baseRef, headRef, includeWorkingTree).pipe(
+          Effect.map((result) => result.summary),
+        );
 
       const currentSnapshotId =
         targetHeadSha === null
@@ -1660,9 +1868,14 @@ export const collectAndMergeWorktree = Effect.fn(
             });
 
       if (params.strategy === "diff_only") {
-        const summary = yield* readDiffSummary(targetHeadSha ?? "HEAD", childHeadSha, true);
+        const { summary, statsIncomplete, changedFilesTruncated, totalChangedFiles } =
+          yield* readDiffSummaryWithMeta(targetHeadSha ?? "HEAD", childHeadSha, true);
         const childLabel =
           initialChildRef.branchName ?? `detached HEAD (${childHeadSha.slice(0, 8)})`;
+        const fileCountNote = changedFilesTruncated
+          ? `${totalChangedFiles} file(s) (showing first ${summary.changedFiles.length})`
+          : `${summary.changedFiles.length} file(s)`;
+        const statsNote = statsIncomplete ? " (diff truncated; line counts partial)" : "";
         return {
           merged: false,
           strategy: "diff_only" as const,
@@ -1682,7 +1895,7 @@ export const collectAndMergeWorktree = Effect.fn(
           message:
             summary.changedFiles.length === 0
               ? `No changes between ${targetBranch} and ${childLabel}.`
-              : `Collected diff for ${summary.changedFiles.length} file(s) from ${childLabel}.`,
+              : `Collected diff for ${fileCountNote} from ${childLabel}${statsNote}.`,
         };
       }
 
@@ -3120,3 +3333,9 @@ export const collectAndMergeWorktree = Effect.fn(
     }),
   );
 });
+
+export const __testing = {
+  activeMergeLockKeys: Effect.flatMap(getRepoMergeLock(), (lock) => lock.activeKeys),
+  runGit,
+  MAX_CHANGED_FILES,
+};

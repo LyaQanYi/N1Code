@@ -19,6 +19,8 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { sha256 } from "@noble/hashes/sha2";
+import * as Hex from "effect/encoding/Hex";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as TestProviderHost from "@n1code/provider-testing/TestProviderHost";
 
@@ -26,6 +28,8 @@ const registryUrl = "https://registry.test/registry.json";
 const archiveUrl = "https://registry.test/example-agent.bin";
 const decodeAcpRegistrySettings = Schema.decodeSync(AcpRegistrySettings);
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+const sha256Hex = (data: Uint8Array | string) =>
+  Hex.encode(sha256(typeof data === "string" ? new TextEncoder().encode(data) : data));
 
 function makeAgent(
   distribution: AcpRegistrySupport.AcpRegistryAgent["distribution"],
@@ -381,7 +385,11 @@ describe("AcpRegistrySupport", () => {
 
   describe("on a musl Linux host", () => {
     const release = "https://github.com/vinhnx/VTCode/releases/download/0.96.14/vtcode-0.96.14";
-    const gnu = { archive: `${release}-x86_64-unknown-linux-gnu.tar.gz`, cmd: "./vtcode" };
+    const gnu = {
+      archive: `${release}-x86_64-unknown-linux-gnu.tar.gz`,
+      cmd: "./vtcode",
+      sha256: "a".repeat(64),
+    };
     const musl = { ...gnu, archive: `${release}-x86_64-unknown-linux-musl.tar.gz` };
     const muslLayer = (agent: AcpRegistrySupport.AcpRegistryAgent, requests: Array<string>) =>
       Layer.mergeAll(
@@ -585,6 +593,7 @@ describe("AcpRegistrySupport", () => {
           "linux-x86_64": {
             archive: `https://registry.test/example-agent-${version}.bin`,
             cmd: "./bin/example-agent",
+            sha256: sha256Hex(`#!/bin/sh\necho ${version}\n`),
           },
         },
       }),
@@ -728,9 +737,6 @@ describe("AcpRegistrySupport", () => {
 
   it.effect("installs a tar archive with a root entry and a listing larger than 1 MiB", () => {
     const downloadUrl = "https://registry.test/agent.tar.gz";
-    const agent = makeAgent({
-      binary: { "linux-x86_64": { archive: downloadUrl, cmd: "./agent" } },
-    });
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-root-entry-" });
@@ -752,6 +758,11 @@ describe("AcpRegistrySupport", () => {
       );
       expect(yield* tar.exitCode).toBe(0);
       const archive = yield* fileSystem.readFile(archivePath);
+      const agent = makeAgent({
+        binary: {
+          "linux-x86_64": { archive: downloadUrl, cmd: "./agent", sha256: sha256Hex(archive) },
+        },
+      });
       const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
         cacheDir,
         toolsDir: `${cacheDir}/tools`,
@@ -800,9 +811,6 @@ describe("AcpRegistrySupport", () => {
     "leaves the mode of a file outside the install root when the command links to it",
     () => {
       const downloadUrl = "https://registry.test/agent.tar.gz";
-      const agent = makeAgent({
-        binary: { "linux-x86_64": { archive: downloadUrl, cmd: "./agent" } },
-      });
       return Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -821,6 +829,11 @@ describe("AcpRegistrySupport", () => {
         );
         expect(yield* tar.exitCode).toBe(0);
         const archive = yield* fileSystem.readFile(archivePath);
+        const agent = makeAgent({
+          binary: {
+            "linux-x86_64": { archive: downloadUrl, cmd: "./agent", sha256: sha256Hex(archive) },
+          },
+        });
         const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
           cacheDir,
           toolsDir: `${cacheDir}/tools`,
@@ -1230,18 +1243,27 @@ describe("AcpRegistrySupport", () => {
 
   it.effect("resolves an installed agent while another agent's download is still running", () => {
     const slowArchiveUrl = "https://registry.test/slow-agent.bin";
+    const binaryBytes = new TextEncoder().encode("#!/bin/sh\necho example\n");
+    const binaryDigest = sha256Hex(binaryBytes);
     const agent = makeAgent({
-      binary: { "linux-x86_64": { archive: archiveUrl, cmd: "./bin/example-agent" } },
+      binary: {
+        "linux-x86_64": { archive: archiveUrl, cmd: "./bin/example-agent", sha256: binaryDigest },
+      },
     });
     const slowAgent = {
       ...agent,
       distribution: {
-        binary: { "linux-x86_64": { archive: slowArchiveUrl, cmd: "./bin/slow-agent" } },
+        binary: {
+          "linux-x86_64": {
+            archive: slowArchiveUrl,
+            cmd: "./bin/slow-agent",
+            sha256: binaryDigest,
+          },
+        },
       },
       id: "slow-agent",
       name: "Slow Agent",
     };
-    const binaryBytes = new TextEncoder().encode("#!/bin/sh\necho example\n");
     return Effect.gen(function* () {
       const downloadStarted = yield* Deferred.make<void>();
       const releaseDownload = yield* Deferred.make<void>();
@@ -1390,6 +1412,159 @@ describe("AcpRegistrySupport", () => {
       ),
     );
   });
+
+  it.effect(
+    "rejects malformed agentId before acquiring install permits and reclaims idle permit keys",
+    () => {
+      const permitEvents: Array<{
+        readonly phase: "acquire" | "release";
+        readonly agentId: string;
+        readonly activeKeys: ReadonlyArray<string>;
+      }> = [];
+      return Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-acp-registry-permits-",
+        });
+        const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+          cacheDir,
+          toolsDir: `${cacheDir}/tools`,
+          registryUrl,
+          testHooks: {
+            onInstallPermit: (event) => {
+              permitEvents.push(event);
+            },
+          },
+        });
+
+        for (const badId of ["../escape", "BAD_ID!", "", "a".repeat(200)]) {
+          const error = yield* resolver
+            .uninstallManagedBinary({ agentId: badId })
+            .pipe(Effect.flip);
+          expect(error.reason).toBe("install_failed");
+        }
+        // Malformed agent IDs must never insert into installPermits.
+        expect(permitEvents).toEqual([]);
+
+        const result = yield* resolver.uninstallManagedBinary({ agentId: "example-agent" });
+        expect(result).toEqual({ agentId: "example-agent", removed: false });
+        expect(permitEvents).toEqual([
+          { phase: "acquire", agentId: "example-agent", activeKeys: ["example-agent"] },
+          { phase: "release", agentId: "example-agent", activeKeys: [] },
+        ]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerResolver((request) =>
+            Effect.succeed(HttpClientResponse.fromWeb(request, new Response("unused"))),
+          ),
+        ),
+      );
+    },
+  );
+
+  it.effect("rejects managed binary targets missing a required SHA-256 before downloading", () => {
+    const agent = makeAgent({
+      binary: {
+        "linux-x86_64": {
+          archive: archiveUrl,
+          cmd: "./bin/example-agent",
+        },
+      },
+    });
+    const requests: Array<string> = [];
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-registry-missing-sha256-",
+      });
+      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        registryUrl,
+      });
+      const error = yield* resolver.prepare({ agentId: agent.id }).pipe(Effect.flip);
+
+      expect(error.reason).toBe("checksum_mismatch");
+      expect(requests).toEqual([registryUrl]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) => {
+          requests.push(request.url);
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response(makeRegistry(agent))),
+          );
+        }),
+      ),
+    );
+  });
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "rejects archives containing escaping auxiliary symlinks even when the main executable is valid",
+    () => {
+      const downloadUrl = "https://registry.test/escaping-symlink.tar.gz";
+      return Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-acp-escaping-symlink-",
+        });
+        const source = `${cacheDir}/source`;
+        yield* fileSystem.makeDirectory(`${source}/lib`, { recursive: true });
+        yield* fileSystem.writeFileString(`${source}/agent`, "#!/bin/sh\necho ok\n");
+        yield* fileSystem.chmod(`${source}/agent`, 0o755);
+        yield* fileSystem.symlink("../../../etc/passwd", `${source}/lib/escape`);
+        const archivePath = `${cacheDir}/escaping-symlink.tar.gz`;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const tar = yield* spawner.spawn(
+          ChildProcess.make("tar", ["-czf", archivePath, "-C", source, "."]),
+        );
+        expect(yield* tar.exitCode).toBe(0);
+        const archive = yield* fileSystem.readFile(archivePath);
+        const agent = makeAgent({
+          binary: {
+            "linux-x86_64": { archive: downloadUrl, cmd: "./agent", sha256: sha256Hex(archive) },
+          },
+        });
+        const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+          cacheDir,
+          toolsDir: `${cacheDir}/tools`,
+          registryUrl,
+        }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  request.url === registryUrl
+                    ? new Response(makeRegistry(agent))
+                    : new Response(archive),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        const error = yield* resolver.prepare({ agentId: agent.id }).pipe(Effect.flip);
+        expect(error.reason).toBe("archive_invalid");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            TestProviderHost.layer().pipe(
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+        ),
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Architecture, "x64"),
+        Effect.provideService(HostProcess.LinuxLibc, "gnu"),
+      );
+    },
+  );
 });
 
 describe("acpRegistryManagedBinaryDirectories", () => {

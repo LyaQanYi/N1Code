@@ -648,6 +648,7 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
     const extensionStatuses = new Map<string, string>();
     let closed = false;
     let localTurnCounter = 0;
+    let runtimeInstructionsSent = false;
 
     const emitEvent = (event: ProviderAdapter.ProviderAdapterV2Event) =>
       Queue.offer(eventsQueue, event).pipe(Effect.asVoid);
@@ -1919,7 +1920,72 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
       return yield* sessionLock.withPermits(1)(
         Effect.gen(function* () {
           const ts = yield* DateTime.now;
-          const nativeId = initialSessionFile ?? `step-session:${providerSessionId}`;
+          const requestedRef =
+            input.forceNewNativeThread === true
+              ? undefined
+              : input.existingProviderThread?.nativeThreadRef;
+          const targetSessionFile =
+            requestedRef?.driver === STEP_PROVIDER &&
+            requestedRef.nativeId !== null &&
+            requestedRef.nativeId.trim().length > 0
+              ? requestedRef.nativeId.trim()
+              : undefined;
+          const currentSessionFile = threadState?.sessionFile ?? initialSessionFile;
+
+          if (
+            threadState !== null &&
+            input.forceNewNativeThread !== true &&
+            threadState.providerThread.appThreadId === input.threadId &&
+            (targetSessionFile === undefined || targetSessionFile === threadState.sessionFile) &&
+            (input.existingProviderThread === undefined ||
+              input.existingProviderThread.id === threadState.providerThread.id)
+          ) {
+            yield* applyModelAndThinking(threadState, input.modelSelection);
+            return threadState.providerThread;
+          }
+
+          let activeSessionFile = initialSessionFile;
+          if (targetSessionFile !== undefined && targetSessionFile !== currentSessionFile) {
+            const switchResult = yield* rpcRequest({
+              type: "switch_session",
+              sessionPath: targetSessionFile,
+            }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterEnsureThreadError({
+                    driver: STEP_PROVIDER,
+                    threadId: input.threadId,
+                    cause: new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver: STEP_PROVIDER,
+                      detail: "session_resume_failed: Step Code switch_session RPC failed",
+                      cause,
+                    }),
+                  }),
+              ),
+            );
+            if (stepRecordField(switchResult, "cancelled") === true) {
+              return yield* new ProviderAdapter.ProviderAdapterEnsureThreadError({
+                driver: STEP_PROVIDER,
+                threadId: input.threadId,
+                cause: new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: STEP_PROVIDER,
+                  detail: "session_resume_failed: Step Code cancelled the session switch",
+                }),
+              });
+            }
+            const liveState = yield* rpcRequest({ type: "get_state" }, 5_000).pipe(
+              Effect.orElseSucceed(() => undefined),
+            );
+            activeSessionFile =
+              stepRecordNonEmptyString(liveState, "sessionFile") ??
+              targetSessionFile ??
+              initialSessionFile;
+            runtimeInstructionsSent = false;
+          } else if (input.forceNewNativeThread === true) {
+            runtimeInstructionsSent = false;
+          }
+
+          const nativeId = activeSessionFile ?? `step-session:${providerSessionId}`;
           const providerThreadId =
             input.existingProviderThread?.id ??
             idAllocator.derive.providerThread({
@@ -1934,7 +2000,7 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
             providerSessionId,
             appThreadId: input.threadId,
             ownerNodeId: null,
-            nativeThreadRef: initialSessionFile ? makeProviderRef(initialSessionFile) : null,
+            nativeThreadRef: activeSessionFile ? makeProviderRef(activeSessionFile) : null,
             nativeConversationHeadRef: null,
             status: "idle",
             firstRunOrdinal: input.existingProviderThread?.firstRunOrdinal ?? null,
@@ -1950,7 +2016,7 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
           };
           const state: StepThreadState = {
             providerThread,
-            sessionFile: initialSessionFile,
+            sessionFile: activeSessionFile,
             activeTurn: null,
             currentModelSlug: initialModelSlug,
             currentThinkingLevel: initialThinkingLevel,
@@ -1983,10 +2049,38 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
               ? existingRef.nativeId.trim()
               : undefined;
 
-          if (targetSessionFile !== undefined && targetSessionFile !== initialSessionFile) {
-            yield* rpcRequest({ type: "switch_session", sessionPath: targetSessionFile }).pipe(
-              Effect.catch(() => Effect.void),
+          const currentSessionFile = threadState?.sessionFile ?? initialSessionFile;
+          if (targetSessionFile !== undefined && targetSessionFile !== currentSessionFile) {
+            const switchResult = yield* rpcRequest({
+              type: "switch_session",
+              sessionPath: targetSessionFile,
+            }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterResumeThreadError({
+                    driver: STEP_PROVIDER,
+                    providerSessionId,
+                    providerThreadId: input.providerThread.id,
+                    cause: new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver: STEP_PROVIDER,
+                      detail: "session_resume_failed: Step Code switch_session RPC failed",
+                      cause,
+                    }),
+                  }),
+              ),
             );
+            if (stepRecordField(switchResult, "cancelled") === true) {
+              return yield* new ProviderAdapter.ProviderAdapterResumeThreadError({
+                driver: STEP_PROVIDER,
+                providerSessionId,
+                providerThreadId: input.providerThread.id,
+                cause: new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: STEP_PROVIDER,
+                  detail: "session_resume_failed: Step Code cancelled the session switch",
+                }),
+              });
+            }
+            runtimeInstructionsSent = false;
           }
 
           const liveState = yield* rpcRequest({ type: "get_state" }, 5_000).pipe(
@@ -2053,6 +2147,27 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
               runId: input.runId,
               cause: new Error("Step Code already has an active turn in progress."),
             });
+          }
+
+          yield* applyModelAndThinking(state, input.modelSelection);
+
+          const requestedInteractionMode = input.runtimePolicy.interactionMode;
+          if (requestedInteractionMode !== state.currentInteractionMode) {
+            const toggleCmd = requestedInteractionMode === "plan" ? "/plan on" : "/plan off";
+            yield* rpcRequest({ type: "prompt", message: toggleCmd }, 5_000).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterTurnStartError({
+                    driver: STEP_PROVIDER,
+                    threadId: input.threadId,
+                    providerThreadId: input.providerThread.id,
+                    runId: input.runId,
+                    refusedBeforePrompt: true,
+                    cause,
+                  }),
+              ),
+            );
+            state.currentInteractionMode = requestedInteractionMode;
           }
 
           localTurnCounter += 1;
@@ -2137,17 +2252,6 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
           });
           yield* updateProviderSession("running", null);
 
-          yield* applyModelAndThinking(state, input.modelSelection);
-
-          const requestedInteractionMode = input.runtimePolicy.interactionMode;
-          if (requestedInteractionMode !== state.currentInteractionMode) {
-            state.currentInteractionMode = requestedInteractionMode;
-            const toggleCmd = requestedInteractionMode === "plan" ? "/plan on" : "/plan off";
-            yield* rpcRequest({ type: "prompt", message: toggleCmd }, 5_000).pipe(
-              Effect.catch(() => Effect.void),
-            );
-          }
-
           const compactCmd = parseStepCompactCommand(input.message.text);
           if (compactCmd !== null) {
             const compactRes = yield* rpcRequest({
@@ -2177,11 +2281,14 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
             text: input.message.text,
             attachments: nonImageAttachments,
             resolveAttachmentPath: host.resolveAttachmentPath,
+            resolveExtractedTextPath: host.resolveExtractedTextPath,
           });
-          const runtimeInstructions = buildRuntimeInstructions({
-            harness: "step",
-            runtimePolicy: input.runtimePolicy,
-          });
+          const runtimeInstructions = runtimeInstructionsSent
+            ? undefined
+            : buildRuntimeInstructions({
+                harness: "step",
+                runtimePolicy: input.runtimePolicy,
+              });
           const finalPrompt =
             runtimeInstructions !== undefined && runtimeInstructions.length > 0
               ? `${runtimeInstructions}\n\n${promptWithAttachments}`
@@ -2206,6 +2313,8 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
                 class: "provider_error",
               }),
             );
+          } else {
+            runtimeInstructionsSent = true;
           }
         }),
       );
@@ -2247,6 +2356,7 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
             text: input.message.text,
             attachments: nonImageAttachments,
             resolveAttachmentPath: host.resolveAttachmentPath,
+            resolveExtractedTextPath: host.resolveExtractedTextPath,
           });
           const images = yield* extractInlineImageAttachments(
             input.message.attachments,
@@ -2480,6 +2590,7 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
           if (threadState !== null && forkedSessionFile !== undefined) {
             threadState.providerThread = forkedThread;
             threadState.sessionFile = forkedSessionFile;
+            runtimeInstructionsSent = false;
           }
           return forkedThread;
         }),
@@ -2490,6 +2601,7 @@ export const makeStepAdapterV2 = Effect.fn("makeStepAdapterV2")(function* (
       ProviderAdapter.ProviderAdapterV2SessionRuntime["unloadThread"]
     > = Effect.fn("StepAdapterV2.unloadThread")(function* () {
       closed = true;
+      runtimeInstructionsSent = false;
       yield* cancelAllPendingPrompts().pipe(Effect.ignore);
       yield* connection.terminate;
     });

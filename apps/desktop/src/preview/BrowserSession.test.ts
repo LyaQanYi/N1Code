@@ -204,7 +204,7 @@ describe("BrowserSession", () => {
       const first = yield* browserSessions.getSession("scope-a");
       const second = yield* browserSessions.getSession("scope-a");
 
-      assert.strictEqual(partition, "persist:t3code-preview-f051bb2c68cb7b2fe969");
+      assert.strictEqual(partition, "persist:n1code-preview-f051bb2c68cb7b2fe969");
       assert.strictEqual(first, second);
       assert.strictEqual(fromPartition.mock.calls.length, 1);
     }).pipe(Effect.provide(layer)),
@@ -217,11 +217,13 @@ describe("BrowserSession", () => {
       const legacyDefault = yield* browserSessions.getPartition("a::b");
       const nondefaultProfile = yield* browserSessions.getPartition("a::b", true, "profile");
 
-      assert.strictEqual(legacyDefault, "persist:t3code-preview-78f0be89237d77f7a70e");
-      assert.strictEqual(nondefaultProfile, "persist:t3code-preview-profile-78f0be89237d77f7a70e");
+      assert.strictEqual(legacyDefault, "persist:n1code-preview-78f0be89237d77f7a70e");
+      assert.strictEqual(nondefaultProfile, "persist:n1code-preview-profile-78f0be89237d77f7a70e");
       assert.notStrictEqual(nondefaultProfile, legacyDefault);
       assert.isTrue(browserSessions.isPartition(legacyDefault));
       assert.isTrue(browserSessions.isPartition(nondefaultProfile));
+      assert.isTrue(browserSessions.isPartition("persist:t3code-preview-legacy"));
+      assert.isTrue(browserSessions.isPartition("t3code-preview-ephemeral-legacy"));
     }).pipe(Effect.provide(layer)),
   );
 
@@ -733,6 +735,53 @@ describe("BrowserSession", () => {
         assert.isFalse(yield* certificateError(sessions.get(incognito), { url }).trusted);
         assert.strictEqual(showMessageBox.mock.calls.length, 1);
       }).pipe(Effect.provide(layer));
+
+      const fs = yield* FileSystem.FileSystem;
+      assert.isTrue(
+        yield* fs.exists(
+          `${storage.root}/Partitions/${persistent}/n1code-certificate-approvals.json`,
+        ),
+      );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "loads legacy certificate approvals and removes legacy file when cookies are cleared",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        storage.root = yield* fs.makeTempDirectoryScoped();
+        const url = "https://localhost:18443/";
+        const partition = yield* Effect.gen(function* () {
+          const browserSessions = yield* BrowserSession.BrowserSession;
+          return yield* browserSessions.getPartition("scope-legacy");
+        }).pipe(Effect.provide(layer));
+
+        const partitionDir = `${storage.root}/Partitions/${partition}`;
+        const legacyFile = `${partitionDir}/t3code-certificate-approvals.json`;
+        yield* fs.makeDirectory(partitionDir, { recursive: true });
+        yield* fs.writeFileString(
+          legacyFile,
+          JSON.stringify([
+            {
+              origin: "https://localhost:18443",
+              fingerprint: selfSignedCertificate.fingerprint,
+              error: "net::ERR_CERT_AUTHORITY_INVALID",
+            },
+          ]),
+        );
+
+        yield* Effect.gen(function* () {
+          const browserSessions = yield* BrowserSession.BrowserSession;
+          yield* browserSessions.getSession("scope-legacy");
+          showMessageBox.mockReset();
+          showMessageBox.mockReturnValue(1);
+          assert.isTrue(yield* certificateError(sessions.get(partition), { url }).trusted);
+          assert.strictEqual(showMessageBox.mock.calls.length, 0);
+
+          yield* browserSessions.clearCookies([partition]);
+          assert.isFalse(yield* fs.exists(legacyFile));
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
