@@ -4,7 +4,7 @@ import {
   GitManagerError,
   OrchestrationDispatchCommandError,
 } from "@n1code/contracts";
-import { collectAndMergeWorktree } from "./git/WorktreeCollectMergeService.ts";
+import { collectAndMergeChildWorktree } from "./git/WorktreeMergeCoordination.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@n1code/shared/FeatureFlags";
@@ -3616,81 +3616,34 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.gitCollectAndMergeWorktree]: Effect.fn("WsRpc.gitCollectAndMergeWorktree")(
           function* (input) {
-            const childShell = yield* threadManagement.getThreadShell(input.childThreadId).pipe(
+            const { target, result } = yield* collectAndMergeChildWorktree(
+              {
+                childThreadId: input.childThreadId,
+                strategy: input.strategy,
+                ...(input.commitMessage === undefined
+                  ? {}
+                  : { commitMessage: input.commitMessage }),
+                ...(input.cleanupWorktree === undefined
+                  ? {}
+                  : { cleanupWorktree: input.cleanupWorktree }),
+                ...(input.maxDiffBytes === undefined ? {} : { maxDiffBytes: input.maxDiffBytes }),
+                ...(input.snapshotId === undefined ? {} : { snapshotId: input.snapshotId }),
+              },
+              { threadManagement, projectService },
+            ).pipe(
               Effect.mapError(
-                (cause) =>
+                (error) =>
                   new GitManagerError({
                     operation: "collectAndMergeWorktree",
-                    cwd: "",
-                    detail: `Failed to load child thread ${input.childThreadId}: ${cause.message}`,
-                    cause,
+                    cwd: error.cwd,
+                    detail: error.detail,
+                    ...(error.cause === undefined ? {} : { cause: error.cause }),
                   }),
               ),
             );
-            if (childShell === null || childShell.deletedAt !== null) {
-              return yield* new GitManagerError({
-                operation: "collectAndMergeWorktree",
-                cwd: "",
-                detail: `Child thread ${input.childThreadId} was not found.`,
-              });
-            }
-            if (childShell.worktreePath === null) {
-              return yield* new GitManagerError({
-                operation: "collectAndMergeWorktree",
-                cwd: "",
-                detail: `Thread ${input.childThreadId} does not run in an isolated worktree.`,
-              });
-            }
-            if (
-              childShell.activeRunId !== null &&
-              (input.strategy !== "diff_only" || input.cleanupWorktree === true)
-            ) {
-              return yield* new GitManagerError({
-                operation: "collectAndMergeWorktree",
-                cwd: childShell.worktreePath,
-                detail: `Child thread ${input.childThreadId} still has an active run (${childShell.activeRunId}). Wait for it to finish or interrupt it before merging or cleaning up its worktree.`,
-              });
-            }
-            const parentShell =
-              childShell.lineage.parentThreadId === null
-                ? null
-                : yield* threadManagement
-                    .getThreadShell(childShell.lineage.parentThreadId)
-                    .pipe(Effect.orElseSucceed(() => null));
-            const project = yield* projectService.getById(childShell.projectId).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new GitManagerError({
-                    operation: "collectAndMergeWorktree",
-                    cwd: childShell.worktreePath ?? "",
-                    detail: `Failed to resolve project ${childShell.projectId}: ${cause.message}`,
-                    cause,
-                  }),
-              ),
-            );
-            const parentCwd =
-              parentShell?.worktreePath ?? Option.getOrUndefined(project)?.workspaceRoot;
-            if (!parentCwd) {
-              return yield* new GitManagerError({
-                operation: "collectAndMergeWorktree",
-                cwd: childShell.worktreePath,
-                detail: `Could not resolve parent workspace directory for thread ${input.childThreadId}.`,
-              });
-            }
-            const result = yield* collectAndMergeWorktree({
-              parentCwd,
-              childWorktreePath: childShell.worktreePath,
-              childBranch: childShell.branch,
-              strategy: input.strategy,
-              ...(input.commitMessage === undefined ? {} : { commitMessage: input.commitMessage }),
-              ...(input.cleanupWorktree === undefined
-                ? {}
-                : { cleanupWorktree: input.cleanupWorktree }),
-              ...(input.maxDiffBytes === undefined ? {} : { maxDiffBytes: input.maxDiffBytes }),
-            });
-            yield* refreshGitStatus(parentCwd).pipe(Effect.ignore({ log: true }));
+            yield* refreshGitStatus(target.parentCwd).pipe(Effect.ignore({ log: true }));
             if (!result.worktreeCleaned) {
-              yield* refreshGitStatus(childShell.worktreePath).pipe(Effect.ignore({ log: true }));
+              yield* refreshGitStatus(target.childWorktreePath).pipe(Effect.ignore({ log: true }));
             }
             return result;
           },

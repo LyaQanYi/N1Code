@@ -7397,13 +7397,13 @@
   "4b615738deb70c94": "すべて更新",
   "fcd997c4fbc229c5": "更新コマンドをコピーしました",
   "8b21f11b7c0996f8": "再起動コマンドをコピーしました",
-  "9aebed060b7e8b35": [
+  "dcaa46a98fe42595": [
     ["serverLabel"],
     " で `",
     ["command"],
     "` を実行してから、いつものオプションで n1 を再起動してください。"
   ],
-  "966bdcf0e0beaf09": [
+  "2724123c3c25d175": [
     ["serverLabel"],
     " で n1 を停止してから、同じサブコマンドとオプションで `",
     ["command"],
@@ -10702,9 +10702,11 @@
   "8eb46fc138c26803": "Squash Merge",
   "bbea140084786ed2": "Click again to remove this child's worktree and branch.",
   "a5e84244c0bafda3": "Asks for a second click: this removes the child's worktree and branch.",
+  "08223d69de7eece4": "detached HEAD",
   "1d75e4ad41121f68": "Merge Worktree to Parent",
   "38cd6325a0bab134": "This thread is still running. Merging unlocks when its run finishes.",
   "1b2fd18e40214b70": "Cleaning deletes this child's worktree and its branch. Click the highlighted button again to confirm.",
+  "9ae81fac5e0693ad": "前回の差分プレビュー以降にブランチまたはワークツリーの状態が変更されました。更新された差分を確認し、強調表示されたボタンをもう一度クリックして確定してください。",
   "7a21e59529f5aad8": [["_gt_1"], " file(s) · +", ["_gt_2"], " -", ["_gt_3"], " (truncated)"],
   "39710d03e866ef2f": [["_gt_1"], " file(s) · +", ["_gt_2"], " -", ["_gt_3"]],
   "9ec40be10697b223": "ワークツリーをセットアップしています…",

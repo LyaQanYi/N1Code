@@ -4592,4 +4592,149 @@ describe("OrchestratorMcpService thread stop", () => {
         }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
       }),
   );
+
+  it.effect(
+    "collect_and_merge rejects waiting and queued child runs for mutating operations and fails closed on parent lookup failure",
+    () =>
+      Effect.gen(function* () {
+        const rootThreadId = ThreadId.make("thread:mcp-elig-root");
+        const directParentId = ThreadId.make("thread:mcp-elig-parent");
+        const childThreadId = ThreadId.make("thread:mcp-elig-child");
+        const grandchildThreadId = ThreadId.make("thread:mcp-elig-grandchild");
+        const projectId = ProjectId.make("project:mcp-elig");
+        const scope: McpInvocationScope = {
+          environmentId: EnvironmentId.make("environment:mcp-elig"),
+          requestNamespace: "provider-session:mcp-elig",
+          thread: {
+            threadId: rootThreadId,
+            providerSessionId: "provider-session:mcp-elig",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            orchestrationMode: "orchestrate",
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+
+        let childRuns: ReadonlyArray<{ readonly id: RunId; readonly status: string }> = [];
+        const childShell = {
+          id: childThreadId,
+          projectId,
+          branch: "worker/child",
+          worktreePath: "/tmp/nonexistent-mcp-child-wt",
+          activeRunId: null,
+          deletedAt: null,
+          lineage: {
+            relationshipToParent: "subagent",
+            parentThreadId: rootThreadId,
+            rootThreadId,
+          },
+        } as unknown as OrchestrationV2ThreadShell;
+        const grandchildShell = {
+          id: grandchildThreadId,
+          projectId,
+          branch: "worker/grandchild",
+          worktreePath: "/tmp/nonexistent-mcp-grandchild-wt",
+          activeRunId: null,
+          deletedAt: null,
+          lineage: {
+            relationshipToParent: "subagent",
+            parentThreadId: directParentId,
+            rootThreadId,
+          },
+        } as unknown as OrchestrationV2ThreadShell;
+
+        const layerDependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === rootThreadId
+                  ? ({
+                      thread: {
+                        id: rootThreadId,
+                        projectId,
+                        orchestrationMode: "orchestrate",
+                        runtimeMode: "full-access",
+                        interactionMode: "default",
+                        worktreePath: "/tmp/nonexistent-mcp-root-wt",
+                        deletedAt: null,
+                      },
+                      runs: [],
+                    } as unknown as OrchestrationV2ThreadProjection)
+                  : ({
+                      thread: { id: threadId },
+                      runs: childRuns,
+                    } as unknown as OrchestrationV2ThreadProjection),
+              ),
+            getThreadShell: (threadId) => {
+              if (threadId === childThreadId) return Effect.succeed(childShell);
+              if (threadId === grandchildThreadId) return Effect.succeed(grandchildShell);
+              if (threadId === directParentId) {
+                return Effect.fail(new Error("parent shell lookup exploded") as never);
+              }
+              return Effect.succeed(null);
+            },
+          }),
+          ServerSettings.layerTest(),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+            list: () => Effect.succeed([]),
+          }),
+          Layer.mock(ProjectService.ProjectService)({
+            getById: () =>
+              Effect.succeedSome({
+                id: projectId,
+                workspaceRoot: "/tmp/unused-project-root",
+              } as never),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const expectError = (
+            targetChildId: ThreadId,
+            input: { strategy?: "diff_only" | "squash" | "merge"; cleanupWorktree?: boolean },
+          ) =>
+            service.collectAndMerge(scope, { childThreadId: targetChildId, ...input }).pipe(
+              Effect.flip,
+              Effect.map((error) => `${error.code}: ${error.message}`),
+            );
+
+          // Waiting child run (with activeRunId === null) blocks squash, merge, and cleanupWorktree.
+          childRuns = [{ id: RunId.make("run:waiting-1"), status: "waiting" }];
+          assert.include(yield* expectError(childThreadId, { strategy: "squash" }), "waiting");
+          assert.include(yield* expectError(childThreadId, { strategy: "merge" }), "waiting");
+          assert.include(
+            yield* expectError(childThreadId, { strategy: "diff_only", cleanupWorktree: true }),
+            "waiting",
+          );
+          // Read-only diff_only without cleanup is NOT blocked by waiting runs (proceeds to worktree missing).
+          const waitingPreview = yield* service.collectAndMerge(scope, {
+            childThreadId,
+            strategy: "diff_only",
+            cleanupWorktree: false,
+          });
+          assert.equal(waitingPreview.errorCode, "WORKTREE_MISSING");
+
+          // Queued child run also blocks mutating operations.
+          childRuns = [{ id: RunId.make("run:queued-1"), status: "queued" }];
+          assert.include(yield* expectError(childThreadId, { strategy: "squash" }), "queued");
+          assert.include(
+            yield* expectError(childThreadId, { strategy: "diff_only", cleanupWorktree: true }),
+            "queued",
+          );
+
+          // Direct parent lookup error fails closed instead of falling back to project.workspaceRoot.
+          childRuns = [];
+          const parentFail = yield* expectError(grandchildThreadId, { strategy: "squash" });
+          assert.include(parentFail, "orchestration_error");
+          assert.include(parentFail, "parent shell lookup exploded");
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+      }),
+  );
 });

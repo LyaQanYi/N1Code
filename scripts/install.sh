@@ -163,15 +163,15 @@ download() {
 case "$(uname -s)" in
   Darwin) platform="darwin" ;;
   Linux) platform="linux" ;;
-  *) fail "unsupported operating system $(uname -s); use the desktop app or npm" ;;
+  *) fail "unsupported operating system $(uname -s); install via npm (\`npm install -g @n1-code/cli\`) or download the desktop app from https://github.com/${repo}/releases" ;;
 esac
 case "$(uname -m)" in
   arm64 | aarch64) arch="arm64" ;;
   x86_64 | amd64) arch="x64" ;;
-  *) fail "unsupported architecture $(uname -m)" ;;
+  *) fail "unsupported architecture $(uname -m); supported architectures are arm64 and x64" ;;
 esac
 if [ "${platform}-${arch}" = darwin-x64 ]; then
-  fail "there is no n1 CLI for Intel Macs. Install the desktop app from https://github.com/${repo}/releases, or run a server from source: https://github.com/${repo}/blob/main/docs/user/install.md#build-from-source"
+  fail "there is no n1 CLI archive for Intel Macs (darwin-x64). Install via npm (\`npm install -g @n1-code/cli\`), download the desktop app from https://github.com/${repo}/releases, or run a server from source: https://github.com/${repo}/blob/main/docs/user/install.md#build-from-source"
 fi
 command -v tar >/dev/null 2>&1 || fail "tar is required"
 if command -v sha256sum >/dev/null 2>&1; then
@@ -227,9 +227,9 @@ versions_dir="${n1_home}/runtime/versions"
 target_dir="${versions_dir}/${version}"
 
 resolve_runtime_bin() {
-  if [ -x "$1/n1" ]; then
+  if [ -f "$1/n1" ] && [ -x "$1/n1" ]; then
     printf '%s' "$1/n1"
-  elif [ -x "$1/t3" ]; then
+  elif [ -f "$1/t3" ] && [ -x "$1/t3" ]; then
     printf '%s' "$1/t3"
   else
     printf '%s' "$1/n1"
@@ -243,22 +243,33 @@ verify_runtime_identity() {
   [ "$staged_version" = "n1 v${version}" ] || fail "$2 failed N1 Code identity verification (expected \"n1 v${version}\", got \"${staged_version}\")"
 }
 
-if [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-complete")" = "$version" ]; then
+cached_runtime_ready() {
+  [ -f "${target_dir}/.install-complete" ] || return 1
+  [ "$(cat "${target_dir}/.install-complete" 2>/dev/null || true)" = "$version" ] || return 1
   existing_bin="$(resolve_runtime_bin "$target_dir")"
-  if [ -x "$existing_bin" ]; then
-    verify_runtime_identity "$existing_bin" "the existing executable at ${existing_bin}"
-  fi
+  [ -f "$existing_bin" ] && [ -x "$existing_bin" ] || return 1
+  cached_status=0
+  cached_version="$("$existing_bin" --version 2>/dev/null)" || cached_status=$?
+  [ "$cached_status" -eq 0 ] && [ "$cached_version" = "n1 v${version}" ]
+}
+
+if cached_runtime_ready; then
   step "Version ${version} is already downloaded."
 else
   mkdir -p "$versions_dir"
   staging="$(mktemp -d "${versions_dir}/.staging-XXXXXX")"
+  backup_dir=
   download_pid=
-  trap '[ -z "$download_pid" ] || { kill "$download_pid" 2>/dev/null || true; wait "$download_pid" 2>/dev/null || true; }; rm -rf "$staging"' EXIT
+  trap '[ -z "$download_pid" ] || { kill "$download_pid" 2>/dev/null || true; wait "$download_pid" 2>/dev/null || true; }; if [ -n "$backup_dir" ] && [ -e "$backup_dir" ] && [ ! -e "$target_dir" ]; then mv "$backup_dir" "$target_dir" 2>/dev/null || true; fi; rm -rf "$staging" "$backup_dir"' EXIT
   trap 'printf "\n" >&2; exit 130' INT
   trap 'printf "\n" >&2; exit 143' TERM
 
   if "$interactive"; then printf '\r\033[2K' >&2; fi
-  printf '  %sInstalling%s N1 Code %s%s%s\n\n' "$muted" "$reset" "$bold" "$version" "$reset" >&2
+  if [ -e "$target_dir" ] || [ -L "$target_dir" ]; then
+    printf '  %sRepairing%s N1 Code %s%s%s\n\n' "$muted" "$reset" "$bold" "$version" "$reset" >&2
+  else
+    printf '  %sInstalling%s N1 Code %s%s%s\n\n' "$muted" "$reset" "$bold" "$version" "$reset" >&2
+  fi
   step "Downloading..."
   fetch_status=0
   fetch "${base_url}/v${version}/SHA256SUMS" "${staging}/SHA256SUMS" || fetch_status=$?
@@ -268,7 +279,7 @@ else
     fail "could not download the release checksums"
   fi
   expected="$(grep " \*\{0,1\}${archive}\$" "${staging}/SHA256SUMS" | cut -d' ' -f1)"
-  [ -n "$expected" ] || fail "n1 ${version} has no release archive for ${platform}-${arch}"
+  [ -n "$expected" ] || fail "n1 ${version} has no release archive for ${platform}-${arch}; install via npm with \`npm install -g @n1-code/cli@${version}\`"
   download "${base_url}/v${version}/${archive}" "${staging}/${archive}" || fail "could not download ${archive}"
 
   step "Verifying the download..."
@@ -279,14 +290,27 @@ else
   tar -xzf "${staging}/${archive}" -C "$staging" --strip-components=1
   rm -f "${staging}/${archive}" "${staging}/SHA256SUMS"
   staged_bin="$(resolve_runtime_bin "$staging")"
-  [ -x "$staged_bin" ] || fail "the downloaded archive does not contain an n1 executable"
+  [ -f "$staged_bin" ] && [ -x "$staged_bin" ] || fail "the downloaded archive does not contain an n1 executable"
   verify_runtime_identity "$staged_bin" "the downloaded executable"
   printf '%s\n' "$version" > "${staging}/.install-complete"
 
-  rm -rf "$target_dir"
-  mv "$staging" "$target_dir"
-  # When a concurrent install published first, mv moved this copy inside it; keep only theirs.
-  rm -rf "${target_dir}/${staging##*/}"
+  if [ -e "$target_dir" ] || [ -L "$target_dir" ]; then
+    backup_dir="${staging}.backup"
+    mv "$target_dir" "$backup_dir"
+  fi
+  if mv "$staging" "$target_dir"; then
+    # When a concurrent install published first, mv moved this copy inside it; keep only theirs.
+    rm -rf "${target_dir}/${staging##*/}"
+    if [ -n "$backup_dir" ]; then
+      rm -rf "$backup_dir"
+      backup_dir=
+    fi
+  else
+    if [ -n "$backup_dir" ] && [ -e "$backup_dir" ] && [ ! -e "$target_dir" ]; then
+      mv "$backup_dir" "$target_dir" 2>/dev/null || true
+    fi
+    fail "could not replace ${target_dir}"
+  fi
   trap - EXIT
 fi
 
@@ -294,7 +318,7 @@ target_bin="$(resolve_runtime_bin "$target_dir")"
 step "Setting up the n1 command..."
 mkdir -p "$bin_dir"
 # Exec by absolute path: through a symlink, argv0 is the link, and the Cursor SDK looks for its
-# helpers beside it. `n1 update` rewrites this same script format (runtime `install` still names it t3).
+# helpers beside it. `n1 update` rewrites this same script format.
 nl='
 '
 launcher_head="#!/bin/sh${nl}exec '"

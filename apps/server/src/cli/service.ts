@@ -1,5 +1,6 @@
 import * as NodeUtil from "node:util";
 
+import { CLI_COMMAND_NAME } from "@n1code/shared/cliRelease";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -126,19 +127,20 @@ export const reconcileService = Effect.fn("cli.service.reconcile")(function* (op
     return { changed: false, status } satisfies ServiceReconcileResult;
   }
   if (status.supported && !status.installed) {
-    // A new service listens on this machine only, until `t3 up` opens the local network.
+    // A new service listens on this machine only, until `n1 up` opens the local network.
     const { entries } = yield* readServiceEnv(baseDir);
     if (entries.T3CODE_LAN === undefined && entries.T3CODE_HOST === undefined) {
       yield* writeServiceEnv(baseDir, { T3CODE_LAN: "false" });
     }
   }
+  const activeVersion = status.activeVersion ?? status.installedVersion;
   if (
-    status.installedVersion !== undefined &&
+    activeVersion !== undefined &&
     options?.allowDowngrade !== true &&
-    compareExactServiceVersions(packageJson.version, status.installedVersion) < 0
+    compareExactServiceVersions(packageJson.version, activeVersion) < 0
   ) {
     return yield* new BootService.BootServiceDowngradeRefusedError({
-      installedVersion: status.installedVersion,
+      installedVersion: activeVersion,
       targetVersion: packageJson.version,
     });
   }
@@ -154,9 +156,9 @@ export function formatServiceChange(
   result: Extract<ServiceReconcileResult, { readonly changed: true }>,
 ): string {
   if (result.plan.handedOff === true) {
-    return `Service update to t3@${packageJson.version} queued. This session will disconnect.\nLog: ${result.plan.logPath}`;
+    return `Service update to ${CLI_COMMAND_NAME}@${packageJson.version} queued. This session will disconnect.\nLog: ${result.plan.logPath}`;
   }
-  return `Service ${result.previouslyInstalled ? "updated" : "installed"} · t3@${packageJson.version}\nLog: ${result.plan.logPath}`;
+  return `Service ${result.previouslyInstalled ? "updated" : "installed"} · ${CLI_COMMAND_NAME}@${packageJson.version}\nLog: ${result.plan.logPath}`;
 }
 
 const MEMORY_CONTROLLER_DISABLED =
@@ -170,8 +172,8 @@ function formatProtection(
     !protection.memoryControllerAvailable
       ? `  Memory protection: unavailable, ${MEMORY_CONTROLLER_DISABLED}`
       : protection.unprotected === undefined
-        ? `  Memory protection: on${protection.setByProtect ? " (t3 service protect)" : ""}`
-        : `  Memory protection: off, ${protection.unprotected} grants none. Run \`t3 service protect\`.`,
+        ? `  Memory protection: on${protection.setByProtect ? ` (${CLI_COMMAND_NAME} service protect)` : ""}`
+        : `  Memory protection: off, ${protection.unprotected} grants none. Run \`${CLI_COMMAND_NAME} service protect\`.`,
     ...(protection.oomScoreAdj === undefined ? [] : [`  OOM score: ${protection.oomScoreAdj}`]),
   ];
 }
@@ -182,32 +184,49 @@ function formatServiceStatus(
   commands: { readonly install: string; readonly restart: string; readonly update: string },
   protection?: ServiceProtection.ServiceProtectionState,
 ): string {
+  const effectiveCliVersion = status.cliVersion ?? cliVersion;
   if (!status.supported) {
     return "N1 Code service\n  Status: unavailable on this machine\n  Supported on: Linux with systemd, macOS with launchd, Windows with Task Scheduler";
   }
   if (!status.installed) {
-    return `N1 Code service\n  Status: not installed\n  Next: Run \`${commands.install}\`.`;
+    return [
+      "N1 Code service",
+      "  Status: not installed",
+      `  CLI version: ${CLI_COMMAND_NAME}@${effectiveCliVersion}`,
+      `  Next: Run \`${commands.install}\`.`,
+    ].join("\n");
   }
   if (status.otherBaseDir !== undefined) {
     return [
       "N1 Code service",
-      "  Status: installed for another T3 home",
+      "  Status: installed for another N1 home",
       `  Base dir: ${status.otherBaseDir}`,
       `  Next: Pass \`${BootService.formatBootServiceBaseDirOption(status.otherBaseDir)}\` to manage it.`,
     ].join("\n");
   }
-  const installedVersion = status.installedVersion ?? cliVersion;
+  const activeVersion = status.activeVersion ?? status.installedVersion;
+  const displayActive = activeVersion ?? effectiveCliVersion;
+  const versionLines = [
+    `  CLI version: ${CLI_COMMAND_NAME}@${effectiveCliVersion}`,
+    ...(activeVersion === undefined
+      ? []
+      : [`  Service version: ${CLI_COMMAND_NAME}@${activeVersion}`]),
+    ...(status.pendingVersion === undefined
+      ? []
+      : [`  Pending version: ${CLI_COMMAND_NAME}@${status.pendingVersion}`]),
+  ];
   const problems = (status.problems ?? []).map(
     (problem) => `  [${problem}] ${BootService.formatBootServiceProblem(problem, commands)}`,
   );
   if (
     !status.current &&
-    status.installedVersion !== undefined &&
-    compareExactServiceVersions(status.installedVersion, cliVersion) > 0
+    activeVersion !== undefined &&
+    compareExactServiceVersions(activeVersion, effectiveCliVersion) > 0
   ) {
     return [
       "N1 Code service",
-      `  Status: installed · t3@${installedVersion} (newer than this t3@${cliVersion} CLI)`,
+      `  Status: installed · ${CLI_COMMAND_NAME}@${activeVersion} (newer than this ${CLI_COMMAND_NAME}@${effectiveCliVersion} CLI)`,
+      ...versionLines,
       `  Unit: ${status.unitPath}`,
       `  Logs: ${status.logPath}`,
       ...formatProtection(protection),
@@ -215,9 +234,26 @@ function formatServiceStatus(
       `  Next: Run \`${commands.update}\` to match it, or pass \`--allow-downgrade\` to \`${commands.install}\` explicitly.`,
     ].join("\n");
   }
+  if (
+    !status.current &&
+    activeVersion !== undefined &&
+    compareExactServiceVersions(effectiveCliVersion, activeVersion) > 0
+  ) {
+    return [
+      "N1 Code service",
+      `  Status: installed · ${CLI_COMMAND_NAME}@${activeVersion} (behind this ${CLI_COMMAND_NAME}@${effectiveCliVersion} CLI)`,
+      ...versionLines,
+      `  Unit: ${status.unitPath}`,
+      `  Logs: ${status.logPath}`,
+      ...formatProtection(protection),
+      ...problems,
+      `  Next: Run \`${commands.restart}\` to switch the service to ${CLI_COMMAND_NAME}@${effectiveCliVersion}.`,
+    ].join("\n");
+  }
   return [
     "N1 Code service",
-    `  Status: ${status.current ? `installed · t3@${installedVersion}` : "needs an update or repair"}`,
+    `  Status: ${status.current ? `installed · ${CLI_COMMAND_NAME}@${displayActive}` : "needs an update or repair"}`,
+    ...versionLines,
     `  Unit: ${status.unitPath}`,
     `  Logs: ${status.logPath}`,
     ...formatProtection(protection),
@@ -245,7 +281,7 @@ const serviceReconcileFlags = {
 
 const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pipe(
   Command.withDescription(
-    "Install N1 Code as a background service for this user. `t3 up` also chooses how your other devices reach it.",
+    `Install N1 Code as a background service for this user. \`${CLI_COMMAND_NAME} up\` also chooses how your other devices reach it.`,
   ),
   Command.withHandler((flags) =>
     runServiceCommand(
@@ -254,7 +290,7 @@ const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pip
         const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
         if (!result.changed) {
           yield* Console.log(
-            `N1 Code service is already installed with t3@${packageJson.version} (${yield* resolveEntryPath}).`,
+            `N1 Code service is already installed with ${CLI_COMMAND_NAME}@${packageJson.version} (${yield* resolveEntryPath}).`,
           );
           return;
         }
@@ -269,19 +305,21 @@ const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pip
 );
 
 const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
-  Command.withDescription("Deprecated. Run `t3 update` to move to a newer release."),
+  Command.withDescription(
+    `Deprecated. Run \`${CLI_COMMAND_NAME} update\` to move to a newer release.`,
+  ),
   Command.unlisted,
   Command.withHandler((flags) =>
     runServiceCommand(
       flags,
       Effect.gen(function* () {
         yield* Console.log(
-          "`t3 service update` is deprecated: run `t3 update` to move to a newer release, or `t3 service install` to repair the service. Repairing now.",
+          `\`${CLI_COMMAND_NAME} service update\` is deprecated: run \`${CLI_COMMAND_NAME} update\` to move to a newer release, or \`${CLI_COMMAND_NAME} service install\` to repair the service. Repairing now.`,
         );
         const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
         if (!result.changed) {
           yield* Console.log(
-            `N1 Code service is already using t3@${packageJson.version} (${yield* resolveEntryPath}).`,
+            `N1 Code service is already using ${CLI_COMMAND_NAME}@${packageJson.version} (${yield* resolveEntryPath}).`,
           );
           return;
         }
@@ -293,26 +331,45 @@ const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
 
 const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe(
   Command.withDescription(
-    "Restart the background service. Picks up a version installed by `t3 update` that was not restarted at the time.",
+    `Restart the background service. Picks up a newer CLI version or a version installed by \`${CLI_COMMAND_NAME} update\`.`,
   ),
   Command.withHandler((flags) =>
     runServiceCommand(
       flags,
       Effect.gen(function* () {
         const service = yield* BootService.BootService;
-        const status = yield* service.status;
+        const before = yield* service.status;
         const outcome = yield* service.restart;
-        const onVersion =
-          status.installedVersion === undefined ? "" : ` on t3@${status.installedVersion}`;
+        const after =
+          outcome === "skipped"
+            ? before
+            : yield* service.status.pipe(Effect.orElseSucceed(() => before));
+        const previousVersion = before.activeVersion ?? before.installedVersion;
+        const nextVersion = after.activeVersion ?? after.installedVersion;
+        const switchedVersion =
+          previousVersion !== undefined &&
+          nextVersion !== undefined &&
+          previousVersion !== nextVersion;
+        const queuedUpgrade =
+          outcome === "queued" &&
+          previousVersion !== undefined &&
+          compareExactServiceVersions(packageJson.version, previousVersion) > 0;
+        const onVersion = switchedVersion
+          ? ` (switched ${CLI_COMMAND_NAME}@${previousVersion} -> ${CLI_COMMAND_NAME}@${nextVersion})`
+          : queuedUpgrade
+            ? ` (switching ${CLI_COMMAND_NAME}@${previousVersion} -> ${CLI_COMMAND_NAME}@${packageJson.version})`
+            : nextVersion === undefined
+              ? ""
+              : ` on ${CLI_COMMAND_NAME}@${nextVersion}`;
         yield* Console.log(
           outcome === "restarted"
             ? `Restarted the N1 Code service${onVersion}.`
             : outcome === "queued"
-              ? `Queued a restart of the N1 Code service${onVersion}. This session runs inside the service and disconnects when it goes down.\nLogs: ${status.logPath}`
-              : status.otherBaseDir !== undefined
-                ? `The N1 Code service serves ${status.otherBaseDir}, so it was not restarted. Pass \`${BootService.formatBootServiceBaseDirOption(status.otherBaseDir)}\` to restart it.`
-                : status.installed
-                  ? `A N1 Code service definition was found, but its T3 home could not be determined, so it was not restarted. Check ${status.unitPath}.`
+              ? `Queued a restart of the N1 Code service${onVersion}. This session runs inside the service and disconnects when it goes down.\nLogs: ${before.logPath}`
+              : before.otherBaseDir !== undefined
+                ? `The N1 Code service serves ${before.otherBaseDir}, so it was not restarted. Pass \`${BootService.formatBootServiceBaseDirOption(before.otherBaseDir)}\` to restart it.`
+                : before.installed
+                  ? `A N1 Code service definition was found, but its N1 home could not be determined, so it was not restarted. Check ${before.unitPath}.`
                   : "N1 Code service is not installed.",
         );
       }),
@@ -362,11 +419,12 @@ const serviceStatusCommand = Command.make("status", projectLocationFlags).pipe(
                 Effect.provide(ProcessRunner.layer),
               )
             : undefined;
+        const activeVersion = status.activeVersion ?? status.installedVersion;
         const commands = {
           install: yield* resolveHostCliHint("service install", flags.baseDir),
           restart: yield* resolveHostCliHint("service restart", flags.baseDir),
           update: yield* resolveHostCliHint("update", flags.baseDir, [
-            status.installedVersion ?? packageJson.version,
+            activeVersion ?? packageJson.version,
           ]),
         };
         yield* Console.log(formatServiceStatus(status, packageJson.version, commands, protection));
@@ -401,10 +459,10 @@ const serviceProtectCommand = Command.make("protect", {
     Effect.gen(function* () {
       const unsupported = "Service protection needs Linux with systemd.";
       if ((yield* HostProcess.Platform) !== "linux") return yield* Console.log(unsupported);
-      // Before resolving config, which creates T3 directories that root would then own.
+      // Before resolving config, which creates N1 directories that root would then own.
       if ((yield* HostProcess.UserId) === 0) {
         return yield* Console.log(
-          "Run `t3 service protect` as the user that runs N1 Code, without sudo. It asks for sudo when it needs root.",
+          `Run \`${CLI_COMMAND_NAME} service protect\` as the user that runs N1 Code, without sudo. It asks for sudo when it needs root.`,
         );
       }
       return yield* runServiceCommand(
@@ -441,7 +499,7 @@ const serviceProtectCommand = Command.make("protect", {
             if (!(yield* confirm(flags.yes, "Remove N1 Code service protection?"))) return;
             yield* ServiceProtection.removeProtection(installed);
             return yield* Console.log(
-              "Removed N1 Code service protection. The server's OOM score returns to normal after `t3 service restart`.",
+              `Removed N1 Code service protection. The server's OOM score returns to normal after \`${CLI_COMMAND_NAME} service restart\`.`,
             );
           }
 
@@ -450,7 +508,7 @@ const serviceProtectCommand = Command.make("protect", {
               "Keeps N1 Code running when agents fill this machine's memory:",
               "  - reserves memory for the N1 Code server, so the kernel takes memory from agents first",
               "  - makes the out-of-memory killer pick agents before the server",
-              "It adds systemd drop-in files and changes nothing else. Undo with `t3 service protect --undo`.",
+              `It adds systemd drop-in files and changes nothing else. Undo with \`${CLI_COMMAND_NAME} service protect --undo\`.`,
             ].join("\n"),
           );
           const names = remote.map((unit) => unit.replace(/\.service$/, "")).join(" and ");
@@ -481,8 +539,8 @@ const serviceProtectCommand = Command.make("protect", {
           yield* ServiceProtection.applyProtection(plan);
           yield* Console.log(
             memoryController
-              ? "Protected N1 Code. Memory protection applies now; the server takes its OOM score after `t3 service restart`. Undo with `t3 service protect --undo`."
-              : "Protected N1 Code's OOM score; the server takes it after `t3 service restart`. Memory protection applies once the kernel's memory controller is enabled. Undo with `t3 service protect --undo`.",
+              ? `Protected N1 Code. Memory protection applies now; the server takes its OOM score after \`${CLI_COMMAND_NAME} service restart\`. Undo with \`${CLI_COMMAND_NAME} service protect --undo\`.`
+              : `Protected N1 Code's OOM score; the server takes it after \`${CLI_COMMAND_NAME} service restart\`. Memory protection applies once the kernel's memory controller is enabled. Undo with \`${CLI_COMMAND_NAME} service protect --undo\`.`,
           );
         }).pipe(Effect.provide(ProcessRunner.layer)),
       );

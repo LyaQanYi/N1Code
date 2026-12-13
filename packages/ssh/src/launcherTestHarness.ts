@@ -215,10 +215,10 @@ await Effect.runPromise(Command.runWith(sshHelperCommand, { version: "1.2.3" })(
 `,
       );
       NodeFS.writeFileSync(
-        NodePath.join(version, "t3"),
+        NodePath.join(version, "n1"),
         `#!/bin/sh
 set -eu
-if [ "$1" = --version ]; then printf 1.2.3; exit; fi
+if [ "$1" = --version ]; then printf 'n1 v1.2.3\\n'; exit; fi
 [ "$1" = __ssh-helper ]
 case "$2" in
   update-remaining) printf 'marker %s\\n' "$(cat "$HOME/clock")" >> "$HOME/events"; exec "$TEST_REAL_NODE" --require "$HOME/clock.cjs" "$HOME/helper.ts" "$2" "$3" ;;

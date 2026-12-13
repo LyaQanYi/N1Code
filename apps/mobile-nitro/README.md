@@ -8,8 +8,8 @@ Hermes renderer with UIKit/AndroidX hosts. React Native is not involved. The app
 Scope: pair by link over LAN or Tailscale (cloud relay / Clerk auth is disabled in pure-local N1 Code builds); a cross-environment thread list; a thread view with
 markdown, collapsed work and a keyboard-following, growing composer with dictation and a model picker;
 send a message; pull requests and issues across environments, with merge, approve, state actions and
-comments; usage (cost, tokens and limits); `t3nitro://` links
-(`t3nitro-dev://` for Debug) to the RN app's paths that have a screen here; and the RN app's Settings
+comments; usage (cost, tokens and limits); `n1nitro://` links
+(`n1nitro-dev://` for Debug) to the RN app's paths that have a screen here; and the RN app's Settings
 list, minus pages that need native work (keyboard, language). Layout follows `apps/mobile`, and the
 colors come from its generated theme. App preferences (theme, follow-up, project grouping) live in `preferences.json` in the
 cache directory, since the RN app keeps them outside client-runtime too.

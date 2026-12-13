@@ -9,25 +9,25 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
+import { posixLauncherScript } from "../cloud/pinnedRuntimeLaunchers.ts";
 import { installCli, offerCliInstall } from "./install.ts";
 
 const VERSION = packageJson.version;
 
-/** A standalone runtime in a temp T3 home, started by the npm launcher from an npx cache. */
+/** A standalone runtime in a temp N1 home, started by the npm launcher from an npx cache. */
 const setup = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-install-" });
-  const runtimeDir = path.join(root, ".t3/runtime");
-  const executable = path.join(runtimeDir, "versions", VERSION, "t3");
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "n1-install-" });
+  const runtimeDir = path.join(root, ".n1/runtime");
+  const executable = path.join(runtimeDir, "versions", VERSION, "n1");
   yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
   yield* fs.writeFileString(executable, "");
-  const npmPackage = path.join(root, ".npm/_npx/abc/node_modules/t3");
+  const npmPackage = path.join(root, ".npm/_npx/abc/node_modules/@n1-code/cli");
   yield* fs.makeDirectory(path.join(npmPackage, "bin"), { recursive: true });
   yield* fs.writeFileString(
     path.join(npmPackage, "package.json"),
-    JSON.stringify({ name: "t3", version: VERSION }),
+    JSON.stringify({ name: "@n1-code/cli", version: VERSION }),
   );
   const binDir = path.join(root, "bin");
   const provide = <A, E, R>(effect: Effect.Effect<A, E, R>, env: NodeJS.ProcessEnv = {}) =>
@@ -40,156 +40,172 @@ const setup = Effect.gen(function* () {
         PATH: "/usr/bin",
         SHELL: "/bin/zsh",
         T3CODE_INSTALL_BIN_DIR: binDir,
-        T3CODE_NPM_LAUNCHER_PATH: path.join(npmPackage, "bin/t3.mjs"),
+        T3CODE_NPM_LAUNCHER_PATH: path.join(npmPackage, "bin/n1.mjs"),
         ...env,
       }),
     );
-  return { root, npmPackage, runtimeDir, executable, link: path.join(binDir, "t3"), provide };
+  return { root, npmPackage, runtimeDir, executable, link: path.join(binDir, "n1"), provide };
 });
 
-it.layer(NodeServices.layer)("t3 install", (it) => {
-  it.effect("installs the running runtime, records it, and never replaces another t3", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const { root, runtimeDir, executable, link, provide } = yield* setup;
+it.layer(NodeServices.layer)("n1 install", (it) => {
+  it.effect(
+    "installs the running runtime as n1, records it, ignores upstream t3, and never replaces another n1",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, runtimeDir, executable, link, provide } = yield* setup;
 
-      const older = path.join(runtimeDir, "versions/0.0.1/t3");
-      yield* fs.makeDirectory(path.dirname(link), { recursive: true });
-      yield* fs.symlink(older, link);
-      const installed = yield* provide(installCli());
-      assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
-      assert.isFalse(installed.onPath);
-      assert.include(installed.pathCommand, "$HOME/bin");
+        const older = path.join(runtimeDir, "versions/0.0.1/n1");
+        yield* fs.makeDirectory(path.dirname(link), { recursive: true });
+        yield* fs.symlink(older, link);
+        const installed = yield* provide(installCli());
+        assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
+        assert.isFalse(installed.onPath);
+        assert.include(installed.pathCommand, "$HOME/bin");
 
-      // A link written through a symlinked T3 home is still ours.
-      const alias = path.join(root, "alias");
-      yield* fs.symlink(path.join(root, ".t3"), alias);
-      yield* fs.remove(link);
-      yield* fs.symlink(path.join(alias, "runtime/versions", VERSION, "t3"), link);
-      const onPath = yield* provide(installCli(), { PATH: `/usr/bin:${path.join(root, "bin")}/` });
-      assert.isTrue(onPath.onPath);
-      // Another t3 earlier on PATH still runs first, so `t3` would not run this one.
-      const binDir = path.join(root, "bin");
-      const otherBin = path.join(root, "other-bin");
-      yield* fs.makeDirectory(otherBin);
-      yield* fs.writeFileString(path.join(otherBin, "t3"), "", { mode: 0o755 });
-      const installIn = (cwd: string, PATH: string) =>
-        provide(installCli().pipe(Effect.provideService(HostProcess.WorkingDirectory, cwd)), {
-          PATH,
+        // Upstream `t3` on PATH or beside `n1` is completely untouched and never shadows `n1`.
+        const upstreamT3 = path.join(path.dirname(link), "t3");
+        yield* fs.writeFileString(upstreamT3, "#!/bin/sh\necho upstream-t3\n", { mode: 0o755 });
+        const upstreamBin = path.join(root, "upstream-bin");
+        yield* fs.makeDirectory(upstreamBin);
+        yield* fs.writeFileString(path.join(upstreamBin, "t3"), "#!/bin/sh\necho upstream-t3\n", {
+          mode: 0o755,
         });
-      const assertShadowed = (result: Effect.Success<ReturnType<typeof installCli>>) => {
-        assert.isFalse(result.onPath);
-        assert.equal(result.shadowedBy, path.join(otherBin, "t3"));
-        assert.isUndefined(result.pathCommand);
-      };
-      assertShadowed(yield* provide(installCli(), { PATH: `${otherBin}:${binDir}` }));
-      // Relative and empty entries resolve against the working directory.
-      assertShadowed(yield* installIn(root, `other-bin:${binDir}`));
-      assertShadowed(yield* installIn(otherBin, `:${binDir}`));
-      // An empty PATH is not the working directory.
-      const offPath = yield* installIn(otherBin, "");
-      assert.isUndefined(offPath.shadowedBy);
-      assert.isDefined(offPath.pathCommand);
-      // A symlink to binDir, or a relative entry to it that wins first, is this install.
-      yield* fs.remove(alias);
-      yield* fs.symlink(binDir, alias);
-      for (const pathEnv of [`${alias}:${otherBin}`, `bin:other-bin:${binDir}`]) {
-        const installedOnPath = yield* installIn(root, pathEnv);
-        assert.isTrue(installedOnPath.onPath);
-        assert.isUndefined(installedOnPath.shadowedBy);
-      }
-      yield* fs.remove(alias);
-      yield* fs.remove(path.join(otherBin, "t3"));
-      yield* fs.makeDirectory(path.join(otherBin, "t3"));
-      const directory = yield* provide(installCli(), {
-        PATH: `${otherBin}:${path.join(root, "bin")}`,
-      });
-      assert.isTrue(directory.onPath);
-      assert.isUndefined(directory.shadowedBy);
-      const recorded = yield* fs.readFileString(path.join(runtimeDir, "launchers"));
-      assert.equal(recorded, `\n${yield* fs.realPath(path.join(root, "bin"))}/t3\n`);
 
-      yield* fs.remove(link);
-      yield* fs.writeFileString(link, "#!/bin/sh\n");
-      const error = yield* provide(installCli()).pipe(Effect.flip);
-      assert.include(error.message, "Another t3 is already at");
-      assert.equal(yield* fs.readFileString(link), "#!/bin/sh\n");
+        // A link written through a symlinked N1 home is still ours.
+        const alias = path.join(root, "alias");
+        yield* fs.symlink(path.join(root, ".n1"), alias);
+        yield* fs.remove(link);
+        yield* fs.symlink(path.join(alias, "runtime/versions", VERSION, "n1"), link);
+        const onPath = yield* provide(installCli(), {
+          PATH: `${upstreamBin}:/usr/bin:${path.join(root, "bin")}/`,
+        });
+        assert.isTrue(onPath.onPath);
+        assert.isUndefined(onPath.shadowedBy);
+        assert.equal(yield* fs.readFileString(upstreamT3), "#!/bin/sh\necho upstream-t3\n");
 
-      // Only `<version>/t3` is ours, not another program inside a version.
-      yield* fs.remove(link);
-      yield* fs.symlink(path.join(runtimeDir, "versions/0.0.1/node"), link);
-      const sibling = yield* provide(installCli()).pipe(Effect.flip);
-      assert.include(sibling.message, "Another t3 is already at");
-      // This home's desktop launcher is replaced, as install.sh does.
-      yield* fs.remove(link);
-      yield* fs.symlink(path.join(root, ".t3/bin/t3"), link);
-      yield* provide(installCli());
-      assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
+        // Another n1 earlier on PATH still runs first, so `n1` would not run this one.
+        const binDir = path.join(root, "bin");
+        const otherBin = path.join(root, "other-bin");
+        yield* fs.makeDirectory(otherBin);
+        yield* fs.writeFileString(path.join(otherBin, "n1"), "", { mode: 0o755 });
+        const installIn = (cwd: string, PATH: string) =>
+          provide(installCli().pipe(Effect.provideService(HostProcess.WorkingDirectory, cwd)), {
+            PATH,
+          });
+        const assertShadowed = (result: Effect.Success<ReturnType<typeof installCli>>) => {
+          assert.isFalse(result.onPath);
+          assert.equal(result.shadowedBy, path.join(otherBin, "n1"));
+          assert.isUndefined(result.pathCommand);
+        };
+        assertShadowed(yield* provide(installCli(), { PATH: `${otherBin}:${binDir}` }));
+        // Relative and empty entries resolve against the working directory.
+        assertShadowed(yield* installIn(root, `other-bin:${binDir}`));
+        assertShadowed(yield* installIn(otherBin, `:${binDir}`));
+        // An empty PATH is not the working directory.
+        const offPath = yield* installIn(otherBin, "");
+        assert.isUndefined(offPath.shadowedBy);
+        assert.isDefined(offPath.pathCommand);
+        // A symlink to binDir, or a relative entry to it that wins first, is this install.
+        yield* fs.remove(alias);
+        yield* fs.symlink(binDir, alias);
+        for (const pathEnv of [`${alias}:${otherBin}`, `bin:other-bin:${binDir}`]) {
+          const installedOnPath = yield* installIn(root, pathEnv);
+          assert.isTrue(installedOnPath.onPath);
+          assert.isUndefined(installedOnPath.shadowedBy);
+        }
+        yield* fs.remove(alias);
+        yield* fs.remove(path.join(otherBin, "n1"));
+        yield* fs.makeDirectory(path.join(otherBin, "n1"));
+        const directory = yield* provide(installCli(), {
+          PATH: `${otherBin}:${path.join(root, "bin")}`,
+        });
+        assert.isTrue(directory.onPath);
+        assert.isUndefined(directory.shadowedBy);
+        const recorded = yield* fs.readFileString(path.join(runtimeDir, "launchers"));
+        assert.equal(recorded, `\n${yield* fs.realPath(path.join(root, "bin"))}/n1\n`);
 
-      // A script an earlier install wrote is ours too.
-      yield* fs.writeFileString(link, posixLauncherScript(older));
-      yield* provide(installCli());
-      assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
+        yield* fs.remove(link);
+        yield* fs.writeFileString(link, "#!/bin/sh\n");
+        const error = yield* provide(installCli()).pipe(Effect.flip);
+        assert.include(error.message, "Another n1 is already at");
+        assert.equal(yield* fs.readFileString(link), "#!/bin/sh\n");
 
-      // An empty spot is created exclusively: a file that appears first is kept.
-      yield* fs.remove(link);
-      const racing = installCli().pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          link: (from, to) =>
-            fs
-              .writeFileString(to, "#!/bin/sh\necho raced\n")
-              .pipe(Effect.andThen(fs.link(from, to))),
-        }),
-      );
-      assert.include((yield* provide(racing).pipe(Effect.flip)).message, "Could not write");
-      assert.equal(yield* fs.readFileString(link), "#!/bin/sh\necho raced\n");
-      yield* fs.remove(link);
+        // Only `<version>/n1` (or legacy `t3`) is ours, not another program inside a version.
+        yield* fs.remove(link);
+        yield* fs.symlink(path.join(runtimeDir, "versions/0.0.1/node"), link);
+        const sibling = yield* provide(installCli()).pipe(Effect.flip);
+        assert.include(sibling.message, "Another n1 is already at");
+        // This home's desktop launcher is replaced, as install.sh does.
+        yield* fs.remove(link);
+        yield* fs.symlink(path.join(root, ".n1/bin/n1"), link);
+        yield* provide(installCli());
+        assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
 
-      // Windows writes a t3.cmd: only over its own, and only for paths cmd can run.
-      const shim = path.join(root, "bin", "t3.cmd");
-      const windows = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        provide(effect.pipe(Effect.provideService(HostProcess.Platform, "win32")));
-      const desktopShim =
-        '@echo off\r\nrem Written by N1 Code\r\n"C:\\N1 Code\\N1 Code.exe" "x" %*\r\n';
-      yield* fs.writeFileString(shim, desktopShim);
-      const foreignShim = yield* windows(installCli()).pipe(Effect.flip);
-      assert.include(foreignShim.message, "Another t3 is already at");
-      assert.equal(yield* fs.readFileString(shim), desktopShim);
-      // A user's wrapper that also runs a managed t3.exe is still theirs.
-      const wrapper = `@echo off\r\nset FOO=1\r\n"${path.join(runtimeDir, "versions/0.0.1/t3.exe")}" %*`;
-      yield* fs.writeFileString(shim, wrapper);
-      yield* windows(installCli()).pipe(Effect.flip);
-      assert.equal(yield* fs.readFileString(shim), wrapper);
-      // A dangling symlink is not free; writing through it would land outside the bin folder.
-      const elsewhere = path.join(root, "elsewhere.cmd");
-      yield* fs.remove(shim);
-      yield* fs.symlink(elsewhere, shim);
-      yield* windows(installCli()).pipe(Effect.flip);
-      assert.isFalse(yield* fs.exists(elsewhere));
-      yield* fs.remove(shim);
-      yield* fs.writeFileString(
-        shim,
-        `@echo off\r\n"${path.join(runtimeDir, "versions/0.0.1/t3.exe")}" %*`,
-      );
-      const windowsInstalled = yield* windows(installCli());
-      assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${executable}" %*`);
-      // A PowerShell command for this window; the saved PATH is left to the user.
-      assert.equal(windowsInstalled.pathCommand, `$env:Path += ';${path.join(root, "bin")}'`);
-      const unrunnable = yield* windows(
-        installCli().pipe(
-          Effect.provideService(
-            HostProcess.ExecutablePath,
-            path.join(runtimeDir, "versions/100%/t3"),
+        // A script an earlier install wrote is ours too.
+        yield* fs.writeFileString(link, posixLauncherScript(older));
+        yield* provide(installCli());
+        assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
+
+        // An empty spot is created exclusively: a file that appears first is kept.
+        yield* fs.remove(link);
+        const racing = installCli().pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            link: (from, to) =>
+              fs
+                .writeFileString(to, "#!/bin/sh\necho raced\n")
+                .pipe(Effect.andThen(fs.link(from, to))),
+          }),
+        );
+        assert.include((yield* provide(racing).pipe(Effect.flip)).message, "Could not write");
+        assert.equal(yield* fs.readFileString(link), "#!/bin/sh\necho raced\n");
+        yield* fs.remove(link);
+
+        // Windows writes an n1.cmd: only over its own, and only for paths cmd can run.
+        const shim = path.join(root, "bin", "n1.cmd");
+        const windows = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          provide(effect.pipe(Effect.provideService(HostProcess.Platform, "win32")));
+        const desktopShim =
+          '@echo off\r\nrem Written by N1 Code\r\n"C:\\N1 Code\\N1 Code.exe" "x" %*\r\n';
+        yield* fs.writeFileString(shim, desktopShim);
+        const foreignShim = yield* windows(installCli()).pipe(Effect.flip);
+        assert.include(foreignShim.message, "Another n1 is already at");
+        assert.equal(yield* fs.readFileString(shim), desktopShim);
+        // A user's wrapper that also runs a managed n1.exe is still theirs.
+        const wrapper = `@echo off\r\nset FOO=1\r\n"${path.join(runtimeDir, "versions/0.0.1/n1.exe")}" %*`;
+        yield* fs.writeFileString(shim, wrapper);
+        yield* windows(installCli()).pipe(Effect.flip);
+        assert.equal(yield* fs.readFileString(shim), wrapper);
+        // A dangling symlink is not free; writing through it would land outside the bin folder.
+        const elsewhere = path.join(root, "elsewhere.cmd");
+        yield* fs.remove(shim);
+        yield* fs.symlink(elsewhere, shim);
+        yield* windows(installCli()).pipe(Effect.flip);
+        assert.isFalse(yield* fs.exists(elsewhere));
+        yield* fs.remove(shim);
+        yield* fs.writeFileString(
+          shim,
+          `@echo off\r\n"${path.join(runtimeDir, "versions/0.0.1/n1.exe")}" %*`,
+        );
+        const windowsInstalled = yield* windows(installCli());
+        assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${executable}" %*`);
+        // A PowerShell command for this window; the saved PATH is left to the user.
+        assert.equal(windowsInstalled.pathCommand, `$env:Path += ';${path.join(root, "bin")}'`);
+        const unrunnable = yield* windows(
+          installCli().pipe(
+            Effect.provideService(
+              HostProcess.ExecutablePath,
+              path.join(runtimeDir, "versions/100%/n1"),
+            ),
           ),
-        ),
-      ).pipe(Effect.flip);
-      assert.include(unrunnable.message, "has % or non-ASCII characters");
-    }),
+        ).pipe(Effect.flip);
+        assert.include(unrunnable.message, "has % or non-ASCII characters");
+      }),
   );
 
-  it.effect("asks npx users without a t3 command once per minor release and installs on yes", () =>
+  it.effect("asks npx users without an n1 command once per minor release and installs on yes", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -233,39 +249,48 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       yield* offer(false, { args: ["auth", "session", "issue", "--token-only"] });
       const globalBin = path.join(root, "global-bin");
       yield* fs.makeDirectory(globalBin);
-      yield* fs.writeFileString(path.join(globalBin, "t3"), "");
-      yield* fs.chmod(path.join(globalBin, "t3"), 0o755);
+      yield* fs.writeFileString(path.join(globalBin, "n1"), "");
+      yield* fs.chmod(path.join(globalBin, "n1"), 0o755);
       yield* offer(false, { env: { PATH: globalBin } });
       assert.equal(asked, 0);
       assert.isFalse(yield* fs.exists(link));
 
-      // A directory or non-executable file named `t3` on PATH is not an installed t3.
+      // Upstream `t3` on PATH is NOT an installed `n1`, so the install prompt still runs.
+      const upstreamBin = path.join(root, "upstream-bin");
+      yield* fs.makeDirectory(upstreamBin);
+      yield* fs.writeFileString(path.join(upstreamBin, "t3"), "");
+      yield* fs.chmod(path.join(upstreamBin, "t3"), 0o755);
+      assert.isFalse(yield* offer(undefined, { env: { PATH: upstreamBin } }));
+      assert.equal(asked, 1);
+      asked = 0;
+
+      // A directory or non-executable file named `n1` on PATH is not an installed n1.
       const dirBin = path.join(root, "dir-bin");
-      yield* fs.makeDirectory(path.join(dirBin, "t3"), { recursive: true });
+      yield* fs.makeDirectory(path.join(dirBin, "n1"), { recursive: true });
       const nonExecBin = path.join(root, "non-exec-bin");
       yield* fs.makeDirectory(nonExecBin);
-      yield* fs.writeFileString(path.join(nonExecBin, "t3"), "");
+      yield* fs.writeFileString(path.join(nonExecBin, "n1"), "");
       assert.isFalse(yield* offer(undefined, { env: { PATH: dirBin } }));
       assert.equal(asked, 1);
       assert.isFalse(yield* offer(undefined, { env: { PATH: nonExecBin } }));
       assert.equal(asked, 2);
       asked = 0;
 
-      // A runner's own .bin on PATH, even found through a bare launcher record, is not an installed t3.
-      const npxBin = path.join(npmPackage, "../.bin");
+      // A runner's own .bin on PATH, even found through a bare launcher record, is not an installed n1.
+      const npxBin = path.join(npmPackage, "../../.bin");
       const pnpmBin = path.join(root, ".cache/pnpm/dlx/abc/node_modules/.bin");
       for (const bin of [npxBin, pnpmBin]) {
         yield* fs.makeDirectory(bin, { recursive: true });
-        yield* fs.writeFileString(path.join(bin, "t3"), "");
-        yield* fs.chmod(path.join(bin, "t3"), 0o755);
+        yield* fs.writeFileString(path.join(bin, "n1"), "");
+        yield* fs.chmod(path.join(bin, "n1"), 0o755);
       }
-      yield* fs.writeFileString(path.join(runtimeDir, "launchers"), "t3\n");
+      yield* fs.writeFileString(path.join(runtimeDir, "launchers"), "n1\n");
       assert.isFalse(yield* offer(undefined, { env: { PATH: `${npxBin}:${pnpmBin}` } }));
       assert.equal(asked, 1);
       assert.isFalse(yield* fs.exists(path.join(runtimeDir, "install-prompt-declined")));
       asked = 0;
 
-      // `service install` is not `t3 install`; it still leaves the command unlinked.
+      // `service install` is not `n1 install`; it still leaves the command unlinked.
       yield* offer(false, { args: ["service", "install"] });
       assert.equal(asked, 1);
       yield* offer(false);

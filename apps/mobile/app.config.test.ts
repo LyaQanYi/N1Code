@@ -40,3 +40,38 @@ it.each([
     expect(config.ios?.associatedDomains).toBeUndefined();
   },
 );
+
+it("omits @clerk/expo and cloud/OTLP extras in pure-local mode even when host env sets them", async () => {
+  const { buildMobileExpoConfig, CLOUD_FEATURES_ENABLED } = await import("./app.config.ts");
+  expect(CLOUD_FEATURES_ENABLED).toBe(false);
+
+  const config = buildMobileExpoConfig({
+    APP_VARIANT: "production",
+    T3CODE_RELAY_URL: "https://relay.example.test",
+    EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_example",
+    EXPO_PUBLIC_CLERK_JWT_TEMPLATE: "t3-relay",
+    EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID: "web-client-id",
+    EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: "ios-client-id",
+    EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: "android-client-id",
+    EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: "com.googleusercontent.apps.example",
+    EXPO_PUBLIC_OTLP_TRACES_URL: "https://otlp.example.test/v1/traces",
+    EXPO_PUBLIC_OTLP_TRACES_DATASET: "mobile",
+    EXPO_PUBLIC_OTLP_TRACES_TOKEN: "secret-token",
+  });
+  const pluginNames = (config.plugins ?? []).map((entry) =>
+    Array.isArray(entry) ? entry[0] : entry,
+  );
+
+  expect(pluginNames).not.toContain("@clerk/expo");
+  const extra = config.extra as Record<string, unknown>;
+  expect(extra).not.toHaveProperty("relay");
+  expect(extra).not.toHaveProperty("clerk");
+  expect(extra).not.toHaveProperty("observability");
+  expect(extra).not.toHaveProperty("EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID");
+  expect(extra).not.toHaveProperty("EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID");
+  expect(extra).not.toHaveProperty("EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID");
+  expect(extra).not.toHaveProperty("EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME");
+  expect(extra.eas).toEqual({
+    observe: { endpointUrl: "https://observe.invalid" },
+  });
+});

@@ -144,6 +144,9 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
 const appLinking = {
   prefixes: [
     Linking.createURL("/"),
+    "n1code://",
+    "n1code-dev://",
+    "n1code-preview://",
     "t3code://",
     "t3code-dev://",
     "t3code-preview://",

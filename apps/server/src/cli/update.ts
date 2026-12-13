@@ -1,9 +1,12 @@
 import * as HostProcess from "@n1code/shared/HostProcess";
 import {
+  CLI_COMMAND_NAME,
+  CLI_NPM_PACKAGE_NAME,
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHANNELS,
-  cliReleaseIndexPageUrl,
   cliReleaseChannelOf,
+  cliReleaseIndexPageUrl,
+  isSemverPrereleaseVersion,
   newestCliReleaseVersion,
   releaseAssetUrl,
   updateFeedFileName,
@@ -30,20 +33,13 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import {
   ensurePinnedRuntimeInstalled,
-  findPosixLauncher,
-  generatedWindowsShimTarget,
-  launcherOwnsVersionsDir,
   isUnpublishedRelease,
   pinnedRuntimePaths,
   PinnedRuntimeInstallError,
   PinnedRuntimePreflightBlockedError,
-  pinnedRuntimeVersionsDir,
   prunePinnedRuntimes,
-  recordPinnedRuntimeLauncher,
-  resolveLauncherPath,
-  windowsShimTarget,
-  writePosixLauncher,
 } from "../cloud/pinnedRuntime.ts";
+import { repointOwnedLaunchers, resolveLauncherPath } from "../cloud/pinnedRuntimeLaunchers.ts";
 import {
   compareExactServiceVersions,
   decodeServiceUnit,
@@ -76,6 +72,7 @@ const ReleaseIndex = Schema.Array(
   Schema.Struct({
     tag_name: Schema.String,
     draft: Schema.optional(Schema.Boolean),
+    prerelease: Schema.optional(Schema.Boolean),
   }),
 );
 const decodeReleaseIndex = Schema.decodeUnknownEffect(Schema.fromJsonString(ReleaseIndex));
@@ -100,7 +97,7 @@ const buildAuthenticatedUpdateCommand = (input: {
   readonly allowDowngrade?: boolean;
   readonly assumeYes?: boolean;
 }): string => {
-  const parts = ["t3", "update"];
+  const parts = [CLI_COMMAND_NAME, "update"];
   if (input.requestedVersion !== undefined) {
     parts.push(input.requestedVersion);
   } else if (input.channel !== undefined) {
@@ -138,21 +135,29 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
             : undefined;
         if (githubToken !== undefined && (status === 401 || status === 403)) {
           return new CliUpdateError({
-            reason:
-              "GitHub rejected the provided token while listing t3 releases. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
+            reason: `GitHub rejected the provided token while listing ${CLI_COMMAND_NAME} releases. Check \`--github-token\` (or GH_TOKEN / GITHUB_TOKEN).`,
             cause: error,
           });
         }
-        return new CliUpdateError({ reason: "Could not list t3 releases.", cause: error });
+        return new CliUpdateError({
+          reason: `Could not list ${CLI_COMMAND_NAME} releases.`,
+          cause: error,
+        });
       }),
       Effect.timeoutOrElse({
         duration: RELEASE_INDEX_TIMEOUT,
-        orElse: () => Effect.fail(new CliUpdateError({ reason: "Timed out listing t3 releases." })),
+        orElse: () =>
+          Effect.fail(
+            new CliUpdateError({ reason: `Timed out listing ${CLI_COMMAND_NAME} releases.` }),
+          ),
       }),
     );
     const releases = yield* decodeReleaseIndex(body).pipe(
       Effect.mapError(
-        () => new CliUpdateError({ reason: "The t3 release index had an unexpected shape." }),
+        () =>
+          new CliUpdateError({
+            reason: `The ${CLI_COMMAND_NAME} release index had an unexpected shape.`,
+          }),
       ),
     );
     const version = newestCliReleaseVersion(releases, channel, {
@@ -207,7 +212,8 @@ export const resolveMirrorVersion = Effect.fn("cli.update.resolve_mirror")(funct
   if (
     version === undefined ||
     !isExactServiceVersion(version) ||
-    cliReleaseChannelOf(version) !== channel
+    cliReleaseChannelOf(version) !== channel ||
+    (channel === "stable" && isSemverPrereleaseVersion(version))
   ) {
     return yield* unreadable;
   }
@@ -215,116 +221,36 @@ export const resolveMirrorVersion = Effect.fn("cli.update.resolve_mirror")(funct
 });
 
 /**
- * Only a launcher that already points into this home's `runtime/versions` tree is touched; a
- * plain copy of the executable, or a launcher for some other install, is left alone. It is
- * recorded before it moves, so prune never meets a repointed launcher it does not know about.
+ * Repoints ALL managed launchers belonging to this home's `runtime/versions` tree to
+ * `targetEntryPath`, leaving upstream `t3`, plain copies, edited wrappers, and other homes alone.
+ * Returns the primary repointed launcher (if any) for display.
  */
 export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function* (input: {
   readonly launchedAs: string | undefined;
   readonly baseDir: string;
   readonly targetEntryPath: string;
 }) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const platform = yield* HostProcess.Platform;
-  if (input.launchedAs === undefined) return Option.none<string>();
-  const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
-  const ownsTarget = (candidate: string) => launcherOwnsVersionsDir(path, versionsDir, candidate);
-  const remember = (launcher: string) =>
-    recordPinnedRuntimeLauncher({ baseDir: input.baseDir, launcher }).pipe(
-      Effect.mapError(
-        () => new CliUpdateError({ reason: `Could not record the t3 launcher at ${launcher}.` }),
-      ),
-    );
-
-  if (platform === "win32") {
-    const shimPath = yield* findWindowsShim(input.launchedAs, versionsDir);
-    if (shimPath === undefined) return Option.none<string>();
-    const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    const quoted = Option.isSome(current) ? windowsShimTarget(current.value) : undefined;
-    if (quoted === undefined || !ownsTarget(quoted)) return Option.none<string>();
-    yield* remember(shimPath);
-    yield* fs
-      .writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`)
-      .pipe(
-        Effect.mapError(
-          () => new CliUpdateError({ reason: `Could not rewrite the t3 launcher at ${shimPath}.` }),
-        ),
-      );
-    return Option.some(shimPath);
-  }
-
-  const launcher = yield* findPosixLauncher({ launchedAs: input.launchedAs, versionsDir });
-  if (launcher === undefined) return Option.none<string>();
-  yield* remember(launcher);
-  yield* writePosixLauncher({
-    launcher,
-    executable: input.targetEntryPath,
-    exclusive: false,
+  const repointed = yield* repointOwnedLaunchers({
+    baseDir: input.baseDir,
+    targetEntryPath: input.targetEntryPath,
+    launchedAs: input.launchedAs,
   }).pipe(
     Effect.mapError(
       (cause) =>
-        new CliUpdateError({ reason: `Could not repoint the t3 launcher at ${launcher}.`, cause }),
+        new CliUpdateError({
+          reason: `Could not repoint the ${CLI_COMMAND_NAME} launcher.`,
+          cause,
+        }),
     ),
   );
-  return Option.some(launcher);
-});
-
-const WINDOWS_SHIM_NAMES = ["n1.cmd", "t3.cmd"] as const;
-
-const isWindowsShimName = (fileName: string): boolean => {
-  const lower = fileName.toLowerCase();
-  return WINDOWS_SHIM_NAMES.some((name) => name === lower);
-};
-
-/** Windows executables see their own path, so locate the installer shim by matching its target. */
-export const findWindowsShim = Effect.fn("cli.update.find_windows_shim")(function* (
-  executablePath: string,
-  versionsDir?: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const environment = yield* HostProcess.Environment;
-  const candidates = [
-    ...(environment["T3CODE_INSTALL_BIN_DIR"] ? [environment["T3CODE_INSTALL_BIN_DIR"]] : []),
-    ...(environment["PATH"] ?? environment["Path"] ?? "").split(";"),
-  ]
-    .filter((entry) => entry.trim().length > 0)
-    .flatMap((directory) =>
-      WINDOWS_SHIM_NAMES.map((name) => ({
-        shimPath: path.join(directory, name),
-        parseTarget: windowsShimTarget,
-      })),
-    );
-  if (versionsDir !== undefined) {
-    const recorded = yield* fs
-      .readFileString(path.join(path.dirname(versionsDir), "launchers"))
-      .pipe(Effect.orElseSucceed(() => ""));
-    for (const shimPath of recorded.split(/\r?\n/)) {
-      if (path.isAbsolute(shimPath) && isWindowsShimName(path.basename(shimPath))) {
-        candidates.push({ shimPath, parseTarget: generatedWindowsShimTarget });
-      }
-    }
-  }
-  for (const { shimPath, parseTarget } of candidates) {
-    const contents = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    if (Option.isNone(contents)) continue;
-    const target = parseTarget(contents.value);
-    if (
-      target !== undefined &&
-      path.resolve(target).toLowerCase() === path.resolve(executablePath).toLowerCase()
-    ) {
-      return shimPath;
-    }
-  }
-  return undefined;
+  return repointed[0] === undefined ? Option.none<string>() : Option.some(repointed[0]);
 });
 
 const updateFlags = {
   ...projectLocationFlags,
   channel: Flag.Literals("channel", CLI_RELEASE_CHANNELS).pipe(
     Flag.withDescription(
-      "Release channel to follow. Defaults to the channel this t3 was published on.",
+      `Release channel to follow. Defaults to the channel this ${CLI_COMMAND_NAME} was published on.`,
     ),
     Flag.optional,
   ),
@@ -359,7 +285,7 @@ export const updateCommand = Command.make("update", {
   version: versionArgument,
 }).pipe(
   Command.withDescription(
-    "Download a newer t3 and switch this machine to it, including the background service when one is installed.",
+    `Download a newer ${CLI_COMMAND_NAME} and switch this machine to it, including the background service when one is installed.`,
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -470,7 +396,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   }
   if (input.requestedVersion !== undefined && !isExactServiceVersion(input.requestedVersion)) {
     return yield* new CliUpdateError({
-      reason: `'${input.requestedVersion}' is not an exact t3 version.`,
+      reason: `'${input.requestedVersion}' is not an exact ${CLI_COMMAND_NAME} version.`,
     });
   }
   const retryCommand = buildAuthenticatedUpdateCommand({
@@ -494,10 +420,10 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (targetChannel === "preview" && currentChannel !== "preview") {
     yield* Console.log(
       [
-        `t3@${targetVersion} is a preview build.`,
+        `${CLI_COMMAND_NAME}@${targetVersion} is a preview build.`,
         "  Preview builds are cut by maintainers from unreleased branches to exercise the release",
         "  pipeline. They can be broken, receive no fixes, and are never offered as updates; you",
-        `  will have to switch back to ${currentChannel} yourself with \`t3 update --channel ${currentChannel} --allow-downgrade\`.`,
+        `  will have to switch back to ${currentChannel} yourself with \`${CLI_COMMAND_NAME} update --channel ${currentChannel} --allow-downgrade\`.`,
       ].join("\n"),
     );
     if (!(process.stdin.isTTY && process.stdout.isTTY)) {
@@ -523,7 +449,9 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     serverRuntimeStatePath: input.serverRuntimeStatePath,
     serviceInstalled,
   });
-  const serviceVersion = serviceInstalled ? status.installedVersion : undefined;
+  const serviceVersion = serviceInstalled
+    ? (status.activeVersion ?? status.installedVersion)
+    : undefined;
   const executableCurrent = targetVersion === currentVersion;
   const restartPending = status.problems?.includes("restart-pending") === true;
   const serviceCurrent =
@@ -538,14 +466,14 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (executableCurrent && serviceCurrent) {
     yield* Console.log(
       serviceVersion !== undefined
-        ? `t3 and its background service are already on ${targetVersion} (${targetChannel}).`
-        : `t3 is already on ${targetVersion} (${targetChannel}).`,
+        ? `${CLI_COMMAND_NAME} and its background service are already on ${targetVersion} (${targetChannel}).`
+        : `${CLI_COMMAND_NAME} is already on ${targetVersion} (${targetChannel}).`,
     );
     return;
   }
   if (!input.allowDowngrade && compareExactServiceVersions(targetVersion, newestInstalled) < 0) {
     return yield* new CliUpdateError({
-      reason: `t3@${targetVersion} is older than the installed ${newestInstalled}. Pass --allow-downgrade to install it anyway.`,
+      reason: `${CLI_COMMAND_NAME}@${targetVersion} is older than the installed ${newestInstalled}. Pass --allow-downgrade to install it anyway.`,
     });
   }
 
@@ -571,7 +499,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   let restartService = false;
   if (serviceInstalled && !serviceCurrent) {
     yield* Console.log(
-      "  A background service is installed for this T3 home. Restarting it interrupts anything running in it: agent turns, terminals, remote clients.",
+      "  A background service is installed for this N1 home. Restarting it interrupts anything running in it: agent turns, terminals, remote clients.",
     );
     if (input.assumeYes) {
       restartService = true;
@@ -584,7 +512,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
     } else {
       yield* Console.log(
-        "  Not a terminal, so the service keeps running its current version. Rerun with --yes to restart it now, or run `t3 service restart` later.",
+        `  Not a terminal, so the service keeps running its current version. Rerun with --yes to restart it now, or run \`${CLI_COMMAND_NAME} service restart\` later.`,
       );
     }
   }
@@ -623,7 +551,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
               error.step === STAGED_SERVICE_PREFLIGHT_STEP && error.exitCode !== undefined
                 ? new PinnedRuntimePreflightBlockedError({
                     version: targetVersion,
-                    reason: `t3@${targetVersion} could not confirm it supports this database (its check exited with code ${error.exitCode}), so t3 did not switch to it.`,
+                    reason: `${CLI_COMMAND_NAME}@${targetVersion} could not confirm it supports this database (its check exited with code ${error.exitCode}), so ${CLI_COMMAND_NAME} did not switch to it.`,
                   })
                 : error,
             ),
@@ -645,8 +573,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       (error) =>
         Effect.fail(
           new CliUpdateError({
-            reason:
-              "GitHub rejected the provided token while downloading t3. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
+            reason: `GitHub rejected the provided token while downloading ${CLI_COMMAND_NAME}. Check \`--github-token\` (or GH_TOKEN / GITHUB_TOKEN).`,
             cause: error,
           }),
         ),
@@ -655,20 +582,20 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       if (mirror !== undefined) {
         return Effect.fail(
           new CliUpdateError({
-            reason: `${mirror.organization}'s update mirror has no t3@${targetVersion} for this machine.`,
+            reason: `${mirror.organization}'s update mirror has no ${CLI_COMMAND_NAME}@${targetVersion} for this machine.`,
           }),
         );
       }
       if (githubToken === undefined) {
         return Effect.fail(
           new CliUpdateError({
-            reason: `No release archive was found for t3@${targetVersion}. If it's behind auth, run \`${retryCommand}\`.`,
+            reason: `No release archive was found for ${CLI_COMMAND_NAME}@${targetVersion}. If it's behind auth, run \`${retryCommand}\`.`,
           }),
         );
       }
       return Effect.fail(
         new CliUpdateError({
-          reason: `No release archive was found for @n1-code/cli@${targetVersion}. Make sure the release exists and your GitHub token has access to LyaQanYi/N1Code.`,
+          reason: `No release archive was found for ${CLI_NPM_PACKAGE_NAME}@${targetVersion}. Make sure the release exists and your GitHub token has access to LyaQanYi/N1Code.`,
         }),
       );
     }),
@@ -704,7 +631,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       Effect.mapError(
         (error) =>
           new CliUpdateError({
-            reason: `t3@${targetVersion} is installed but the background service could not be ${restartService ? "updated" : "pointed at it"}: ${error.message}`,
+            reason: `${CLI_COMMAND_NAME}@${targetVersion} is installed but the background service could not be ${restartService ? "updated" : "pointed at it"}: ${error.message}`,
           }),
       ),
     );
@@ -725,7 +652,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
 
   progress.success(`Installed N1 Code ${targetVersion}`);
   if (Option.isSome(repointed)) {
-    yield* Console.log("  Run t3 to get started.\n");
+    yield* Console.log(`  Run ${CLI_COMMAND_NAME} to get started.\n`);
   } else {
     // Command Prompt and PowerShell share no quoted form, so Windows keeps the bare path.
     const entry =
@@ -749,11 +676,11 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
           ? `the version before ${serviceVersion}`
           : serviceVersion;
     yield* Console.log(
-      `  Background service still running ${running}. Run \`t3 service restart\` when you are ready to switch it to ${targetVersion}.`,
+      `  Background service still running ${running}. Run \`${CLI_COMMAND_NAME} service restart\` when you are ready to switch it to ${targetVersion}.`,
     );
   } else if (status.installed && status.installedBaseDir === undefined) {
     yield* Console.log(
-      `  A background service definition was found, but its T3 home could not be determined, so it was left unchanged. Check ${status.unitPath}.`,
+      `  A background service definition was found, but its N1 home could not be determined, so it was left unchanged. Check ${status.unitPath}.`,
     );
   } else if (status.installed && !servesThisHome) {
     yield* Console.log(

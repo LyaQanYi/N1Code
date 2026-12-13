@@ -26,12 +26,13 @@ import {
   serviceTaskName,
   waitForServiceLauncherExit,
 } from "../serviceLauncher.ts";
+import { ensurePinnedRuntimeInstalled } from "./pinnedRuntime.ts";
 import {
-  ensurePinnedRuntimeInstalled,
   launcherOwnsVersionsDir,
   pinnedRuntimePaths,
   pinnedRuntimeVersionsDir,
-} from "./pinnedRuntime.ts";
+  resolvePinnedRuntimePaths,
+} from "./pinnedRuntimeLaunchers.ts";
 import { verifyPinnedRuntimeIdentity } from "./servicePreflight.ts";
 import {
   SERVICE_LAUNCHER_PROTOCOL,
@@ -42,6 +43,7 @@ import {
   decodeServiceUnit,
   disabledServiceTask,
   encodeServiceTask,
+  isExactServiceVersion,
   serviceTaskIsDisabled,
   serviceUnitBaseDirOf as bootServiceBaseDirOf,
   serviceUnitEnvironmentValueOf,
@@ -692,13 +694,13 @@ type BootServiceProblem = typeof BootServiceProblem.Type;
 export function formatBootServiceProblem(
   problem: BootServiceProblem,
   commands: { readonly install: string; readonly restart: string } = {
-    install: "t3 service install",
-    restart: "t3 service restart",
+    install: "n1 service install",
+    restart: "n1 service restart",
   },
 ): string {
   switch (problem) {
     case "user-manager-unavailable":
-      return "Cannot reach the systemd user manager. Run `systemctl --user status` in a login session for the service user. Install your distribution's systemd user-session support if it is missing; do not run T3 with sudo.";
+      return "Cannot reach the systemd user manager. Run `systemctl --user status` in a login session for the service user. Install your distribution's systemd user-session support if it is missing; do not run N1 Code with sudo.";
     case "linger-unavailable":
       return 'Cannot check whether this user can run services after logout. Run `loginctl show-user "$(id -un)" --property=Linger` and check that systemd-logind is available.';
     case "linger-disabled":
@@ -741,7 +743,7 @@ export class BootServiceDowngradeRefusedError extends Schema.TaggedError<BootSer
   },
 ) {
   override get message(): string {
-    return `Refusing to replace t3@${this.installedVersion} with older t3@${this.targetVersion}. Run the command again with --allow-downgrade to continue.`;
+    return `Refusing to replace n1@${this.installedVersion} with older n1@${this.targetVersion}. Run the command again with --allow-downgrade to continue.`;
   }
 }
 
@@ -756,7 +758,7 @@ export class BootServiceOtherBaseDirError extends Schema.TaggedError<BootService
   },
 ) {
   override get message(): string {
-    return `The N1 Code service on this machine serves ${this.installedBaseDir}, not ${this.baseDir}. Pass ${formatBootServiceBaseDirOption(this.installedBaseDir)} to manage it, or run \`t3 service uninstall ${formatBootServiceBaseDirOption(this.installedBaseDir)}\` first to move it; both data directories are kept.`;
+    return `The N1 Code service on this machine serves ${this.installedBaseDir}, not ${this.baseDir}. Pass ${formatBootServiceBaseDirOption(this.installedBaseDir)} to manage it, or run \`n1 service uninstall ${formatBootServiceBaseDirOption(this.installedBaseDir)}\` first to move it; both data directories are kept.`;
   }
 
   // A refusal the user fixes by rerunning, so the CLI prints the message, not a stack trace.
@@ -770,7 +772,7 @@ export class BootServiceBaseDirUnsupportedError extends Schema.TaggedError<BootS
   { baseDir: Schema.String },
 ) {
   override get message(): string {
-    return `systemd cannot run N1 Code from ${JSON.stringify(this.baseDir)}: the path contains a quote, backslash or control character. Choose another T3 home with --base-dir.`;
+    return `systemd cannot run N1 Code from ${JSON.stringify(this.baseDir)}: the path contains a quote, backslash or control character. Choose another N1 home with --base-dir.`;
   }
 
   override get [CliError.userMessage]() {
@@ -792,9 +794,12 @@ export interface BootServiceStatus {
   readonly supported: boolean;
   readonly installed: boolean;
   readonly current: boolean;
+  readonly cliVersion?: string;
+  readonly activeVersion?: string;
+  readonly pendingVersion?: string;
   readonly installedVersion?: string;
   readonly installedBaseDir?: string;
-  /** Set when the installed unit serves a different T3 home than this CLI. */
+  /** Set when the installed unit serves a different N1 home than this CLI. */
   readonly otherBaseDir?: string;
   readonly problems?: ReadonlyArray<BootServiceProblem>;
   readonly unitPath: string;
@@ -1159,10 +1164,16 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         );
       }),
     ).pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
-  const planForUnit = (unit: string): BootServicePlan => {
+  const planForUnit = (unit: string, entryPath = runtimePaths.entryPath): BootServicePlan => {
     const effectiveInstallBinDir =
       installBinDir || serviceUnitEnvironmentValueOf(unit, "T3CODE_INSTALL_BIN_DIR");
-    return effectiveInstallBinDir ? { ...plan, installBinDir: effectiveInstallBinDir } : plan;
+    const effectivePlan =
+      entryPath === plan.program[0]
+        ? plan
+        : { ...plan, program: [entryPath, "__service-launcher"] as const };
+    return effectiveInstallBinDir
+      ? { ...effectivePlan, installBinDir: effectiveInstallBinDir }
+      : effectivePlan;
   };
   const requireManager = Effect.suspend(() =>
     detectedManager === undefined
@@ -1416,7 +1427,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }
     }
 
-    yield* ensurePinnedRuntimeInstalled({
+    const installedRuntime = yield* ensurePinnedRuntimeInstalled({
       baseDir: input.baseDir,
       version: input.cliVersion,
       fs,
@@ -1462,7 +1473,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         `--property=StandardOutput=append:${logPath}`,
         `--property=StandardError=append:${logPath}`,
         `--setenv=${SERVICE_UNIT_ENV}=`,
-        runtimePaths.entryPath,
+        installedRuntime.entryPath,
         "service",
         "install",
         "--base-dir",
@@ -1473,7 +1484,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       const unit = yield* readUnit().pipe(
         Effect.mapError((cause) => new BootServiceInstallError({ cause })),
       );
-      return { ...planForUnit(unit), handedOff: true };
+      return { ...planForUnit(unit, installedRuntime.entryPath), handedOff: true };
     }
     // Task Scheduler restarts the task itself, so the files are written as for a deferred
     // restart while this launcher keeps running, then the restart is handed to the manager.
@@ -1529,7 +1540,10 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
             .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
           // Files can match the new version even when activation fails; keep that install retryable.
           yield* fs.writeFileString(restartPendingPath, `${input.cliVersion}\n`, { mode: 0o600 });
-          const plan = planForUnit(currentlyInstalled ? yield* readUnit() : "");
+          const plan = planForUnit(
+            currentlyInstalled ? yield* readUnit() : "",
+            installedRuntime.entryPath,
+          );
           yield* writeDurably(
             statePath,
             // @effect-diagnostics-next-line globalJsonInEffect:off - fixed launcher-owned document.
@@ -1600,6 +1614,20 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     const installedBaseDir = bootServiceBaseDirOf(unit.value);
     if (installedBaseDir === undefined || !(yield* isThisHome(installedBaseDir))) {
       return "skipped" as const;
+    }
+    // When a newer CLI runs `n1 service restart` (e.g. after `npm i -g @n1-code/cli`), promote the
+    // pinned service runtime and `activeVersion` instead of restarting the older runtime.
+    const stateText = yield* fs.readFileString(statePath).pipe(Effect.option);
+    if (Option.isSome(stateText)) {
+      const activeVersion = serviceStateActiveVersion(stateText.value);
+      if (
+        activeVersion !== undefined &&
+        compareExactServiceVersions(input.cliVersion, activeVersion) > 0 &&
+        !serviceStateHasPendingUpdate(stateText.value)
+      ) {
+        const upgraded = yield* install({ start: true });
+        return upgraded.handedOff === true ? ("queued" as const) : ("restarted" as const);
+      }
     }
     // Writes no state, and the launcher lets an update transition in flight
     // finish before the queued stop tears it down.
@@ -1691,21 +1719,53 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const status: BootService["Service"]["status"] = Effect.gen(function* () {
     const manager = detectedManager;
     if (manager === undefined) {
-      return { supported: false, installed: false, current: false, unitPath, logPath };
+      return {
+        supported: false,
+        installed: false,
+        current: false,
+        cliVersion: input.cliVersion,
+        unitPath,
+        logPath,
+      };
     }
     if (!(yield* fs.exists(unitPath))) {
-      return { supported: true, installed: false, current: false, unitPath, logPath };
+      return {
+        supported: true,
+        installed: false,
+        current: false,
+        cliVersion: input.cliVersion,
+        unitPath,
+        logPath,
+      };
     }
-    const [unit, runtimeEntryExists, runtimeSentinel, stateText] = yield* Effect.all([
+    const [unit, resolvedRuntime, stateText, restartPendingText] = yield* Effect.all([
       readUnit(),
-      fs.exists(runtimePaths.entryPath),
-      fs.readFileString(runtimePaths.sentinelPath).pipe(Effect.option),
+      resolvePinnedRuntimePaths({
+        fs,
+        path,
+        baseDir: input.baseDir,
+        version: input.cliVersion,
+        platform,
+      }),
       fs.readFileString(statePath).pipe(Effect.option),
+      fs.readFileString(restartPendingPath).pipe(Effect.option),
+    ]);
+    const [runtimeEntryExists, runtimeSentinel] = yield* Effect.all([
+      fs.exists(resolvedRuntime.entryPath),
+      fs.readFileString(resolvedRuntime.sentinelPath).pipe(Effect.option),
     ]);
     const state = Option.isSome(stateText) ? parseServiceState(stateText.value) : undefined;
     const installedVersion = Option.isSome(stateText)
       ? serviceStateActiveVersion(stateText.value)
       : undefined;
+    const restartPendingVersion = Option.isSome(restartPendingText)
+      ? (() => {
+          const trimmed = restartPendingText.value.trim();
+          return isExactServiceVersion(trimmed) ? trimmed : undefined;
+        })()
+      : undefined;
+    const pendingVersion =
+      state?.update?.status === "pending" ? state.update.targetVersion : restartPendingVersion;
     const installedBaseDir = bootServiceBaseDirOf(unit);
     const otherBaseDir = yield* otherBaseDirOf(unit);
     // Another spelling of this home is current; repairing it would flip the unit between spellings.
@@ -1723,18 +1783,23 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         : manager.kind === "schtasks"
           ? [...(yield* readSchtasksProblems(Option.some(unit)))]
           : [...(yield* readLaunchdProblems())];
-    if (yield* fs.exists(restartPendingPath)) problems.push("restart-pending");
+    if (Option.isSome(restartPendingText)) problems.push("restart-pending");
+    const effectivePlan = planForUnit(unit, resolvedRuntime.entryPath);
     return {
       supported: true,
       installed: true,
-      ...(installedVersion === undefined ? {} : { installedVersion }),
+      cliVersion: input.cliVersion,
+      ...(installedVersion === undefined
+        ? {}
+        : { installedVersion, activeVersion: installedVersion }),
+      ...(pendingVersion === undefined ? {} : { pendingVersion }),
       ...(installedBaseDir === undefined ? {} : { installedBaseDir }),
       ...(otherBaseDir === undefined ? {} : { otherBaseDir }),
       problems,
       current:
         problems.length === 0 &&
-        !(manager.kind === "systemd" && systemdUnsafeValue(planForUnit(unit))) &&
-        normalizeUnit(thisHomeUnit) === normalizeUnit(manager.render(planForUnit(unit))) &&
+        !(manager.kind === "systemd" && systemdUnsafeValue(effectivePlan)) &&
+        normalizeUnit(thisHomeUnit) === normalizeUnit(manager.render(effectivePlan)) &&
         runtimeEntryExists &&
         Option.isSome(runtimeSentinel) &&
         runtimeSentinel.value.trim() === input.cliVersion &&

@@ -123,7 +123,7 @@ import { firstLineTitle } from "./firstLineTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
-import { collectAndMergeWorktree } from "../git/WorktreeCollectMergeService.ts";
+import { collectAndMergeChildWorktree } from "../git/WorktreeMergeCoordination.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -4229,66 +4229,44 @@ const make = Effect.gen(function* () {
             "This thread runs in approval-required mode, and merging or cleaning up a worktree would change the parent checkout without an approval. Use the read-only diff_only strategy, or switch the thread to a broader runtime mode.",
           );
         }
-        const childShell = yield* threadManagement
-          .getThreadShell(input.childThreadId)
-          .pipe(
-            Effect.mapError((cause) =>
-              failure("orchestration_error", `Unable to load child thread: ${errorMessage(cause)}`),
-            ),
-          );
-        if (childShell === null || childShell.deletedAt !== null) {
-          return yield* failure(
-            "thread_not_found",
-            `Delegated child thread ${input.childThreadId} was not found.`,
-          );
-        }
-        if (
-          childShell.lineage.parentThreadId !== parent.thread.id &&
-          childShell.lineage.rootThreadId !== parent.thread.id
-        ) {
-          return yield* failure(
-            "invalid_request",
-            `Thread ${input.childThreadId} is not a delegated child of ${parent.thread.id}.`,
-          );
-        }
-        if (childShell.worktreePath === null) {
-          return yield* failure(
-            "invalid_request",
-            `Child thread ${input.childThreadId} does not have an isolated Git worktree.`,
-          );
-        }
-        if (
-          childShell.activeRunId !== null &&
-          (resolvedStrategy !== "diff_only" || input.cleanupWorktree === true)
-        ) {
-          return yield* failure(
-            "invalid_request",
-            `Child thread ${input.childThreadId} still has an active run (${childShell.activeRunId}). Wait for it to finish or interrupt it before merging or cleaning up its worktree.`,
-          );
-        }
-        const parentCwd = yield* parentWorkspaceCwd(parent);
-        if (parentCwd === undefined) {
-          return yield* failure(
-            "invalid_request",
-            `Parent thread ${parent.thread.id} has no resolvable workspace directory.`,
-          );
-        }
-        const result = yield* collectAndMergeWorktree({
-          parentCwd,
-          childWorktreePath: childShell.worktreePath,
-          childBranch: childShell.branch,
-          strategy: resolvedStrategy,
-          ...(input.commitMessage === undefined ? {} : { commitMessage: input.commitMessage }),
-          ...(input.cleanupWorktree === undefined
-            ? {}
-            : { cleanupWorktree: input.cleanupWorktree }),
-          ...(input.maxDiffBytes === undefined ? {} : { maxDiffBytes: input.maxDiffBytes }),
-        });
+        const { target, result } = yield* collectAndMergeChildWorktree(
+          {
+            childThreadId: input.childThreadId,
+            expectedParentThreadId: parent.thread.id,
+            knownParentThread: parent.thread,
+            strategy: resolvedStrategy,
+            ...(input.commitMessage === undefined ? {} : { commitMessage: input.commitMessage }),
+            ...(input.cleanupWorktree === undefined
+              ? {}
+              : { cleanupWorktree: input.cleanupWorktree }),
+            ...(input.maxDiffBytes === undefined ? {} : { maxDiffBytes: input.maxDiffBytes }),
+            ...(input.snapshotId === undefined ? {} : { snapshotId: input.snapshotId }),
+          },
+          { threadManagement, projectService: projects },
+        ).pipe(
+          Effect.mapError((error) => {
+            switch (error.code) {
+              case "child_not_found":
+                return failure("thread_not_found", error.detail);
+              case "child_lookup_failed":
+              case "child_runs_lookup_failed":
+              case "parent_lookup_failed":
+              case "project_lookup_failed":
+                return failure("orchestration_error", error.detail);
+              case "not_delegated_child":
+              case "child_missing_worktree":
+              case "child_runs_active":
+              case "parent_not_found":
+              case "parent_workspace_unresolvable":
+                return failure("invalid_request", error.detail);
+            }
+          }),
+        );
         // Mirrors the WS method: refresh parent (and remaining child) Git status after any mutating attempt.
-        if (resolvedStrategy !== "diff_only" || input.cleanupWorktree === true) {
-          yield* refreshGitStatus(parentCwd).pipe(Effect.ignore({ log: true }));
+        if (mutating) {
+          yield* refreshGitStatus(target.parentCwd).pipe(Effect.ignore({ log: true }));
           if (!result.worktreeCleaned) {
-            yield* refreshGitStatus(childShell.worktreePath).pipe(Effect.ignore({ log: true }));
+            yield* refreshGitStatus(target.childWorktreePath).pipe(Effect.ignore({ log: true }));
           }
         }
         return result;

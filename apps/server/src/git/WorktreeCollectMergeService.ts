@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Runs git directly with argv arrays and no shell.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -16,6 +17,7 @@ import * as Semaphore from "effect/Semaphore";
 const DEFAULT_MAX_DIFF_BYTES = 65_536;
 const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 const MAX_UNTRACKED_FILE_PREVIEW_BYTES = 32_768;
+const MAX_SNAPSHOT_HASH_FILE_BYTES = 1_048_576;
 const BINARY_SNIFF_BYTES = 8_192;
 const DEFAULT_GIT_TIMEOUT_MS = 60_000;
 const PROCESS_KILL_GRACE_MS = 500;
@@ -974,6 +976,305 @@ const runGitWithIsolatedIndexCopy = Effect.fn(
   );
 });
 
+export const readWorktreeHeadSha = Effect.fn("WorktreeCollectMergeService.readWorktreeHeadSha")(
+  function* (cwd: string, gitOptions?: RunGitOptions): Effect.fn.Return<string | null> {
+    const res = yield* runGit(
+      cwd,
+      ["--no-optional-locks", "rev-parse", "--verify", "HEAD^{commit}"],
+      gitOptions,
+    );
+    const sha = res.stdout.trim();
+    return res.exitCode === 0 && GIT_OID_PATTERN.test(sha) ? sha : null;
+  },
+);
+
+type WorktreeOwnershipResult =
+  | { readonly ok: true; readonly commonDir: string }
+  | {
+      readonly ok: false;
+      readonly errorCode: "SHARED_CHECKOUT" | "GIT_ERROR";
+      readonly message: string;
+    };
+
+const verifyWorktreeRepositoryOwnership = Effect.fn(
+  "WorktreeCollectMergeService.verifyWorktreeRepositoryOwnership",
+)(function* (
+  canonicalParent: string,
+  canonicalChild: string,
+  gitOptions?: RunGitOptions,
+): Effect.fn.Return<WorktreeOwnershipResult> {
+  const [parentInfoRes, childInfoRes, worktreeListRes] = yield* Effect.all([
+    runGit(
+      canonicalParent,
+      [
+        "--no-optional-locks",
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+        "--show-toplevel",
+      ],
+      gitOptions,
+    ),
+    runGit(
+      canonicalChild,
+      [
+        "--no-optional-locks",
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+        "--show-toplevel",
+      ],
+      gitOptions,
+    ),
+    runGit(canonicalParent, ["--no-optional-locks", "worktree", "list", "--porcelain"], gitOptions),
+  ]);
+
+  const parentLines = parentInfoRes.stdout.split(/\r?\n/u).filter((line) => line.length > 0);
+  if (parentInfoRes.exitCode !== 0 || parentLines.length < 2) {
+    return {
+      ok: false,
+      errorCode: "GIT_ERROR",
+      message: `Failed to verify parent Git repository metadata: ${(parentInfoRes.stderr || parentInfoRes.stdout).trim() || "git rev-parse failed"}`,
+    };
+  }
+  const childLines = childInfoRes.stdout.split(/\r?\n/u).filter((line) => line.length > 0);
+  if (childInfoRes.exitCode !== 0 || childLines.length < 2) {
+    return {
+      ok: false,
+      errorCode: "GIT_ERROR",
+      message: `Failed to verify child worktree Git repository metadata: ${(childInfoRes.stderr || childInfoRes.stdout).trim() || "git rev-parse failed"}`,
+    };
+  }
+  if (worktreeListRes.exitCode !== 0) {
+    return {
+      ok: false,
+      errorCode: "GIT_ERROR",
+      message: `Failed to inspect registered Git worktrees: ${(worktreeListRes.stderr || worktreeListRes.stdout).trim() || "git worktree list failed"}`,
+    };
+  }
+
+  const [parentCommonDir, parentTopLevel, childCommonDir, childTopLevel] = yield* Effect.promise(
+    () =>
+      Promise.all([
+        canonicalizePath(parentLines[0]!),
+        canonicalizePath(parentLines[1]!),
+        canonicalizePath(childLines[0]!),
+        canonicalizePath(childLines[1]!),
+      ]),
+  );
+
+  if (parentCommonDir !== childCommonDir) {
+    return {
+      ok: false,
+      errorCode: "GIT_ERROR",
+      message: `Child worktree "${canonicalChild}" does not share a Git repository with parent checkout "${canonicalParent}".`,
+    };
+  }
+  if (parentTopLevel === childTopLevel) {
+    return {
+      ok: false,
+      errorCode: "SHARED_CHECKOUT",
+      message:
+        "Child thread shares the parent checkout and has no separate worktree branch to merge.",
+    };
+  }
+  if (canonicalChild !== childTopLevel) {
+    return {
+      ok: false,
+      errorCode: "GIT_ERROR",
+      message: `Child worktree path "${canonicalChild}" is not a Git worktree root (expected "${childTopLevel}").`,
+    };
+  }
+
+  const rawWorktreePaths = worktreeListRes.stdout
+    .split(/\r?\n/u)
+    .filter((line) => line.startsWith("worktree "))
+    .map((line) => line.slice("worktree ".length));
+  const registeredWorktrees = new Set(
+    yield* Effect.promise(() => Promise.all(rawWorktreePaths.map((p) => canonicalizePath(p)))),
+  );
+  if (!registeredWorktrees.has(canonicalChild)) {
+    return {
+      ok: false,
+      errorCode: "GIT_ERROR",
+      message: `Child path "${canonicalChild}" is not a registered Git worktree of "${canonicalParent}".`,
+    };
+  }
+
+  return { ok: true, commonDir: parentCommonDir };
+});
+
+interface SymbolicBranchAndHead {
+  readonly symbolicRef: string | null;
+  readonly branchName: string | null;
+  readonly displayBranch: string;
+  readonly headSha: string;
+}
+
+type SymbolicBranchAndHeadResult =
+  | { readonly ok: true; readonly info: SymbolicBranchAndHead }
+  | { readonly ok: false; readonly detail: string };
+
+const readSymbolicBranchAndHead = Effect.fn(
+  "WorktreeCollectMergeService.readSymbolicBranchAndHead",
+)(function* (
+  cwd: string,
+  gitOptions?: RunGitOptions,
+): Effect.fn.Return<SymbolicBranchAndHeadResult> {
+  const [symRes, headRes] = yield* Effect.all([
+    runGit(cwd, ["--no-optional-locks", "symbolic-ref", "--quiet", "HEAD"], gitOptions),
+    runGit(cwd, ["--no-optional-locks", "rev-parse", "--verify", "HEAD^{commit}"], gitOptions),
+  ]);
+  if (symRes.exitCode !== 0 && symRes.exitCode !== 1) {
+    return {
+      ok: false,
+      detail: `Failed to read symbolic HEAD: ${(symRes.stderr || symRes.stdout).trim() || "git symbolic-ref failed"}`,
+    };
+  }
+  const headSha = headRes.stdout.trim();
+  if (headRes.exitCode !== 0 || !GIT_OID_PATTERN.test(headSha)) {
+    return {
+      ok: false,
+      detail: `Failed to resolve HEAD commit: ${(headRes.stderr || headRes.stdout).trim() || "git rev-parse HEAD failed"}`,
+    };
+  }
+  const symbolicRef = symRes.exitCode === 0 ? symRes.stdout.trim() || null : null;
+  const branchName =
+    symbolicRef !== null && symbolicRef.startsWith("refs/heads/")
+      ? symbolicRef.slice("refs/heads/".length)
+      : symbolicRef !== null
+        ? symbolicRef
+        : null;
+  return {
+    ok: true,
+    info: {
+      symbolicRef,
+      branchName,
+      displayBranch: branchName ?? "HEAD",
+      headSha,
+    },
+  };
+});
+
+async function hashUntrackedEntryForSnapshot(
+  canonicalChild: string,
+  relPath: string,
+): Promise<string> {
+  const fullPath = NodePath.resolve(canonicalChild, relPath);
+  if (!isPathStrictlyWithin(canonicalChild, fullPath)) {
+    return `${relPath}:outside`;
+  }
+  const entryName = NodePath.basename(fullPath);
+  if (entryName.length === 0 || entryName === "." || entryName === "..") {
+    return `${relPath}:invalid`;
+  }
+  const parentReal = await NodeFSP.realpath(NodePath.dirname(fullPath)).catch(() => null);
+  if (!parentReal || !isPathWithinOrEqual(canonicalChild, parentReal)) {
+    return `${relPath}:outside-parent`;
+  }
+  const safeEntryPath = NodePath.join(parentReal, entryName);
+  if (!isPathStrictlyWithin(canonicalChild, safeEntryPath)) {
+    return `${relPath}:outside-entry`;
+  }
+  const lstat = await NodeFSP.lstat(safeEntryPath).catch(() => null);
+  if (!lstat) {
+    return `${relPath}:missing`;
+  }
+  if (lstat.isSymbolicLink()) {
+    const linkTarget = await NodeFSP.readlink(safeEntryPath).catch(() => "");
+    return `${relPath}:symlink:${linkTarget}`;
+  }
+  if (!lstat.isFile()) {
+    return `${relPath}:mode:${lstat.mode}`;
+  }
+  const realFilePath = await NodeFSP.realpath(safeEntryPath).catch(() => null);
+  if (!realFilePath || !isPathStrictlyWithin(canonicalChild, realFilePath)) {
+    return `${relPath}:outside-real`;
+  }
+  const openFlags = NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW || 0);
+  const handle = await NodeFSP.open(realFilePath, openFlags).catch(() => null);
+  if (!handle) {
+    return `${relPath}:unreadable:${lstat.size}:${lstat.mtimeMs}`;
+  }
+  try {
+    const fstat = await handle.stat().catch(() => null);
+    if (!fstat || !fstat.isFile()) {
+      return `${relPath}:nonfile`;
+    }
+    const readLen = Math.min(fstat.size, MAX_SNAPSHOT_HASH_FILE_BYTES);
+    const buf = Buffer.alloc(readLen);
+    const { bytesRead } = await handle.read(buf, 0, readLen, 0);
+    const digest = NodeCrypto.createHash("sha256").update(buf.subarray(0, bytesRead)).digest("hex");
+    return fstat.size > MAX_SNAPSHOT_HASH_FILE_BYTES
+      ? `${relPath}:file:${fstat.size}:${fstat.mtimeMs}:${digest}`
+      : `${relPath}:file:${fstat.size}:${digest}`;
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
+const computeWorktreeSnapshotId = Effect.fn(
+  "WorktreeCollectMergeService.computeWorktreeSnapshotId",
+)(function* (input: {
+  readonly canonicalParent: string;
+  readonly parentSymbolicRef: string | null;
+  readonly parentHeadSha: string;
+  readonly canonicalChild: string;
+  readonly childSymbolicRef: string | null;
+  readonly childHeadSha: string;
+  readonly gitOptions?: RunGitOptions;
+}): Effect.fn.Return<string | null> {
+  const [childStatusRes, childDiffRes, untrackedRes] = yield* Effect.all([
+    runGit(input.canonicalChild, DEFENSIVE_STATUS_ARGS, input.gitOptions),
+    runGit(
+      input.canonicalChild,
+      ["--no-optional-locks", "-c", "core.quotepath=false", "diff", "HEAD"],
+      input.gitOptions,
+    ),
+    runGit(
+      input.canonicalChild,
+      [
+        "--no-optional-locks",
+        "-c",
+        "core.quotepath=false",
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "-z",
+      ],
+      input.gitOptions,
+    ),
+  ]);
+  if (childStatusRes.exitCode !== 0 || childDiffRes.exitCode !== 0 || untrackedRes.exitCode !== 0) {
+    return null;
+  }
+  const untrackedFiles = untrackedRes.stdout
+    .split("\0")
+    .filter((file) => file.length > 0)
+    .toSorted();
+  const untrackedFingerprints = yield* Effect.promise(() =>
+    Promise.all(
+      untrackedFiles.map((relPath) => hashUntrackedEntryForSnapshot(input.canonicalChild, relPath)),
+    ),
+  );
+  const hash = NodeCrypto.createHash("sha256");
+  hash.update("v1\0");
+  hash.update(
+    `${input.canonicalParent}\0${input.parentSymbolicRef ?? "(detached)"}\0${input.parentHeadSha}\0`,
+  );
+  hash.update(
+    `${input.canonicalChild}\0${input.childSymbolicRef ?? "(detached)"}\0${input.childHeadSha}\0`,
+  );
+  hash.update(childStatusRes.stdout);
+  hash.update("\0");
+  hash.update(childDiffRes.stdout);
+  for (const fp of untrackedFingerprints) {
+    hash.update("\0");
+    hash.update(fp);
+  }
+  return `snap_${hash.digest("hex").slice(0, 24)}`;
+});
+
 export interface CollectAndMergeWorktreeParams {
   readonly parentCwd: string;
   readonly childWorktreePath: string;
@@ -983,6 +1284,8 @@ export interface CollectAndMergeWorktreeParams {
   readonly cleanupWorktree?: boolean | undefined;
   readonly maxDiffBytes?: number | undefined;
   readonly gitTimeoutMs?: number | undefined;
+  readonly snapshotId?: string | undefined;
+  readonly pinnedChildHeadSha?: string | undefined;
 }
 
 export const collectAndMergeWorktree = Effect.fn(
@@ -1016,6 +1319,9 @@ export const collectAndMergeWorktree = Effect.fn(
       strategy: params.strategy,
       targetBranch: "",
       childBranch: params.childBranch ?? "",
+      targetHeadSha: null,
+      childHeadSha: null,
+      snapshotId: null,
       commitSha: null,
       changedFiles: [],
       insertions: 0,
@@ -1025,6 +1331,8 @@ export const collectAndMergeWorktree = Effect.fn(
       conflictFiles: [],
       abortedCleanly: true,
       worktreeCleaned: false,
+      branchDeleted: false,
+      branchDeleteError: null,
       errorCode: "SHARED_CHECKOUT" as const,
       message:
         "Child thread shares the parent checkout and has no separate worktree branch to merge.",
@@ -1042,6 +1350,9 @@ export const collectAndMergeWorktree = Effect.fn(
       strategy: params.strategy,
       targetBranch: "",
       childBranch: params.childBranch ?? "",
+      targetHeadSha: null,
+      childHeadSha: null,
+      snapshotId: null,
       commitSha: null,
       changedFiles: [],
       insertions: 0,
@@ -1051,50 +1362,65 @@ export const collectAndMergeWorktree = Effect.fn(
       conflictFiles: [],
       abortedCleanly: true,
       worktreeCleaned: false,
+      branchDeleted: false,
+      branchDeleteError: null,
       errorCode: "WORKTREE_MISSING" as const,
       message: `Child worktree path does not exist: ${canonicalChild}`,
     };
   }
 
-  const commonDirRes = yield* execGit(canonicalParent, [
-    "rev-parse",
-    "--path-format=absolute",
-    "--git-common-dir",
-  ]);
-  const repoLockKey =
-    commonDirRes.exitCode === 0 && commonDirRes.stdout.trim().length > 0
-      ? yield* Effect.promise(() => canonicalizePath(commonDirRes.stdout.trim()))
-      : canonicalParent;
+  const ownership = yield* verifyWorktreeRepositoryOwnership(
+    canonicalParent,
+    canonicalChild,
+    gitOptions,
+  );
+  if (!ownership.ok) {
+    return {
+      merged: false,
+      strategy: params.strategy,
+      targetBranch: "",
+      childBranch: params.childBranch ?? "",
+      targetHeadSha: null,
+      childHeadSha: null,
+      snapshotId: null,
+      commitSha: null,
+      changedFiles: [],
+      insertions: 0,
+      deletions: 0,
+      diff: "",
+      diffTruncated: false,
+      conflictFiles: [],
+      abortedCleanly: true,
+      worktreeCleaned: false,
+      branchDeleted: false,
+      branchDeleteError: null,
+      errorCode: ownership.errorCode,
+      message: ownership.message,
+    };
+  }
 
-  const lock = getRepoMergeLock(repoLockKey);
+  const lock = getRepoMergeLock(ownership.commonDir);
 
   return yield* lock.withPermits(1)(
     Effect.gen(function* () {
-      const targetBranchRes = yield* execGit(canonicalParent, [
-        "rev-parse",
-        "--abbrev-ref",
-        "HEAD",
+      const [parentRefResult, childRefResult] = yield* Effect.all([
+        readSymbolicBranchAndHead(canonicalParent, gitOptions),
+        readSymbolicBranchAndHead(canonicalChild, gitOptions),
       ]);
-      const targetBranch = targetBranchRes.exitCode === 0 ? targetBranchRes.stdout.trim() : "HEAD";
-
-      const detectedChildBranchRes = yield* execGit(canonicalChild, [
-        "rev-parse",
-        "--abbrev-ref",
-        "HEAD",
-      ]);
-      const detectedChildBranch =
-        detectedChildBranchRes.exitCode === 0 ? detectedChildBranchRes.stdout.trim() : "";
+      const targetBranch = parentRefResult.ok ? parentRefResult.info.displayBranch : "HEAD";
+      const targetHeadSha = parentRefResult.ok ? parentRefResult.info.headSha : null;
+      const parentSymbolicRef = parentRefResult.ok ? parentRefResult.info.symbolicRef : null;
       const requestedChildBranch = params.childBranch?.trim() ?? "";
-      const childBranch = requestedChildBranch || detectedChildBranch;
 
-      const childHeadRes = yield* execGit(canonicalChild, ["rev-parse", "HEAD"]);
-      const childHeadSha = childHeadRes.exitCode === 0 ? childHeadRes.stdout.trim() : "";
-      if (!childHeadSha) {
+      if (!childRefResult.ok) {
         return {
           merged: false,
           strategy: params.strategy,
           targetBranch,
-          childBranch,
+          childBranch: requestedChildBranch,
+          targetHeadSha,
+          childHeadSha: null,
+          snapshotId: null,
           commitSha: null,
           changedFiles: [],
           insertions: 0,
@@ -1104,23 +1430,27 @@ export const collectAndMergeWorktree = Effect.fn(
           conflictFiles: [],
           abortedCleanly: true,
           worktreeCleaned: false,
+          branchDeleted: false,
+          branchDeleteError: null,
           errorCode: "GIT_ERROR" as const,
-          message: `Failed to resolve child worktree HEAD: ${(childHeadRes.stderr || childHeadRes.stdout).trim() || "unknown git error"}`,
+          message: `Failed to resolve child worktree HEAD: ${childRefResult.detail}`,
         };
       }
 
+      const initialChildRef = childRefResult.info;
+      const childHeadSha = initialChildRef.headSha;
+      const initialChildBranch = initialChildRef.displayBranch;
+
       if (requestedChildBranch && requestedChildBranch !== "HEAD") {
-        const branchVerifyRes = yield* execGit(canonicalParent, [
-          "rev-parse",
-          "--verify",
-          `${requestedChildBranch}^{commit}`,
-        ]);
-        if (branchVerifyRes.exitCode !== 0 || branchVerifyRes.stdout.trim().length === 0) {
+        if (initialChildRef.branchName === null) {
           return {
             merged: false,
             strategy: params.strategy,
             targetBranch,
-            childBranch,
+            childBranch: initialChildBranch,
+            targetHeadSha,
+            childHeadSha,
+            snapshotId: null,
             commitSha: null,
             changedFiles: [],
             insertions: 0,
@@ -1130,16 +1460,21 @@ export const collectAndMergeWorktree = Effect.fn(
             conflictFiles: [],
             abortedCleanly: true,
             worktreeCleaned: false,
+            branchDeleted: false,
+            branchDeleteError: null,
             errorCode: "GIT_ERROR" as const,
-            message: `Child branch "${requestedChildBranch}" could not be resolved: ${(branchVerifyRes.stderr || branchVerifyRes.stdout).trim() || "missing ref"}`,
+            message: `Child worktree is on detached HEAD (${childHeadSha.slice(0, 8)}), not requested branch "${requestedChildBranch}".`,
           };
         }
-        if (branchVerifyRes.stdout.trim() !== childHeadSha) {
+        if (initialChildRef.branchName !== requestedChildBranch) {
           return {
             merged: false,
             strategy: params.strategy,
             targetBranch,
-            childBranch,
+            childBranch: initialChildBranch,
+            targetHeadSha,
+            childHeadSha,
+            snapshotId: null,
             commitSha: null,
             changedFiles: [],
             insertions: 0,
@@ -1149,13 +1484,43 @@ export const collectAndMergeWorktree = Effect.fn(
             conflictFiles: [],
             abortedCleanly: true,
             worktreeCleaned: false,
+            branchDeleted: false,
+            branchDeleteError: null,
             errorCode: "GIT_ERROR" as const,
-            message: `Child branch "${requestedChildBranch}" (${branchVerifyRes.stdout.trim().slice(0, 8)}) does not match child worktree HEAD (${childHeadSha.slice(0, 8)}).`,
+            message: `Child worktree is checked out on branch "${initialChildRef.branchName}", not requested branch "${requestedChildBranch}".`,
+          };
+        }
+        const branchVerifyRes = yield* execGit(canonicalParent, [
+          "--no-optional-locks",
+          "rev-parse",
+          "--verify",
+          `refs/heads/${requestedChildBranch}^{commit}`,
+        ]);
+        if (branchVerifyRes.exitCode !== 0 || branchVerifyRes.stdout.trim() !== childHeadSha) {
+          return {
+            merged: false,
+            strategy: params.strategy,
+            targetBranch,
+            childBranch: initialChildBranch,
+            targetHeadSha,
+            childHeadSha,
+            snapshotId: null,
+            commitSha: null,
+            changedFiles: [],
+            insertions: 0,
+            deletions: 0,
+            diff: "",
+            diffTruncated: false,
+            conflictFiles: [],
+            abortedCleanly: true,
+            worktreeCleaned: false,
+            branchDeleted: false,
+            branchDeleteError: null,
+            errorCode: "GIT_ERROR" as const,
+            message: `Child branch "${requestedChildBranch}" does not match child worktree HEAD (${childHeadSha.slice(0, 8)}).`,
           };
         }
       }
-
-      const childRef = childBranch && childBranch !== "HEAD" ? childBranch : childHeadSha;
 
       const readDiffSummary = Effect.fn("WorktreeCollectMergeService.readDiffSummary")(function* (
         baseRef: string,
@@ -1281,23 +1646,87 @@ export const collectAndMergeWorktree = Effect.fn(
         };
       });
 
+      const currentSnapshotId =
+        targetHeadSha === null
+          ? null
+          : yield* computeWorktreeSnapshotId({
+              canonicalParent,
+              parentSymbolicRef,
+              parentHeadSha: targetHeadSha,
+              canonicalChild,
+              childSymbolicRef: initialChildRef.symbolicRef,
+              childHeadSha,
+              gitOptions,
+            });
+
       if (params.strategy === "diff_only") {
-        const summary = yield* readDiffSummary("HEAD", childRef, true);
+        const summary = yield* readDiffSummary(targetHeadSha ?? "HEAD", childHeadSha, true);
+        const childLabel =
+          initialChildRef.branchName ?? `detached HEAD (${childHeadSha.slice(0, 8)})`;
         return {
           merged: false,
           strategy: "diff_only" as const,
           targetBranch,
-          childBranch,
+          childBranch: initialChildBranch,
+          targetHeadSha,
+          childHeadSha,
+          snapshotId: currentSnapshotId,
           commitSha: null,
           ...summary,
           conflictFiles: [],
           abortedCleanly: true,
           worktreeCleaned: false,
+          branchDeleted: false,
+          branchDeleteError: null,
           errorCode: null,
           message:
             summary.changedFiles.length === 0
-              ? `No changes between ${targetBranch} and ${childBranch || childRef}.`
-              : `Collected diff for ${summary.changedFiles.length} file(s) from ${childBranch || childRef}.`,
+              ? `No changes between ${targetBranch} and ${childLabel}.`
+              : `Collected diff for ${summary.changedFiles.length} file(s) from ${childLabel}.`,
+        };
+      }
+
+      if (params.pinnedChildHeadSha && params.pinnedChildHeadSha !== childHeadSha) {
+        const summary = yield* readDiffSummary(targetHeadSha ?? "HEAD", childHeadSha, true);
+        return {
+          merged: false,
+          strategy: params.strategy,
+          targetBranch,
+          childBranch: initialChildBranch,
+          targetHeadSha,
+          childHeadSha,
+          snapshotId: currentSnapshotId,
+          commitSha: null,
+          ...summary,
+          conflictFiles: [],
+          abortedCleanly: true,
+          worktreeCleaned: false,
+          branchDeleted: false,
+          branchDeleteError: null,
+          errorCode: "GIT_ERROR" as const,
+          message: `Child worktree HEAD moved concurrently from ${params.pinnedChildHeadSha.slice(0, 8)} to ${childHeadSha.slice(0, 8)} after eligibility check. Retry once child work settles.`,
+        };
+      }
+
+      if (params.snapshotId && params.snapshotId !== currentSnapshotId) {
+        const freshSummary = yield* readDiffSummary(targetHeadSha ?? "HEAD", childHeadSha, true);
+        return {
+          merged: false,
+          strategy: params.strategy,
+          targetBranch,
+          childBranch: initialChildBranch,
+          targetHeadSha,
+          childHeadSha,
+          snapshotId: currentSnapshotId,
+          commitSha: null,
+          ...freshSummary,
+          conflictFiles: [],
+          abortedCleanly: true,
+          worktreeCleaned: false,
+          branchDeleted: false,
+          branchDeleteError: null,
+          errorCode: "SNAPSHOT_STALE" as const,
+          message: `Merge preview is stale because ${targetBranch} or ${initialChildBranch} changed since inspection. Review the updated diff and confirm again.`,
         };
       }
 
@@ -1308,7 +1737,10 @@ export const collectAndMergeWorktree = Effect.fn(
           merged: false,
           strategy: params.strategy,
           targetBranch,
-          childBranch,
+          childBranch: initialChildBranch,
+          targetHeadSha,
+          childHeadSha,
+          snapshotId: currentSnapshotId,
           commitSha: null,
           changedFiles: [],
           insertions: 0,
@@ -1318,23 +1750,30 @@ export const collectAndMergeWorktree = Effect.fn(
           conflictFiles: [],
           abortedCleanly: true,
           worktreeCleaned: false,
+          branchDeleted: false,
+          branchDeleteError: null,
           errorCode: "GIT_ERROR" as const,
           message: initialParent.detail,
         };
       }
       const parentBaseline = initialParent.snapshot;
       if (parentBaseline.activeOps.length > 0) {
-        const summary = yield* readDiffSummary(parentBaseline.headSha, childRef, true);
+        const summary = yield* readDiffSummary(parentBaseline.headSha, childHeadSha, true);
         return {
           merged: false,
           strategy: params.strategy,
           targetBranch,
-          childBranch,
+          childBranch: initialChildBranch,
+          targetHeadSha: parentBaseline.headSha,
+          childHeadSha,
+          snapshotId: currentSnapshotId,
           commitSha: null,
           ...summary,
           conflictFiles: [],
           abortedCleanly: true,
           worktreeCleaned: false,
+          branchDeleted: false,
+          branchDeleteError: null,
           errorCode: "DIRTY_WORKING_TREE" as const,
           message: `Refused to merge into "${targetBranch}": parent repository has an in-progress git operation (${parentBaseline.activeOps.join(", ")}). Finish or abort it first.`,
         };
@@ -1344,30 +1783,38 @@ export const collectAndMergeWorktree = Effect.fn(
         parentBaseline.cachedDiffOutput.length > 0 ||
         parentBaseline.unmergedOutput.length > 0
       ) {
-        const summary = yield* readDiffSummary(parentBaseline.headSha, childRef, true);
+        const summary = yield* readDiffSummary(parentBaseline.headSha, childHeadSha, true);
         return {
           merged: false,
           strategy: params.strategy,
           targetBranch,
-          childBranch,
+          childBranch: initialChildBranch,
+          targetHeadSha: parentBaseline.headSha,
+          childHeadSha,
+          snapshotId: currentSnapshotId,
           commitSha: null,
           ...summary,
           conflictFiles: [],
           abortedCleanly: true,
           worktreeCleaned: false,
+          branchDeleted: false,
+          branchDeleteError: null,
           errorCode: "DIRTY_WORKING_TREE" as const,
           message: `Refused to merge into "${targetBranch}": parent working tree has uncommitted changes. Commit or stash them first.`,
         };
       }
 
-      // Step 2: Auto-commit any uncommitted edits inside the child worktree onto its branch.
+      // Step 2: Auto-commit any uncommitted edits inside the child worktree onto its current HEAD.
       const childStatus = yield* execGit(canonicalChild, DEFENSIVE_STATUS_ARGS);
       if (childStatus.exitCode !== 0) {
         return {
           merged: false,
           strategy: params.strategy,
           targetBranch,
-          childBranch,
+          childBranch: initialChildBranch,
+          targetHeadSha: parentBaseline.headSha,
+          childHeadSha,
+          snapshotId: currentSnapshotId,
           commitSha: null,
           changedFiles: [],
           insertions: 0,
@@ -1377,6 +1824,8 @@ export const collectAndMergeWorktree = Effect.fn(
           conflictFiles: [],
           abortedCleanly: true,
           worktreeCleaned: false,
+          branchDeleted: false,
+          branchDeleteError: null,
           errorCode: "GIT_ERROR" as const,
           message: `Failed to inspect child worktree status: ${(childStatus.stderr || childStatus.stdout).trim() || "git status failed"}`,
         };
@@ -1388,7 +1837,10 @@ export const collectAndMergeWorktree = Effect.fn(
             merged: false,
             strategy: params.strategy,
             targetBranch,
-            childBranch,
+            childBranch: initialChildBranch,
+            targetHeadSha: parentBaseline.headSha,
+            childHeadSha,
+            snapshotId: currentSnapshotId,
             commitSha: null,
             changedFiles: [],
             insertions: 0,
@@ -1398,13 +1850,15 @@ export const collectAndMergeWorktree = Effect.fn(
             conflictFiles: [],
             abortedCleanly: true,
             worktreeCleaned: false,
+            branchDeleted: false,
+            branchDeleteError: null,
             errorCode: "GIT_ERROR" as const,
             message: `Failed to stage child worktree changes: ${addRes.stderr.trim()}`,
           };
         }
         const autoCommitMsg =
           params.commitMessage?.trim() ||
-          `chore(worktree): snapshot changes from ${childBranch || "worker"}`;
+          `chore(worktree): snapshot changes from ${initialChildRef.branchName ?? "detached-head"}`;
         const commitArgs = yield* gitCommitArgsWithFallbackIdentity(
           canonicalChild,
           autoCommitMsg,
@@ -1419,7 +1873,10 @@ export const collectAndMergeWorktree = Effect.fn(
             merged: false,
             strategy: params.strategy,
             targetBranch,
-            childBranch,
+            childBranch: initialChildBranch,
+            targetHeadSha: parentBaseline.headSha,
+            childHeadSha,
+            snapshotId: currentSnapshotId,
             commitSha: null,
             changedFiles: [],
             insertions: 0,
@@ -1429,26 +1886,27 @@ export const collectAndMergeWorktree = Effect.fn(
             conflictFiles: [],
             abortedCleanly: true,
             worktreeCleaned: false,
+            branchDeleted: false,
+            branchDeleteError: null,
             errorCode: "GIT_ERROR" as const,
             message: `Failed to commit child worktree changes: ${(commitRes.stderr || commitRes.stdout).trim()}`,
           };
         }
       }
 
-      const updatedChildHeadRes = yield* execGit(canonicalChild, [
-        "--no-optional-locks",
-        "rev-parse",
-        "--verify",
-        "HEAD^{commit}",
-      ]);
-      const expectedChildHeadSha =
-        updatedChildHeadRes.exitCode === 0 ? updatedChildHeadRes.stdout.trim() : "";
-      if (!GIT_OID_PATTERN.test(expectedChildHeadSha)) {
+      const postSnapshotChildRefResult = yield* readSymbolicBranchAndHead(
+        canonicalChild,
+        gitOptions,
+      );
+      if (!postSnapshotChildRefResult.ok) {
         return {
           merged: false,
           strategy: params.strategy,
           targetBranch,
-          childBranch,
+          childBranch: initialChildBranch,
+          targetHeadSha: parentBaseline.headSha,
+          childHeadSha,
+          snapshotId: currentSnapshotId,
           commitSha: null,
           changedFiles: [],
           insertions: 0,
@@ -1458,10 +1916,16 @@ export const collectAndMergeWorktree = Effect.fn(
           conflictFiles: [],
           abortedCleanly: true,
           worktreeCleaned: false,
+          branchDeleted: false,
+          branchDeleteError: null,
           errorCode: "GIT_ERROR" as const,
-          message: `Failed to verify child worktree HEAD before merge: ${(updatedChildHeadRes.stderr || updatedChildHeadRes.stdout).trim() || "unknown git error"}`,
+          message: `Failed to verify child worktree HEAD before merge: ${postSnapshotChildRefResult.detail}`,
         };
       }
+      const postSnapshotChildRef = postSnapshotChildRefResult.info;
+      const expectedChildHeadSha = postSnapshotChildRef.headSha;
+      const childBranch = postSnapshotChildRef.displayBranch;
+      const postSnapshotChildBranch = postSnapshotChildRef.branchName;
 
       // Confirm child has no remaining uncollected files after snapshot (e.g., late hook writes).
       const postSnapshotChildStatus = yield* execGit(canonicalChild, DEFENSIVE_STATUS_ARGS);
@@ -1471,6 +1935,9 @@ export const collectAndMergeWorktree = Effect.fn(
           strategy: params.strategy,
           targetBranch,
           childBranch,
+          targetHeadSha: parentBaseline.headSha,
+          childHeadSha: expectedChildHeadSha,
+          snapshotId: currentSnapshotId,
           commitSha: null,
           changedFiles: [],
           insertions: 0,
@@ -1480,6 +1947,8 @@ export const collectAndMergeWorktree = Effect.fn(
           conflictFiles: [],
           abortedCleanly: true,
           worktreeCleaned: false,
+          branchDeleted: false,
+          branchDeleteError: null,
           errorCode: "GIT_ERROR" as const,
           message: `Failed to verify child worktree cleanliness after snapshot: ${(postSnapshotChildStatus.stderr || postSnapshotChildStatus.stdout).trim() || "git status failed"}`,
         };
@@ -1496,19 +1965,25 @@ export const collectAndMergeWorktree = Effect.fn(
           strategy: params.strategy,
           targetBranch,
           childBranch,
+          targetHeadSha: parentBaseline.headSha,
+          childHeadSha: expectedChildHeadSha,
+          snapshotId: currentSnapshotId,
           commitSha: null,
           ...dirtySummary,
           conflictFiles: [],
           abortedCleanly: true,
           worktreeCleaned: false,
+          branchDeleted: false,
+          branchDeleteError: null,
           errorCode: "DIRTY_WORKING_TREE" as const,
           message: `Refused to proceed: child worktree still has uncollected changes after snapshot (${uncollectedPaths.slice(0, 5).join(", ") || "untracked or modified files"}). Worktree was preserved.`,
         };
       }
 
-      const effectiveChildRef =
-        childBranch && childBranch !== "HEAD" ? childBranch : expectedChildHeadSha;
-      const summary = yield* readDiffSummary(parentBaseline.headSha, expectedChildHeadSha, false);
+      // Always force the exact post-snapshot commit SHA through diff, rev-list, and merge/squash.
+      const effectiveChildRef = expectedChildHeadSha;
+      const childDisplayLabel = postSnapshotChildBranch ?? expectedChildHeadSha.slice(0, 8);
+      const summary = yield* readDiffSummary(parentBaseline.headSha, effectiveChildRef, false);
 
       // Guard 2: Re-verify the full parent baseline after child snapshot and before any parent mutation.
       const preMutationParentCheck = yield* verifyParentBaseline(
@@ -1522,11 +1997,16 @@ export const collectAndMergeWorktree = Effect.fn(
           strategy: params.strategy,
           targetBranch,
           childBranch,
+          targetHeadSha: parentBaseline.headSha,
+          childHeadSha: expectedChildHeadSha,
+          snapshotId: currentSnapshotId,
           commitSha: null,
           ...summary,
           conflictFiles: [],
           abortedCleanly: true,
           worktreeCleaned: false,
+          branchDeleted: false,
+          branchDeleteError: null,
           errorCode: preMutationParentCheck.errorCode,
           message: preMutationParentCheck.message,
         };
@@ -1535,11 +2015,19 @@ export const collectAndMergeWorktree = Effect.fn(
       type CleanupFailureReason = "status_failed" | "dirty" | "head_moved" | "remove_failed" | null;
       const cleanupAfterSuccess = (): Effect.Effect<{
         readonly cleaned: boolean;
+        readonly branchDeleted: boolean;
+        readonly branchDeleteError: string | null;
         readonly reason: CleanupFailureReason;
         readonly note: string | null;
       }> => {
         if (params.cleanupWorktree !== true) {
-          return Effect.succeed({ cleaned: false, reason: null, note: null });
+          return Effect.succeed({
+            cleaned: false,
+            branchDeleted: false,
+            branchDeleteError: null,
+            reason: null,
+            note: null,
+          });
         }
         return Effect.gen(function* () {
           // Re-verify child worktree did not receive new files or commits after snapshot/merge.
@@ -1547,6 +2035,8 @@ export const collectAndMergeWorktree = Effect.fn(
           if (postChildStatus.exitCode !== 0) {
             return {
               cleaned: false,
+              branchDeleted: false,
+              branchDeleteError: null,
               reason: "status_failed" as const,
               note: "Worktree was preserved because child worktree status could not be verified before cleanup.",
             };
@@ -1554,6 +2044,8 @@ export const collectAndMergeWorktree = Effect.fn(
           if (postChildStatus.stdout.length > 0) {
             return {
               cleaned: false,
+              branchDeleted: false,
+              branchDeleteError: null,
               reason: "dirty" as const,
               note: "Worktree was preserved because new uncommitted changes appeared in the child worktree after snapshot.",
             };
@@ -1570,6 +2062,8 @@ export const collectAndMergeWorktree = Effect.fn(
           ) {
             return {
               cleaned: false,
+              branchDeleted: false,
+              branchDeleteError: null,
               reason: "head_moved" as const,
               note: "Worktree was preserved because new commits appeared in the child worktree after snapshot.",
             };
@@ -1585,14 +2079,67 @@ export const collectAndMergeWorktree = Effect.fn(
           if (removeRes.exitCode !== 0) {
             return {
               cleaned: false,
+              branchDeleted: false,
+              branchDeleteError: null,
               reason: "remove_failed" as const,
               note: `Worktree was preserved because safe removal failed: ${(removeRes.stderr || removeRes.stdout).trim() || "git worktree remove failed"}.`,
             };
           }
-          if (childBranch && childBranch !== "HEAD" && childBranch !== targetBranch) {
-            yield* execGit(canonicalParent, ["branch", "-D", childBranch]);
+          if (postSnapshotChildBranch !== null && postSnapshotChildBranch !== targetBranch) {
+            // Confirm the branch still points at the exact merged commit before deleting it.
+            const branchTipRes = yield* execGit(canonicalParent, [
+              "--no-optional-locks",
+              "rev-parse",
+              "--verify",
+              `refs/heads/${postSnapshotChildBranch}^{commit}`,
+            ]);
+            const branchTipSha = branchTipRes.exitCode === 0 ? branchTipRes.stdout.trim() : "";
+            if (branchTipRes.exitCode !== 0 || branchTipSha !== expectedChildHeadSha) {
+              const branchDeleteError =
+                branchTipRes.exitCode !== 0
+                  ? `Branch "${postSnapshotChildBranch}" could not be verified before deletion: ${(branchTipRes.stderr || branchTipRes.stdout).trim() || "missing ref"}`
+                  : `Branch "${postSnapshotChildBranch}" was preserved because it points to ${branchTipSha.slice(0, 8)} instead of merged commit ${expectedChildHeadSha.slice(0, 8)}`;
+              return {
+                cleaned: true,
+                branchDeleted: false,
+                branchDeleteError,
+                reason: null,
+                note: `Worktree was removed, but ${branchDeleteError}.`,
+              };
+            }
+            const branchDelRes = yield* execGit(canonicalParent, [
+              "branch",
+              "-D",
+              postSnapshotChildBranch,
+            ]);
+            if (branchDelRes.exitCode !== 0) {
+              const detail =
+                (branchDelRes.stderr || branchDelRes.stdout).trim() ||
+                `git branch -D exited with code ${branchDelRes.exitCode}`;
+              const branchDeleteError = `Failed to delete branch "${postSnapshotChildBranch}": ${detail}`;
+              return {
+                cleaned: true,
+                branchDeleted: false,
+                branchDeleteError,
+                reason: null,
+                note: `Worktree was removed, but ${branchDeleteError}.`,
+              };
+            }
+            return {
+              cleaned: true,
+              branchDeleted: true,
+              branchDeleteError: null,
+              reason: null,
+              note: null,
+            };
           }
-          return { cleaned: true, reason: null, note: null };
+          return {
+            cleaned: true,
+            branchDeleted: false,
+            branchDeleteError: null,
+            reason: null,
+            note: null,
+          };
         });
       };
 
@@ -1600,7 +2147,7 @@ export const collectAndMergeWorktree = Effect.fn(
         "--no-optional-locks",
         "rev-list",
         "--count",
-        `${parentBaseline.headSha}..${expectedChildHeadSha}`,
+        `${parentBaseline.headSha}..${effectiveChildRef}`,
       ]);
       const aheadRaw = aheadRes.stdout.trim();
       const aheadCount = aheadRaw.length > 0 ? Number(aheadRaw) : Number.NaN;
@@ -1610,13 +2157,18 @@ export const collectAndMergeWorktree = Effect.fn(
           strategy: params.strategy,
           targetBranch,
           childBranch,
+          targetHeadSha: parentBaseline.headSha,
+          childHeadSha: expectedChildHeadSha,
+          snapshotId: currentSnapshotId,
           commitSha: null,
           ...summary,
           conflictFiles: [],
           abortedCleanly: true,
           worktreeCleaned: false,
+          branchDeleted: false,
+          branchDeleteError: null,
           errorCode: "GIT_ERROR" as const,
-          message: `Failed to inspect commits ahead of ${targetBranch} for ${childBranch || effectiveChildRef}: ${(aheadRes.stderr || aheadRes.stdout).trim() || `git rev-list exited with code ${aheadRes.exitCode}`}`,
+          message: `Failed to inspect commits ahead of ${targetBranch} for ${childDisplayLabel}: ${(aheadRes.stderr || aheadRes.stdout).trim() || `git rev-list exited with code ${aheadRes.exitCode}`}`,
         };
       }
       if (aheadCount === 0) {
@@ -1636,11 +2188,16 @@ export const collectAndMergeWorktree = Effect.fn(
             strategy: params.strategy,
             targetBranch,
             childBranch,
+            targetHeadSha: parentBaseline.headSha,
+            childHeadSha: expectedChildHeadSha,
+            snapshotId: currentSnapshotId,
             commitSha: null,
             ...summary,
             conflictFiles: [],
             abortedCleanly: true,
             worktreeCleaned: false,
+            branchDeleted: false,
+            branchDeleteError: null,
             errorCode: "GIT_ERROR" as const,
             message:
               "Refused to treat child worktree as cleanly merged: failed to verify child worktree cleanliness.",
@@ -1652,11 +2209,16 @@ export const collectAndMergeWorktree = Effect.fn(
             strategy: params.strategy,
             targetBranch,
             childBranch,
+            targetHeadSha: parentBaseline.headSha,
+            childHeadSha: expectedChildHeadSha,
+            snapshotId: currentSnapshotId,
             commitSha: null,
             ...summary,
             conflictFiles: [],
             abortedCleanly: true,
             worktreeCleaned: false,
+            branchDeleted: false,
+            branchDeleteError: null,
             errorCode: "DIRTY_WORKING_TREE" as const,
             message:
               "Refused to clean up or report lossless merge: uncollected changes appeared in the child worktree after snapshot. Worktree was preserved.",
@@ -1673,11 +2235,16 @@ export const collectAndMergeWorktree = Effect.fn(
             strategy: params.strategy,
             targetBranch,
             childBranch,
+            targetHeadSha: parentBaseline.headSha,
+            childHeadSha: expectedChildHeadSha,
+            snapshotId: currentSnapshotId,
             commitSha: null,
             ...summary,
             conflictFiles: [],
             abortedCleanly: true,
             worktreeCleaned: false,
+            branchDeleted: false,
+            branchDeleteError: null,
             errorCode:
               cleanup.reason === "status_failed"
                 ? ("GIT_ERROR" as const)
@@ -1687,17 +2254,22 @@ export const collectAndMergeWorktree = Effect.fn(
               "Worktree was preserved because child worktree state could not be verified clean.",
           };
         }
-        const baseMessage = `Branch ${childBranch || effectiveChildRef} has no new commits ahead of ${targetBranch}.`;
+        const baseMessage = `Branch ${childDisplayLabel} has no new commits ahead of ${targetBranch}.`;
         return {
           merged: true,
           strategy: params.strategy,
           targetBranch,
           childBranch,
+          targetHeadSha: parentBaseline.headSha,
+          childHeadSha: expectedChildHeadSha,
+          snapshotId: currentSnapshotId,
           commitSha: parentBaseline.headSha,
           ...summary,
           conflictFiles: [],
           abortedCleanly: true,
           worktreeCleaned: cleanup.cleaned,
+          branchDeleted: cleanup.branchDeleted,
+          branchDeleteError: cleanup.branchDeleteError,
           errorCode: null,
           message: cleanup.note ? `${baseMessage} ${cleanup.note}` : baseMessage,
         };
@@ -1706,8 +2278,8 @@ export const collectAndMergeWorktree = Effect.fn(
       const mergeMessage =
         params.commitMessage?.trim() ||
         (params.strategy === "squash"
-          ? `squash: integrate ${childBranch || "worker worktree"} into ${targetBranch}`
-          : `merge: integrate ${childBranch || "worker worktree"} into ${targetBranch}`);
+          ? `squash: integrate ${childDisplayLabel} into ${targetBranch}`
+          : `merge: integrate ${childDisplayLabel} into ${targetBranch}`);
 
       const rollbackStatusSuffix = (clean: boolean, label: string) =>
         clean
@@ -1715,10 +2287,18 @@ export const collectAndMergeWorktree = Effect.fn(
           : `Automatic rollback was skipped or could not be verified clean; parent working tree and index were preserved intact for manual inspection.`;
 
       // Compute 3-way merge tree purely in Git's object DB so conflicts never dirty parent.
+      const postSnapshotFailureMeta = {
+        targetHeadSha: parentBaseline.headSha,
+        childHeadSha: expectedChildHeadSha,
+        snapshotId: currentSnapshotId,
+        branchDeleted: false,
+        branchDeleteError: null,
+      } as const;
+
       const mergeTree = yield* computeMergeTree(
         canonicalParent,
         parentBaseline.headSha,
-        expectedChildHeadSha,
+        effectiveChildRef,
         gitOptions,
       );
       if (mergeTree.kind === "conflict") {
@@ -1728,6 +2308,7 @@ export const collectAndMergeWorktree = Effect.fn(
           strategy: params.strategy,
           targetBranch,
           childBranch,
+          ...postSnapshotFailureMeta,
           commitSha: null,
           ...summary,
           conflictFiles,
@@ -1746,6 +2327,7 @@ export const collectAndMergeWorktree = Effect.fn(
           strategy: params.strategy,
           targetBranch,
           childBranch,
+          ...postSnapshotFailureMeta,
           commitSha: null,
           ...summary,
           conflictFiles: [],
@@ -1779,7 +2361,7 @@ export const collectAndMergeWorktree = Effect.fn(
             expectedMergedTreeSha,
             "-p",
             parentBaseline.headSha,
-            ...(params.strategy === "merge" ? ["-p", expectedChildHeadSha] : []),
+            ...(params.strategy === "merge" ? ["-p", effectiveChildRef] : []),
             "-m",
             mergeMessage,
           ];
@@ -1791,6 +2373,7 @@ export const collectAndMergeWorktree = Effect.fn(
               strategy: params.strategy,
               targetBranch,
               childBranch,
+              ...postSnapshotFailureMeta,
               commitSha: null,
               ...summary,
               conflictFiles: [],
@@ -1815,6 +2398,7 @@ export const collectAndMergeWorktree = Effect.fn(
               strategy: params.strategy,
               targetBranch,
               childBranch,
+              ...postSnapshotFailureMeta,
               commitSha: null,
               ...summary,
               conflictFiles: [],
@@ -1825,7 +2409,7 @@ export const collectAndMergeWorktree = Effect.fn(
             };
           }
 
-          const reflogMsg = `${params.strategy}: ${childBranch || effectiveChildRef}`;
+          const reflogMsg = `${params.strategy}: ${childDisplayLabel}`;
           const updateRefArgs =
             parentBaseline.symbolicBranch !== null
               ? [
@@ -1852,6 +2436,7 @@ export const collectAndMergeWorktree = Effect.fn(
               strategy: params.strategy,
               targetBranch,
               childBranch,
+              ...postSnapshotFailureMeta,
               commitSha: null,
               ...summary,
               conflictFiles: [],
@@ -1903,6 +2488,7 @@ export const collectAndMergeWorktree = Effect.fn(
               strategy: params.strategy,
               targetBranch,
               childBranch,
+              ...postSnapshotFailureMeta,
               commitSha: null,
               ...summary,
               conflictFiles: [],
@@ -1927,6 +2513,7 @@ export const collectAndMergeWorktree = Effect.fn(
               strategy: params.strategy,
               targetBranch,
               childBranch,
+              ...postSnapshotFailureMeta,
               commitSha: null,
               ...summary,
               conflictFiles: [],
@@ -1967,6 +2554,7 @@ export const collectAndMergeWorktree = Effect.fn(
             strategy: params.strategy,
             targetBranch,
             childBranch,
+            ...postSnapshotFailureMeta,
             commitSha: null,
             ...summary,
             conflictFiles: [],
@@ -2265,6 +2853,7 @@ export const collectAndMergeWorktree = Effect.fn(
                 strategy: "merge" as const,
                 targetBranch,
                 childBranch,
+                ...postSnapshotFailureMeta,
                 commitSha: null,
                 ...summary,
                 conflictFiles,
@@ -2282,7 +2871,7 @@ export const collectAndMergeWorktree = Effect.fn(
           const squashRes = yield* execGit(canonicalParent, [
             "merge",
             "--squash",
-            expectedChildHeadSha,
+            effectiveChildRef,
           ]);
           if (squashRes.exitCode !== 0) {
             const { conflictFiles, abortedCleanly } = yield* abortOwnedSquash(
@@ -2296,6 +2885,7 @@ export const collectAndMergeWorktree = Effect.fn(
               strategy: "squash" as const,
               targetBranch,
               childBranch,
+              ...postSnapshotFailureMeta,
               commitSha: null,
               ...summary,
               conflictFiles,
@@ -2371,6 +2961,7 @@ export const collectAndMergeWorktree = Effect.fn(
               strategy: "squash" as const,
               targetBranch,
               childBranch,
+              ...postSnapshotFailureMeta,
               commitSha: null,
               ...summary,
               conflictFiles: [],
@@ -2459,6 +3050,7 @@ export const collectAndMergeWorktree = Effect.fn(
                   strategy: "squash" as const,
                   targetBranch,
                   childBranch,
+                  ...postSnapshotFailureMeta,
                   commitSha: null,
                   ...summary,
                   conflictFiles,
@@ -2502,7 +3094,7 @@ export const collectAndMergeWorktree = Effect.fn(
           ? newHeadRes.stdout.trim() || null
           : null);
       const cleanup = yield* cleanupAfterSuccess();
-      const baseMessage = `Integrated ${childBranch || effectiveChildRef} into ${targetBranch} via ${params.strategy}${commitSha ? ` (${commitSha.slice(0, 8)})` : ""}.`;
+      const baseMessage = `Integrated ${childDisplayLabel} into ${targetBranch} via ${params.strategy}${commitSha ? ` (${commitSha.slice(0, 8)})` : ""}.`;
       const messageParts = [baseMessage, postCommitHookWarning, cleanup.note].filter(
         (part): part is string => Boolean(part),
       );
@@ -2512,11 +3104,16 @@ export const collectAndMergeWorktree = Effect.fn(
         strategy: params.strategy,
         targetBranch,
         childBranch,
+        targetHeadSha: commitSha ?? parentBaseline.headSha,
+        childHeadSha: expectedChildHeadSha,
+        snapshotId: currentSnapshotId,
         commitSha,
         ...summary,
         conflictFiles: [],
         abortedCleanly: true,
         worktreeCleaned: cleanup.cleaned,
+        branchDeleted: cleanup.branchDeleted,
+        branchDeleteError: cleanup.branchDeleteError,
         errorCode: null,
         message: messageParts.join(" "),
       };

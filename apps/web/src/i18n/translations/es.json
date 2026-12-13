@@ -7778,14 +7778,14 @@
   "4b615738deb70c94": "Actualizar todo",
   "fcd997c4fbc229c5": "Comando de actualización copiado",
   "8b21f11b7c0996f8": "Comando de reinicio copiado",
-  "9aebed060b7e8b35": [
+  "dcaa46a98fe42595": [
     "Ejecuta `",
     ["command"],
     "` en ",
     ["serverLabel"],
     " y reinicia n1 con tus opciones habituales."
   ],
-  "966bdcf0e0beaf09": [
+  "2724123c3c25d175": [
     "Detén n1 en ",
     ["serverLabel"],
     " y vuelve a iniciarlo con `",
@@ -11202,9 +11202,11 @@
   "8eb46fc138c26803": "Squash Merge",
   "bbea140084786ed2": "Click again to remove this child's worktree and branch.",
   "a5e84244c0bafda3": "Asks for a second click: this removes the child's worktree and branch.",
+  "08223d69de7eece4": "HEAD desacoplado",
   "1d75e4ad41121f68": "Merge Worktree to Parent",
   "38cd6325a0bab134": "This thread is still running. Merging unlocks when its run finishes.",
   "1b2fd18e40214b70": "Cleaning deletes this child's worktree and its branch. Click the highlighted button again to confirm.",
+  "9ae81fac5e0693ad": "El estado de la rama o del worktree cambió desde tu última vista previa del diff. Revisa el diff actualizado y haz clic de nuevo en el botón resaltado para confirmar.",
   "7a21e59529f5aad8": [["_gt_1"], " file(s) · +", ["_gt_2"], " -", ["_gt_3"], " (truncated)"],
   "39710d03e866ef2f": [["_gt_1"], " file(s) · +", ["_gt_2"], " -", ["_gt_3"]],
   "9ec40be10697b223": "Configurando el worktree…",

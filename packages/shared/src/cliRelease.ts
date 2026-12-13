@@ -7,6 +7,14 @@ const CLI_RELEASE_REPOSITORY = "LyaQanYi/N1Code";
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
+export const CLI_COMMAND_NAME = "n1";
+export const CLI_WINDOWS_SHIM_NAME = "n1.cmd";
+export const CLI_NPM_PACKAGE_NAME = "@n1-code/cli";
+export const CLI_HOME_DISPLAY_PATH = "~/.n1";
+
+export function cliExecutableName(platform: NodeJS.Platform): string {
+  return platform === "win32" ? "n1.exe" : "n1";
+}
 
 /** Verifies `--version` stdout belongs to the N1 Code CLI (`n1 v<version>`), rejecting upstream `t3` runtimes. */
 export function matchesCliRuntimeVersionOutput(stdout: string, expectedVersion: string): boolean {
@@ -91,6 +99,12 @@ export const CLI_RELEASE_CHANNELS: ReadonlyArray<CliReleaseChannel> = [
   "preview",
 ];
 
+/** Whether a SemVer string carries any prerelease suffix (`-<ident>`, e.g. `-rc.1`, `-beta.1`). */
+export function isSemverPrereleaseVersion(version: string): boolean {
+  const withoutBuild = version.split("+", 1)[0] ?? version;
+  return /^\d+\.\d+\.\d+-[0-9A-Za-z.-]+$/.test(withoutBuild);
+}
+
 export function cliReleaseChannelOf(version: string): CliReleaseChannel {
   const channel = /^[^-+]+-(nightly|preview)\.\d{8}\.\d+$/.exec(version)?.[1];
   return channel === "nightly" || channel === "preview" ? channel : "stable";
@@ -133,6 +147,7 @@ export function acceptsTrackSwitchRelease(
 ): boolean {
   return (
     cliReleaseChannelOf(found) === (channel === "nightly" ? "nightly" : "stable") &&
+    (channel === "nightly" || !isSemverPrereleaseVersion(found)) &&
     compareSemverVersions(found, checked) >= 0
   );
 }
@@ -147,6 +162,7 @@ export function newestCliReleaseVersion(
   releases: ReadonlyArray<{
     readonly tag_name: string;
     readonly draft?: boolean | undefined;
+    readonly prerelease?: boolean | undefined;
   }>,
   channel: CliReleaseChannel,
   options?: { readonly includeDrafts?: boolean },
@@ -155,6 +171,20 @@ export function newestCliReleaseVersion(
     if (release.draft && options?.includeDrafts !== true) continue;
     const version = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(release.tag_name)?.[1];
     if (version === undefined) continue;
+    if (channel === "stable") {
+      if (release.prerelease === true || isSemverPrereleaseVersion(version)) continue;
+      return version;
+    }
+    if (channel === "preview") {
+      if (
+        cliReleaseChannelOf(version) === "preview" ||
+        ((release.prerelease === true || isSemverPrereleaseVersion(version)) &&
+          cliReleaseChannelOf(version) !== "nightly")
+      ) {
+        return version;
+      }
+      continue;
+    }
     if (cliReleaseChannelOf(version) === channel) return version;
   }
   return undefined;

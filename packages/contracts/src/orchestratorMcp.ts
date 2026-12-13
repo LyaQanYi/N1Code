@@ -1099,6 +1099,12 @@ export const OrchestratorMcpCollectAndMergeInput = Schema.Struct({
       description: "Maximum UTF-8 bytes of unified diff to return (default 65536).",
     }),
   ),
+  snapshotId: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description:
+        "Optional snapshotId returned by a prior 'diff_only' preview; when supplied, mutating merges refuse with SNAPSHOT_STALE if parent or child state drifted.",
+    }),
+  ),
 });
 export type OrchestratorMcpCollectAndMergeInput = typeof OrchestratorMcpCollectAndMergeInput.Type;
 

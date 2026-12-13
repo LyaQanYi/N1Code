@@ -14,7 +14,7 @@ import { afterEach, vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
-import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
+import { posixLauncherScript } from "../cloud/pinnedRuntimeLaunchers.ts";
 import {
   findOwnedLauncher,
   findRecordedLaunchers,

@@ -1525,4 +1525,304 @@ describe("WorktreeCollectMergeService", () => {
         expect(result.diff).not.toContain(secretSentinel);
       }),
   );
+
+  it.effect(
+    "rejects same-SHA-different-branch drift, handles detached HEAD auto-commit without dangling commits, and verifies git-common-dir ownership",
+    () =>
+      Effect.gen(function* () {
+        // Case 1: Same-SHA-different-branch — stale childBranch points to same SHA as current HEAD on another branch.
+        {
+          const { repoDir, wtDir } = yield* Effect.promise(() =>
+            createRepoWithWorktree("worker/branch-a"),
+          );
+          const parentHeadBefore = git(repoDir, ["rev-parse", "HEAD"]);
+          git(wtDir, ["checkout", "-b", "worker/branch-b"]);
+          expect(git(repoDir, ["rev-parse", "worker/branch-a"])).toBe(
+            git(wtDir, ["rev-parse", "HEAD"]),
+          );
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(wtDir, "branch-b-work.txt"), "branch b work\n"),
+          );
+
+          const result = yield* collectAndMergeWorktree({
+            parentCwd: repoDir,
+            childWorktreePath: wtDir,
+            childBranch: "worker/branch-a",
+            strategy: "squash",
+            cleanupWorktree: true,
+          });
+
+          expect(result.merged).toBe(false);
+          expect(result.errorCode).toBe("GIT_ERROR");
+          expect(result.worktreeCleaned).toBe(false);
+          expect(result.branchDeleted).toBe(false);
+          expect(git(repoDir, ["rev-parse", "HEAD"])).toBe(parentHeadBefore);
+          expect(
+            git(repoDir, ["rev-parse", "--verify", "refs/heads/worker/branch-a"]),
+          ).toBeTruthy();
+          expect(
+            yield* Effect.promise(() =>
+              NodeFSP.readFile(NodePath.join(wtDir, "branch-b-work.txt"), "utf8"),
+            ),
+          ).toBe("branch b work\n");
+        }
+
+        // Case 2: Detached HEAD auto-commit merges exact post-snapshot SHA into parent without losing or dangling commits.
+        for (const strategy of ["merge", "squash"] as const) {
+          const { repoDir, wtDir, branchName } = yield* Effect.promise(() =>
+            createRepoWithWorktree(`worker/detached-${strategy}`),
+          );
+          git(wtDir, ["checkout", "--detach", "HEAD"]);
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              NodePath.join(wtDir, `detached-${strategy}.txt`),
+              `detached-${strategy}\n`,
+            ),
+          );
+
+          // Stale branch name on detached HEAD must be refused.
+          const staleRefusal = yield* collectAndMergeWorktree({
+            parentCwd: repoDir,
+            childWorktreePath: wtDir,
+            childBranch: branchName,
+            strategy,
+          });
+          expect(staleRefusal.merged).toBe(false);
+          expect(staleRefusal.errorCode).toBe("GIT_ERROR");
+
+          // Detached HEAD with childBranch=null auto-commits and merges the exact new SHA.
+          const mergedRes = yield* collectAndMergeWorktree({
+            parentCwd: repoDir,
+            childWorktreePath: wtDir,
+            childBranch: null,
+            strategy,
+            cleanupWorktree: true,
+          });
+
+          expect(mergedRes.merged).toBe(true);
+          expect(mergedRes.errorCode).toBeNull();
+          expect(mergedRes.childBranch).toBe("HEAD");
+          expect(mergedRes.worktreeCleaned).toBe(true);
+          expect(mergedRes.branchDeleted).toBe(false);
+          expect(mergedRes.branchDeleteError).toBeNull();
+          expect(mergedRes.changedFiles).toEqual([`detached-${strategy}.txt`]);
+          expect(
+            yield* Effect.promise(() =>
+              NodeFSP.readFile(NodePath.join(repoDir, `detached-${strategy}.txt`), "utf8"),
+            ),
+          ).toBe(`detached-${strategy}\n`);
+          // Original unused branch ref must stay untouched.
+          expect(
+            git(repoDir, ["rev-parse", "--verify", `refs/heads/${branchName}^{commit}`]),
+          ).toBeTruthy();
+          if (strategy === "merge") {
+            expect(mergedRes.childHeadSha).toBeTruthy();
+            expect(git(repoDir, ["rev-parse", "HEAD^2"])).toBe(mergedRes.childHeadSha);
+          }
+        }
+
+        // Case 3: Unrelated Git repository (git-common-dir mismatch) is refused even for diff_only.
+        {
+          const { root, repoDir } = yield* Effect.promise(() =>
+            createRepoWithWorktree("worker/common-dir-check"),
+          );
+          const unrelatedRepo = NodePath.join(root, "unrelated-repo");
+          yield* Effect.promise(() => NodeFSP.mkdir(unrelatedRepo, { recursive: true }));
+          git(unrelatedRepo, ["init", "-b", "main"]);
+          git(unrelatedRepo, ["config", "user.name", "Test"]);
+          git(unrelatedRepo, ["config", "user.email", "test@example.com"]);
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(unrelatedRepo, "other.txt"), "other\n"),
+          );
+          git(unrelatedRepo, ["add", "-A"]);
+          git(unrelatedRepo, ["commit", "-m", "unrelated"]);
+
+          const result = yield* collectAndMergeWorktree({
+            parentCwd: repoDir,
+            childWorktreePath: unrelatedRepo,
+            strategy: "diff_only",
+          });
+          expect(result.merged).toBe(false);
+          expect(result.errorCode).toBe("GIT_ERROR");
+          expect(result.message).toContain("does not share a Git repository");
+        }
+      }),
+  );
+
+  it.effect(
+    "detects branch switch after preview via snapshotId, enforces pinnedChildHeadSha, and reports branch deletion failures",
+    () =>
+      Effect.gen(function* () {
+        // Case 1: Branch switch after diff_only preview triggers SNAPSHOT_STALE and re-confirmation succeeds cleanly.
+        {
+          const { repoDir, wtDir, branchName } = yield* Effect.promise(() =>
+            createRepoWithWorktree("worker/preview-a"),
+          );
+          const parentHeadBefore = git(repoDir, ["rev-parse", "HEAD"]);
+          yield* Effect.promise(() => NodeFSP.writeFile(NodePath.join(wtDir, "a.txt"), "a\n"));
+
+          const preview = yield* collectAndMergeWorktree({
+            parentCwd: repoDir,
+            childWorktreePath: wtDir,
+            childBranch: branchName,
+            strategy: "diff_only",
+          });
+          expect(preview.errorCode).toBeNull();
+          expect(preview.targetBranch).toBe("main");
+          expect(preview.childBranch).toBe("worker/preview-a");
+          expect(preview.targetHeadSha).toBe(parentHeadBefore);
+          expect(preview.childHeadSha).toBe(git(wtDir, ["rev-parse", "HEAD"]));
+          expect(preview.snapshotId).toMatch(/^snap_[0-9a-f]{24}$/u);
+
+          // Switch child worktree to a new branch at the same SHA and add another file.
+          git(wtDir, ["checkout", "-b", "worker/preview-b"]);
+          yield* Effect.promise(() => NodeFSP.writeFile(NodePath.join(wtDir, "b.txt"), "b\n"));
+
+          const staleAttempt = yield* collectAndMergeWorktree({
+            parentCwd: repoDir,
+            childWorktreePath: wtDir,
+            strategy: "squash",
+            cleanupWorktree: true,
+            snapshotId: preview.snapshotId!,
+          });
+          expect(staleAttempt.merged).toBe(false);
+          expect(staleAttempt.errorCode).toBe("SNAPSHOT_STALE");
+          expect(staleAttempt.abortedCleanly).toBe(true);
+          expect(staleAttempt.worktreeCleaned).toBe(false);
+          expect(staleAttempt.childBranch).toBe("worker/preview-b");
+          expect(staleAttempt.snapshotId).toBeTruthy();
+          expect(staleAttempt.snapshotId).not.toBe(preview.snapshotId);
+          expect(git(repoDir, ["rev-parse", "HEAD"])).toBe(parentHeadBefore);
+
+          // Re-confirming with the updated snapshotId merges cleanly and deletes only worker/preview-b.
+          const confirmed = yield* collectAndMergeWorktree({
+            parentCwd: repoDir,
+            childWorktreePath: wtDir,
+            strategy: "squash",
+            cleanupWorktree: true,
+            snapshotId: staleAttempt.snapshotId!,
+          });
+          expect(confirmed.merged).toBe(true);
+          expect(confirmed.errorCode).toBeNull();
+          expect(confirmed.worktreeCleaned).toBe(true);
+          expect(confirmed.branchDeleted).toBe(true);
+          expect(confirmed.branchDeleteError).toBeNull();
+          expect(
+            yield* Effect.promise(() => NodeFSP.readFile(NodePath.join(repoDir, "a.txt"), "utf8")),
+          ).toBe("a\n");
+          expect(
+            yield* Effect.promise(() => NodeFSP.readFile(NodePath.join(repoDir, "b.txt"), "utf8")),
+          ).toBe("b\n");
+          expect(
+            gitRaw(repoDir, ["rev-parse", "--verify", "refs/heads/worker/preview-b"]).status,
+          ).not.toBe(0);
+          expect(
+            gitRaw(repoDir, ["rev-parse", "--verify", "refs/heads/worker/preview-a"]).status,
+          ).toBe(0);
+        }
+
+        // Case 2: pinnedChildHeadSha mismatch refuses before mutating parent or child.
+        {
+          const { repoDir, wtDir, branchName } = yield* Effect.promise(() =>
+            createRepoWithWorktree("worker/pinned-head"),
+          );
+          const staleSha = git(wtDir, ["rev-parse", "HEAD"]);
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(wtDir, "race.txt"), "race commit\n"),
+          );
+          git(wtDir, ["add", "-A"]);
+          git(wtDir, ["commit", "-m", "late child commit"]);
+          const parentHeadBefore = git(repoDir, ["rev-parse", "HEAD"]);
+
+          const result = yield* collectAndMergeWorktree({
+            parentCwd: repoDir,
+            childWorktreePath: wtDir,
+            childBranch: branchName,
+            strategy: "squash",
+            pinnedChildHeadSha: staleSha,
+          });
+          expect(result.merged).toBe(false);
+          expect(result.errorCode).toBe("GIT_ERROR");
+          expect(result.message).toContain("moved concurrently");
+          expect(git(repoDir, ["rev-parse", "HEAD"])).toBe(parentHeadBefore);
+        }
+
+        // Case 3: git branch -D failure after worktree removal is explicitly reported via branchDeleted + branchDeleteError.
+        {
+          const { repoDir, wtDir, branchName } = yield* Effect.promise(() =>
+            createRepoWithWorktree("worker/branch-del-fail"),
+          );
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(wtDir, "feature.txt"), "feature\n"),
+          );
+          git(wtDir, ["add", "-A"]);
+          git(wtDir, ["commit", "-m", "child feature"]);
+
+          const refLockPath = NodePath.join(repoDir, ".git", "refs", "heads", `${branchName}.lock`);
+          yield* Effect.promise(() => NodeFSP.writeFile(refLockPath, "locked\n"));
+          try {
+            const result = yield* collectAndMergeWorktree({
+              parentCwd: repoDir,
+              childWorktreePath: wtDir,
+              childBranch: branchName,
+              strategy: "squash",
+              cleanupWorktree: true,
+            });
+            expect(result.merged).toBe(true);
+            expect(result.errorCode).toBeNull();
+            expect(result.worktreeCleaned).toBe(true);
+            expect(result.branchDeleted).toBe(false);
+            expect(result.branchDeleteError).toContain(`Failed to delete branch "${branchName}"`);
+            expect(result.message).toContain(`Failed to delete branch "${branchName}"`);
+          } finally {
+            yield* Effect.promise(() =>
+              NodeFSP.rm(refLockPath, { force: true }).catch(() => undefined),
+            );
+          }
+        }
+
+        // Case 4: Branch ref moved away from merged SHA before deletion is preserved and reported via branchDeleteError.
+        {
+          const { repoDir, wtDir, branchName } = yield* Effect.promise(() =>
+            createRepoWithWorktree("worker/branch-moved-before-del"),
+          );
+          const baseSha = git(repoDir, ["rev-parse", "HEAD"]);
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(wtDir, "feature.txt"), "feature\n"),
+          );
+          git(wtDir, ["add", "-A"]);
+          git(wtDir, ["commit", "-m", "child feature"]);
+
+          // Move child branch ref back to baseSha during parent squash pre-commit so tip != merged SHA.
+          const hookPath = NodePath.join(repoDir, ".git", "hooks", "pre-commit");
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              hookPath,
+              [
+                "#!/bin/sh",
+                "set -e",
+                "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX",
+                `git -C ${shellQuote(repoDir)} update-ref ${shellQuote(`refs/heads/${branchName}`)} ${shellQuote(baseSha)}`,
+                "exit 0",
+                "",
+              ].join("\n"),
+              { mode: 0o755 },
+            ),
+          );
+
+          const result = yield* collectAndMergeWorktree({
+            parentCwd: repoDir,
+            childWorktreePath: wtDir,
+            childBranch: branchName,
+            strategy: "squash",
+            cleanupWorktree: true,
+          });
+          expect(result.merged).toBe(true);
+          expect(result.worktreeCleaned).toBe(false);
+          expect(result.branchDeleted).toBe(false);
+          expect(result.message).toContain("Worktree was preserved");
+          expect(git(repoDir, ["rev-parse", `refs/heads/${branchName}`])).toBe(baseSha);
+        }
+      }),
+  );
 });

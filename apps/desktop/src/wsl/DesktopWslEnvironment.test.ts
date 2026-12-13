@@ -18,8 +18,11 @@ import {
   makeIsAvailable,
   buildWslRuntimePruneScript,
   buildWslRuntimeProbeScript,
+  matchesWslRuntimeVersionOutput,
   parseResolvedPath,
   parseWslRuntimeRoot,
+  parseWslRuntimeVersion,
+  toPrepareWslRuntimeResult,
   windowsToWslPathImpl,
 } from "./DesktopWslEnvironment.ts";
 
@@ -83,7 +86,64 @@ const readField = (stdout: string, field: string) => {
   return line.slice(field.length + 1).trim();
 };
 
-const SERVER_ENTRY_SOURCE = '#!/bin/sh\necho "t3code wsl runtime test server 0.0.0"\n';
+const SERVER_ENTRY_SOURCE = '#!/bin/sh\necho "n1 v0.0.0"\n';
+
+describe("WSL runtime isolation and identity helpers", () => {
+  it("defaults install and prune scripts to $HOME/.n1/wsl-runtime and n1 executable", () => {
+    const installScript = buildWslRuntimeInstallScript(
+      "/tmp/runtime.tar.gz",
+      "sha256-abc",
+      "a".repeat(64),
+      null,
+      "0.1.0",
+    );
+    expect(installScript).toContain('runtime_parent="$HOME/.n1/wsl-runtime"');
+    expect(installScript).toContain('"$1/n1"');
+    expect(installScript).toContain(".n1code-wsl-runtime-ready");
+    expect(installScript).not.toContain(".t3/wsl-runtime");
+    expect(installScript).not.toContain('"$1/t3"');
+
+    const pruneScript = buildWslRuntimePruneScript("sha256-abc", null);
+    expect(pruneScript).toContain('runtime_parent="$HOME/.n1/wsl-runtime"');
+    expect(pruneScript).toContain(".n1code-wsl-runtime-ready");
+    expect(pruneScript).not.toContain(".t3/wsl-runtime");
+  });
+
+  it("verifies n1 v<ver> runtime identity and rejects upstream t3 output", () => {
+    expect(matchesWslRuntimeVersionOutput("n1 v0.1.0\n")).toBe(true);
+    expect(matchesWslRuntimeVersionOutput("n1 v0.1.0\n", "0.1.0")).toBe(true);
+    expect(matchesWslRuntimeVersionOutput("n1 v0.1.0\n", "0.2.0")).toBe(false);
+    expect(matchesWslRuntimeVersionOutput("t3 v0.1.0\n")).toBe(false);
+    expect(matchesWslRuntimeVersionOutput("t3 v0.1.0\n", "0.1.0")).toBe(false);
+    expect(matchesWslRuntimeVersionOutput("n1 vfoo\n")).toBe(false);
+
+    expect(
+      toPrepareWslRuntimeResult(
+        {
+          ok: true,
+          stdout: "runtimeRoot:/home/user/.n1/wsl-runtime/sha256-abc\nruntimeVersion:n1 v0.1.0\n",
+        },
+        "0.1.0",
+      ),
+    ).toEqual({ ok: true, linuxAppRoot: "/home/user/.n1/wsl-runtime/sha256-abc" });
+
+    const rejectedT3 = toPrepareWslRuntimeResult(
+      {
+        ok: true,
+        stdout: "runtimeRoot:/home/user/.n1/wsl-runtime/sha256-abc\nruntimeVersion:t3 v0.1.0\n",
+      },
+      "0.1.0",
+    );
+    expect(rejectedT3.ok).toBe(false);
+    if (!rejectedT3.ok) expect(rejectedT3.reason).toContain("expected n1 v0.1.0");
+
+    const missingVersion = toPrepareWslRuntimeResult({
+      ok: true,
+      stdout: "runtimeRoot:/home/user/.n1/wsl-runtime/sha256-abc\n",
+    });
+    expect(missingVersion.ok).toBe(false);
+  });
+});
 
 describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed)", () => {
   const fixtures: Array<string> = [];
@@ -93,17 +153,17 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     fixtures.length = 0;
   });
 
-  const createFixture = (serverEntry = SERVER_ENTRY_SOURCE) => {
+  const createFixture = (serverEntry = SERVER_ENTRY_SOURCE, binaryName: "n1" | "t3" = "n1") => {
     const result = runShell(
       [
         "set -eu",
         "work=$(mktemp -d)",
-        'stage="$work/stage/t3-0.0.0-linux-x64"',
+        'stage="$work/stage/n1-0.0.0-linux-x64"',
         'mkdir -p "$stage/node_modules/node-pty/build/Release" "$work/home"',
-        `printf '%s' ${sh(serverEntry)} > "$stage/t3"`,
-        'chmod +x "$stage/t3"',
+        `printf '%s' ${sh(serverEntry)} > "$stage/${binaryName}"`,
+        `chmod +x "$stage/${binaryName}"`,
         `printf '%s' 'pty-native-payload' > "$stage/node_modules/node-pty/build/Release/pty.node"`,
-        `tar -czf "$work/wsl-runtime.tar.gz" -C "$work/stage" t3-0.0.0-linux-x64`,
+        `tar -czf "$work/wsl-runtime.tar.gz" -C "$work/stage" n1-0.0.0-linux-x64`,
         `printf 'work:%s\\n' "$work"`,
         `printf 'archiveSha:%s\\n' "$(sha256sum "$work/wsl-runtime.tar.gz" | cut -d ' ' -f 1)"`,
       ].join("\n"),
@@ -116,23 +176,28 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     const archiveSha = readField(result.stdout, "archiveSha");
     const runtimeId = `sha256-${archiveSha}`;
     // WSL does not inherit HOME; embed the fixture's override in the script.
-    const installScript = (archive = archivePath, sha = archiveSha, t3Home: string | null = null) =>
+    const installScript = (
+      archive = archivePath,
+      sha = archiveSha,
+      t3Home: string | null = null,
+      expectedVersion?: string,
+    ) =>
       [
         `HOME=${sh(`${work}/home`)}`,
         "export HOME",
-        buildWslRuntimeInstallScript(archive, runtimeId, sha, t3Home),
+        buildWslRuntimeInstallScript(archive, runtimeId, sha, t3Home, expectedVersion),
       ].join("\n");
     return {
       work,
       archivePath,
       archiveSha,
       runtimeId,
-      runtimeParent: `${work}/home/.t3/wsl-runtime`,
-      runtimeRoot: `${work}/home/.t3/wsl-runtime/${runtimeId}`,
-      serverEntry: `${work}/home/.t3/wsl-runtime/${runtimeId}/t3`,
+      runtimeParent: `${work}/home/.n1/wsl-runtime`,
+      runtimeRoot: `${work}/home/.n1/wsl-runtime/${runtimeId}`,
+      serverEntry: `${work}/home/.n1/wsl-runtime/${runtimeId}/n1`,
       installScript,
-      install: (archive?: string, sha?: string, t3Home?: string | null) =>
-        runShell(installScript(archive, sha, t3Home)),
+      install: (archive?: string, sha?: string, t3Home?: string | null, expectedVersion?: string) =>
+        runShell(installScript(archive, sha, t3Home, expectedVersion)),
     };
   };
 
@@ -180,13 +245,16 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
 
   it("reuses a warm cache without touching the archive", () => {
     const fixture = createFixture();
-    expect(fixture.install().status).toBe(0);
+    const cold = fixture.install(undefined, undefined, null, "0.0.0");
+    expect(cold.status, cold.stderr).toBe(0);
+    expect(parseWslRuntimeVersion(cold.stdout)).toBe("n1 v0.0.0");
     expect(runShell(`set -eu\nrm ${sh(fixture.archivePath)}`).status).toBe(0);
 
-    const warm = fixture.install();
+    const warm = fixture.install(undefined, undefined, null, "0.0.0");
 
     expect(warm.status, warm.stderr).toBe(0);
     expect(parseWslRuntimeRoot(warm.stdout)).toBe(fixture.runtimeRoot);
+    expect(parseWslRuntimeVersion(warm.stdout)).toBe("n1 v0.0.0");
   });
 
   it("reinstalls a cache whose executable was truncated", () => {
@@ -200,6 +268,54 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(parseWslRuntimeRoot(repaired.stdout)).toBe(fixture.runtimeRoot);
     const restored = runShell(`set -eu\ncat ${sh(fixture.serverEntry)}`);
     expect(restored.stdout).toBe(SERVER_ENTRY_SOURCE);
+  });
+
+  it("rejects archives that ship upstream t3 identity, missing n1, or a mismatched version", () => {
+    const t3Identity = createFixture('#!/bin/sh\necho "t3 v0.0.0"\n', "n1");
+    const t3IdentityResult = t3Identity.install(undefined, undefined, null, "0.0.0");
+    expect(t3IdentityResult.status).not.toBe(0);
+    expect(t3IdentityResult.stderr).toContain("does not contain a working n1 executable");
+    expect(parseWslRuntimeRoot(t3IdentityResult.stdout)).toBeNull();
+
+    const t3BinaryOnly = createFixture('#!/bin/sh\necho "n1 v0.0.0"\n', "t3");
+    const t3BinaryResult = t3BinaryOnly.install(undefined, undefined, null, "0.0.0");
+    expect(t3BinaryResult.status).not.toBe(0);
+    expect(t3BinaryResult.stderr).toContain("does not contain a working n1 executable");
+
+    const wrongVersion = createFixture('#!/bin/sh\necho "n1 v0.1.0"\n', "n1");
+    const wrongVersionResult = wrongVersion.install(undefined, undefined, null, "0.2.0");
+    expect(wrongVersionResult.status).not.toBe(0);
+    expect(wrongVersionResult.stderr).toContain("does not contain a working n1 executable");
+
+    const matchingVersionResult = wrongVersion.install(undefined, undefined, null, "0.1.0");
+    expect(matchingVersionResult.status, matchingVersionResult.stderr).toBe(0);
+    expect(parseWslRuntimeVersion(matchingVersionResult.stdout)).toBe("n1 v0.1.0");
+  });
+
+  it("ignores and never modifies ~/.t3/wsl-runtime when installing into ~/.n1/wsl-runtime", () => {
+    const fixture = createFixture();
+    const upstreamRoot = `${fixture.work}/home/.t3/wsl-runtime/${fixture.runtimeId}`;
+    const seedUpstream = runShell(
+      [
+        "set -eu",
+        `mkdir -p ${sh(upstreamRoot)}`,
+        `printf '%s' ${sh('#!/bin/sh\necho "t3 v0.0.0"\n')} > ${sh(`${upstreamRoot}/t3`)}`,
+        `chmod +x ${sh(`${upstreamRoot}/t3`)}`,
+        `printf '%s\\n' 'upstream-sentinel' > ${sh(`${upstreamRoot}/.t3code-wsl-runtime-ready`)}`,
+      ].join("\n"),
+    );
+    expect(seedUpstream.status, seedUpstream.stderr).toBe(0);
+
+    const installed = fixture.install(undefined, undefined, null, "0.0.0");
+
+    expect(installed.status, installed.stderr).toBe(0);
+    expect(parseWslRuntimeRoot(installed.stdout)).toBe(fixture.runtimeRoot);
+    expect(parseWslRuntimeVersion(installed.stdout)).toBe("n1 v0.0.0");
+    const upstreamStillIntact = runShell(
+      `set -eu\ncat ${sh(`${upstreamRoot}/.t3code-wsl-runtime-ready`)}`,
+    );
+    expect(upstreamStillIntact.status).toBe(0);
+    expect(upstreamStillIntact.stdout.trim()).toBe("upstream-sentinel");
   });
 
   it("refuses an archive whose bytes do not match the digest recorded for it", () => {
@@ -216,15 +332,17 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(leftovers.stdout.trim()).toBe("");
   });
 
-  it("prunes old and markerless caches without touching retained, active, locked, or unrelated roots", () => {
+  it("prunes old and markerless caches without touching retained, active, locked, unrelated, or ~/.t3 roots", () => {
     const result = runShell(
       [
         "set -eu",
         "work=$(mktemp -d)",
         'home="$work/home"',
-        'runtime_parent="$home/.t3/wsl-runtime"',
-        'mkdir -p "$runtime_parent"',
-        'make_ready() { mkdir -p "$runtime_parent/$1"; printf ready > "$runtime_parent/$1/.t3code-wsl-runtime-ready"; }',
+        'runtime_parent="$home/.n1/wsl-runtime"',
+        'upstream_parent="$home/.t3/wsl-runtime"',
+        'mkdir -p "$runtime_parent" "$upstream_parent/sha256-old"',
+        'printf upstream > "$upstream_parent/sha256-old/.t3code-wsl-runtime-ready"',
+        'make_ready() { mkdir -p "$runtime_parent/$1"; printf ready > "$runtime_parent/$1/.n1code-wsl-runtime-ready"; }',
         "make_ready sha256-current",
         "make_ready sha256-previous",
         "make_ready sha256-active",
@@ -235,7 +353,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         'touch -d "4 minutes ago" "$runtime_parent/sha256-active"',
         'touch -d "3 minutes ago" "$runtime_parent/sha256-old"',
         'touch -d "2 minutes ago" "$runtime_parent/sha256-locked"',
-        holdRuntimeBusy('"$runtime_parent/sha256-active/t3"'),
+        holdRuntimeBusy('"$runtime_parent/sha256-active/n1"'),
         holdInstallLock('"$runtime_parent/.sha256-locked.install.lock"'),
         `HOME="$home"`,
         "export HOME",
@@ -247,6 +365,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         'test -d "$runtime_parent/versions"',
         'test ! -e "$runtime_parent/sha256-old"',
         'test ! -e "$runtime_parent/sha256-markerless"',
+        'test -f "$upstream_parent/sha256-old/.t3code-wsl-runtime-ready"',
         'rm -rf "$work"',
       ].join("\n"),
     );

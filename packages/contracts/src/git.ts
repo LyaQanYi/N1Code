@@ -523,6 +523,7 @@ export const GitCollectAndMergeErrorCode = Schema.Literals([
   "MERGE_CONFLICT",
   "SHARED_CHECKOUT",
   "WORKTREE_MISSING",
+  "SNAPSHOT_STALE",
   "GIT_ERROR",
 ]);
 export type GitCollectAndMergeErrorCode = typeof GitCollectAndMergeErrorCode.Type;
@@ -533,6 +534,7 @@ export const GitCollectAndMergeWorktreeInput = Schema.Struct({
   commitMessage: Schema.optional(TrimmedNonEmptyStringSchema),
   cleanupWorktree: Schema.optional(Schema.Boolean),
   maxDiffBytes: Schema.optional(PositiveInt),
+  snapshotId: Schema.optional(TrimmedNonEmptyStringSchema),
 });
 export type GitCollectAndMergeWorktreeInput = typeof GitCollectAndMergeWorktreeInput.Type;
 
@@ -541,6 +543,9 @@ export const GitCollectAndMergeWorktreeResult = Schema.Struct({
   strategy: GitCollectAndMergeStrategy,
   targetBranch: Schema.String,
   childBranch: Schema.String,
+  targetHeadSha: Schema.optional(Schema.NullOr(Schema.String)),
+  childHeadSha: Schema.optional(Schema.NullOr(Schema.String)),
+  snapshotId: Schema.optional(Schema.NullOr(Schema.String)),
   commitSha: Schema.NullOr(Schema.String),
   changedFiles: Schema.Array(Schema.String),
   insertions: NonNegativeInt,
@@ -550,6 +555,8 @@ export const GitCollectAndMergeWorktreeResult = Schema.Struct({
   conflictFiles: Schema.Array(Schema.String),
   abortedCleanly: Schema.Boolean,
   worktreeCleaned: Schema.Boolean,
+  branchDeleted: Schema.optional(Schema.Boolean),
+  branchDeleteError: Schema.optional(Schema.NullOr(Schema.String)),
   errorCode: Schema.NullOr(GitCollectAndMergeErrorCode),
   message: Schema.String,
 });

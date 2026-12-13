@@ -1,7 +1,6 @@
 import type { ServerSelfUpdateOutcome } from "@n1code/contracts";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import * as Context from "effect/Context";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -13,13 +12,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import packageJson from "../../package.json" with { type: "json" };
 import {
-  generatedWindowsShimTarget,
-  isVersionExecutable,
   pinnedRuntimePaths,
-  pinnedRuntimeVersionsDir,
-  readPosixLauncherTarget,
-  writePosixLauncher,
-} from "./pinnedRuntime.ts";
+  repointOwnedLaunchers,
+  resolvePinnedRuntimePaths,
+} from "./pinnedRuntimeLaunchers.ts";
 import {
   decodeServiceLauncherContext,
   decodeServiceLauncherParentMessage,
@@ -49,7 +45,7 @@ export class ServiceLauncherClientError extends Schema.TaggedError<ServiceLaunch
       case "decode-context":
         return "The service launcher supplied invalid startup context.";
       case "version-mismatch":
-        return "The service launcher started a different t3 version.";
+        return "The service launcher started a different n1 version.";
       case "unmanaged":
         return "This server is not managed by the launcher.";
       case "send":
@@ -120,7 +116,7 @@ export class ServiceLauncherClient extends Context.Service<
       readonly targetVersion: string;
       readonly dbPath: string;
     }) => Effect.Effect<string, ServiceLauncherClientError | ServiceLauncherRejectedError>;
-    /** Owned `t3` launchers move to the new runtime only when this start commits the trial. */
+    /** Owned `n1` launchers move to the new runtime only when this start commits the trial. */
     readonly prepareTrial: (input: {
       readonly baseDir: string;
     }) => Effect.Effect<ServerSelfUpdateOutcome | undefined, ServiceLauncherClientError>;
@@ -156,160 +152,27 @@ export const resolveServiceLauncherMode = Effect.fn("cloud.service_launcher_clie
   },
 );
 
-// The bootstrap installers write `n1`; the runtime's own `install` command still writes `t3`.
-const WINDOWS_LAUNCHER_NAMES = ["n1.cmd", "t3.cmd"] as const;
-const POSIX_LAUNCHER_NAMES = ["n1", "t3"] as const;
-
-const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_windows_shims")(
-  function* (input: { readonly baseDir: string; readonly targetVersion: string }) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const environment = yield* HostProcess.Environment;
-    const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
-    const target = pinnedRuntimePaths(path, input.baseDir, input.targetVersion, "win32");
-    const installBinDir =
-      environment["T3CODE_INSTALL_BIN_DIR"] ||
-      (environment["USERPROFILE"]
-        ? path.join(environment["USERPROFILE"], ".local", "bin")
-        : undefined);
-    // The service does not see the installer's bin dir or PATH; the installer records its shim.
-    const recorded = yield* fs
-      .readFileString(path.join(path.dirname(versionsDir), "launchers"))
-      .pipe(Effect.orElseSucceed(() => ""));
-    const candidates = new Set(
-      [
-        ...(installBinDir === undefined
-          ? []
-          : WINDOWS_LAUNCHER_NAMES.map((name) => path.join(installBinDir, name))),
-        ...(environment["PATH"] ?? environment["Path"] ?? "")
-          .split(";")
-          .filter((directory) => directory.trim().length > 0)
-          .flatMap((directory) => WINDOWS_LAUNCHER_NAMES.map((name) => path.join(directory, name))),
-        ...recorded
-          .split(/\r?\n/)
-          .filter((shim) =>
-            WINDOWS_LAUNCHER_NAMES.some((name) => name === path.basename(shim).toLowerCase()),
-          ),
-      ]
-        .filter((shim) => path.isAbsolute(shim))
-        .map((shim) => path.resolve(shim)),
-    );
-    for (const shim of candidates) {
-      yield* Effect.gen(function* () {
-        const contents = yield* fs.readFileString(shim).pipe(Effect.option);
-        if (Option.isNone(contents)) return;
-        const current = generatedWindowsShimTarget(contents.value);
-        if (current === undefined || !isVersionExecutable(path, versionsDir, current)) return;
-        yield* fs.writeFileString(shim, `@echo off\r\n"${target.entryPath}" %*`);
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterrupts(cause)
-            ? Effect.interrupt
-            : Effect.logWarning("Could not move the t3 command to the updated version", {
-                launchedAs: shim,
-                cause,
-              }),
-        ),
-      );
-    }
-  },
-);
-
 export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint_launchers")(
   function* (input: { readonly baseDir: string; readonly targetVersion: string }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const environment = yield* HostProcess.Environment;
     const platform = yield* HostProcess.Platform;
-    if (platform === "win32") return yield* repointWindowsShims(input);
-    if (platform !== "linux" && platform !== "darwin") return;
-    const installBinDir =
-      environment["T3CODE_INSTALL_BIN_DIR"] ||
-      (environment["HOME"] ? path.join(environment["HOME"], ".local", "bin") : undefined);
-    const candidates = new Set<string>();
-    if (installBinDir !== undefined) {
-      for (const name of POSIX_LAUNCHER_NAMES) candidates.add(path.join(installBinDir, name));
-    }
-    const searchPath = environment["PATH"] ?? "";
-    const cwd = yield* HostProcess.WorkingDirectory;
-    // Each command name resolves on PATH independently, as the shell does for `n1` and `t3`.
-    for (const name of POSIX_LAUNCHER_NAMES) {
-      for (const directory of searchPath.split(":")) {
-        // Like the shell, an empty entry of a nonempty PATH is the working directory.
-        if (directory.length === 0 && searchPath.length === 0) continue;
-        const candidate = path.join(directory || cwd, name);
-        if (directory.length === 0) {
-          // The shell passes over a working-directory entry it cannot run and keeps searching.
-          const info = yield* fs.stat(candidate).pipe(Effect.option);
-          if (
-            Option.isNone(info) ||
-            info.value.type !== "File" ||
-            (info.value.mode & 0o111) === 0
-          ) {
-            continue;
-          }
-          candidates.add(candidate);
-          break;
-        }
-        if (
-          yield* fs.exists(candidate).pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning(`Could not check the ${name} command on PATH`, {
-                launchedAs: candidate,
-                cause,
-              }).pipe(Effect.as(false)),
-            ),
-          )
-        ) {
-          candidates.add(candidate);
-          break;
-        }
-      }
-    }
-    const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
-    const target = pinnedRuntimePaths(path, input.baseDir, input.targetVersion, platform);
-    for (const launchedAs of candidates) {
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const linkTarget = yield* fs.readLink(launchedAs).pipe(
-            Effect.asSome,
-            Effect.catchIf(
-              (error) =>
-                error.reason._tag === "NotFound" ||
-                (error.reason.cause as NodeJS.ErrnoException | undefined)?.code === "EINVAL",
-              () => Effect.succeedNone,
-            ),
-          );
-          // A legacy symlink, or the script install.sh and `t3 update` write.
-          const current = Option.isSome(linkTarget)
-            ? path.resolve(path.dirname(launchedAs), linkTarget.value)
-            : yield* readPosixLauncherTarget(launchedAs);
-          if (current === undefined) return;
-          const relative = path.relative(versionsDir, current);
-          if (
-            relative.length === 0 ||
-            relative === ".." ||
-            relative.startsWith(`..${path.sep}`) ||
-            path.isAbsolute(relative)
-          )
-            return;
-          yield* writePosixLauncher({
-            launcher: launchedAs,
-            executable: target.entryPath,
-            exclusive: false,
-          });
-        }),
-      ).pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterrupts(cause)
-            ? Effect.interrupt
-            : Effect.logWarning("Could not move the t3 command to the updated version", {
-                launchedAs,
-                cause,
-              }),
-        ),
-      );
-    }
+    const target = yield* resolvePinnedRuntimePaths({
+      fs,
+      path,
+      baseDir: input.baseDir,
+      version: input.targetVersion,
+      platform,
+    }).pipe(
+      Effect.orElseSucceed(() =>
+        pinnedRuntimePaths(path, input.baseDir, input.targetVersion, platform),
+      ),
+    );
+    yield* repointOwnedLaunchers({
+      baseDir: input.baseDir,
+      targetEntryPath: target.entryPath,
+      bestEffort: true,
+    }).pipe(Effect.ignore);
   },
 );
 

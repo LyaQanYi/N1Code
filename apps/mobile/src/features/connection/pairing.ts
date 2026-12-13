@@ -75,6 +75,15 @@ export function parsePairingUrl(url: string): { host: string; code: string } {
   }
 }
 
+const PAIRING_QR_PROTOCOLS = new Set([
+  "n1code:",
+  "n1code-dev:",
+  "n1code-preview:",
+  "n1nitro:",
+  "n1nitro-dev:",
+  "t3code:",
+]);
+
 export function extractPairingUrlFromQrPayload(payload: string): string {
   const trimmed = payload.trim();
   if (!trimmed) {
@@ -83,7 +92,7 @@ export function extractPairingUrlFromQrPayload(payload: string): string {
 
   try {
     const url = new URL(trimmed);
-    if (url.protocol === "t3code:") {
+    if (PAIRING_QR_PROTOCOLS.has(url.protocol)) {
       const pairingUrl = url.searchParams.get(MOBILE_PAIRING_URL_PARAM)?.trim() ?? "";
       if (pairingUrl.length > 0) {
         return pairingUrl;

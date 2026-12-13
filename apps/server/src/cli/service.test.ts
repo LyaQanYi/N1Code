@@ -196,4 +196,94 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
       expect(output).toContain(input.otherHome ? "--base-dir '/home/me/.t3'" : "Removed");
     }),
   );
+
+  it.effect(
+    "status surfaces CLI version, service active version, pending version, and restart upgrade hint",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n1-service-cli-status-" });
+        const { service } = makeTestService({
+          ...status,
+          current: false,
+          cliVersion: "0.1.1",
+          activeVersion: "0.1.0",
+          installedVersion: "0.1.0",
+          pendingVersion: "0.1.2",
+        });
+        vi.spyOn(BootService, "layer").mockReturnValue(
+          Layer.succeed(BootService.BootService, service),
+        );
+
+        const output = yield* Command.runWith(serviceCommand, { version: "0.1.1" })([
+          "status",
+          "--base-dir",
+          baseDir,
+        ]).pipe(
+          Effect.andThen(TestConsole.logLines),
+          Effect.map((lines) => lines.join("\n")),
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provide(
+            Layer.mergeAll(
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+              Layer.fresh(TestConsole.layer),
+            ),
+          ),
+        );
+
+        expect(output).toContain("installed · n1@0.1.0 (behind this n1@0.1.1 CLI)");
+        expect(output).toContain("CLI version: n1@0.1.1");
+        expect(output).toContain("Service version: n1@0.1.0");
+        expect(output).toContain("Pending version: n1@0.1.2");
+        expect(output).toContain("service restart");
+        expect(output).toContain("switch the service to n1@0.1.1");
+      }),
+  );
+
+  it.effect(
+    "restart reports switching from the previous active version to the upgraded CLI version",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n1-service-cli-restart-" });
+        let activeVersion = "0.1.0";
+        const service = BootService.BootService.of({
+          status: Effect.sync(() => ({
+            ...status,
+            current: activeVersion === "0.1.1",
+            cliVersion: "0.1.1",
+            activeVersion,
+            installedVersion: activeVersion,
+          })),
+          withStopped: (operation) => operation,
+          restart: Effect.sync(() => {
+            activeVersion = "0.1.1";
+            return "restarted" as const;
+          }),
+          install: () => Effect.die("unexpected install"),
+          uninstall: Effect.die("unexpected uninstall"),
+        });
+        vi.spyOn(BootService, "layer").mockReturnValue(
+          Layer.succeed(BootService.BootService, service),
+        );
+
+        const output = yield* Command.runWith(serviceCommand, { version: "0.1.1" })([
+          "restart",
+          "--base-dir",
+          baseDir,
+        ]).pipe(
+          Effect.andThen(TestConsole.logLines),
+          Effect.map((lines) => lines.join("\n")),
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provide(
+            Layer.mergeAll(
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+              Layer.fresh(TestConsole.layer),
+            ),
+          ),
+        );
+
+        expect(output).toContain("Restarted the N1 Code service (switched n1@0.1.0 -> n1@0.1.1).");
+      }),
+  );
 });

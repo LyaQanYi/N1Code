@@ -196,9 +196,113 @@ describe("ssh tunnel scripts", () => {
           assert.equal(result.stdout, "host n1 serve\n");
         } else {
           assert.notEqual(result.status, 0);
-          assert.include(result.stderr, "has no t3 release archive.");
+          assert.include(result.stderr, "has no n1 release archive");
         }
       } finally {
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "downloads n1 archive via extensionless SHA256SUMS, fails fast when missing from SHA256SUMS, and repairs orphan cache",
+    async () => {
+      const platform = HostProcess.Platform.defaultValue();
+      const arch = HostProcess.Architecture.defaultValue();
+      if (`${platform}-${arch}` === "darwin-x64") return;
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n1-ssh-archive-"));
+      const version = "1.2.3";
+      const stem = `n1-${version}-${platform}-${arch}`;
+      const archiveName = `${stem}.tar.gz`;
+      const requestedPaths: Array<string> = [];
+      let checksumsBody = "";
+      let archiveBytes = Buffer.alloc(0);
+
+      const { createServer } = await import("node:http");
+      const { createHash } = await import("node:crypto");
+      const server = createServer((request, response) => {
+        requestedPaths.push(request.url ?? "");
+        if (request.url === `/v${version}/SHA256SUMS`) {
+          response.end(checksumsBody);
+        } else if (request.url === `/v${version}/${archiveName}`) {
+          response.end(archiveBytes);
+        } else {
+          response.writeHead(404).end();
+        }
+      });
+
+      try {
+        const pkgDir = NodePath.join(root, "pkg", stem);
+        NodeFS.mkdirSync(pkgDir, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(pkgDir, "n1"),
+          `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "n1 v${version}"; exit 0; fi\necho "ran $*"\n`,
+          { mode: 0o755 },
+        );
+        const archivePath = NodePath.join(root, "pkg", archiveName);
+        NodeChildProcess.execFileSync("tar", [
+          "-czf",
+          archivePath,
+          "-C",
+          NodePath.join(root, "pkg"),
+          stem,
+        ]);
+        archiveBytes = NodeFS.readFileSync(archivePath);
+        const digest = createHash("sha256").update(archiveBytes).digest("hex");
+
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Expected TCP address");
+        const baseUrl = `http://127.0.0.1:${address.port}`;
+        const runner = NodePath.join(root, "run-n1.sh");
+        NodeFS.writeFileSync(
+          runner,
+          SshTunnel.buildRemoteT3RunnerScript({ archiveVersion: version, releaseBaseUrl: baseUrl }),
+        );
+
+        const runRunner = (args: ReadonlyArray<string>, env: NodeJS.ProcessEnv) =>
+          new Promise<{ status: number | null; stdout: string; stderr: string }>(
+            (resolve, reject) => {
+              const child = NodeChildProcess.spawn("sh", [runner, ...args], {
+                env,
+                stdio: ["ignore", "pipe", "pipe"],
+              });
+              let stdout = "";
+              let stderr = "";
+              child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+              child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+              child.on("error", reject);
+              child.on("close", (status) => resolve({ status, stdout, stderr }));
+            },
+          );
+
+        // Missing entry in SHA256SUMS must fail BEFORE requesting the archive tarball.
+        checksumsBody = `${digest}  n1-${version}-other-arch.tar.gz\n`;
+        const home = NodePath.join(root, "home");
+        NodeFS.mkdirSync(home, { recursive: true });
+        const missing = await runRunner(["serve"], {
+          HOME: home,
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+        });
+        assert.notEqual(missing.status, 0);
+        assert.include(missing.stderr, "has no n1 1.2.3 release archive in SHA256SUMS");
+        assert.notInclude(requestedPaths, `/v${version}/${archiveName}`);
+
+        // Orphan .install-complete (no n1 binary) must trigger download & repair via SHA256SUMS.
+        const versionDir = NodePath.join(home, ".n1/runtime/versions", version);
+        NodeFS.mkdirSync(versionDir, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(versionDir, ".install-complete"), `${version}\n`);
+        checksumsBody = `${digest}  ${archiveName}\n`;
+        const repaired = await runRunner(["serve"], {
+          HOME: home,
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+        });
+        assert.equal(repaired.status, 0, repaired.stderr);
+        assert.equal(repaired.stdout.trim(), "ran serve");
+        assert.include(requestedPaths, `/v${version}/${archiveName}`);
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
         NodeFS.rmSync(root, { recursive: true, force: true });
       }
     },
@@ -1130,7 +1234,7 @@ const canBind = (port) =>
     server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
   });
 (async () => {
-  if (args[0] === "--version") return console.log(version);
+  if (args[0] === "--version") return console.log("n1 v" + version);
   if (args[0] === "serve") {
     const server = http.createServer((_request, response) => response.end("ok"));
     server.listen(Number(flag("--port")), "127.0.0.1", () => {
@@ -1214,7 +1318,7 @@ const canBind = (port) =>
 
   // Installs a fake runtime per version so the runner never downloads. The
   // seeded remembered port keeps the test off the default 3773, which a live
-  // T3 on this machine may own.
+  // N1 instance on this machine may own.
   const prepareLaunch = (versions: ReadonlyArray<string>) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1230,10 +1334,10 @@ const canBind = (port) =>
         yield* fs.makeDirectory(runtimeDir, { recursive: true });
         // The runner gets only HOME, so `node` would resolve on sh's default PATH, which may not have it.
         yield* fs.writeFileString(
-          `${runtimeDir}/t3`,
+          `${runtimeDir}/n1`,
           `#!/bin/sh\nexec '${process.execPath}' '${fakeT3}' '${version}' "$@"\n`,
         );
-        yield* fs.chmod(`${runtimeDir}/t3`, 0o755);
+        yield* fs.chmod(`${runtimeDir}/n1`, 0o755);
         yield* fs.writeFileString(`${runtimeDir}/.install-complete`, `${version}\n`);
       }
       const readManagedPid = fs

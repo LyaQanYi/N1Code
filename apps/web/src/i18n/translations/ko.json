@@ -7299,13 +7299,13 @@
   "4b615738deb70c94": "모두 업데이트",
   "fcd997c4fbc229c5": "업데이트 명령 복사됨",
   "8b21f11b7c0996f8": "다시 실행 명령 복사됨",
-  "9aebed060b7e8b35": [
+  "dcaa46a98fe42595": [
     ["serverLabel"],
     "에서 `",
     ["command"],
     "`을(를) 실행한 다음 평소 옵션으로 n1를 다시 시작하세요."
   ],
-  "966bdcf0e0beaf09": [
+  "2724123c3c25d175": [
     ["serverLabel"],
     "에서 n1를 중지한 다음 같은 하위 명령과 옵션으로 `",
     ["command"],
@@ -10568,9 +10568,11 @@
   "8eb46fc138c26803": "Squash Merge",
   "bbea140084786ed2": "Click again to remove this child's worktree and branch.",
   "a5e84244c0bafda3": "Asks for a second click: this removes the child's worktree and branch.",
+  "08223d69de7eece4": "분리된 HEAD",
   "1d75e4ad41121f68": "Merge Worktree to Parent",
   "38cd6325a0bab134": "This thread is still running. Merging unlocks when its run finishes.",
   "1b2fd18e40214b70": "Cleaning deletes this child's worktree and its branch. Click the highlighted button again to confirm.",
+  "9ae81fac5e0693ad": "마지막 diff 미리보기 이후 브랜치 또는 워크트리 상태가 변경되었습니다. 업데이트된 diff를 확인한 뒤 강조 표시된 버튼을 다시 클릭해 확인하세요.",
   "7a21e59529f5aad8": [["_gt_1"], " file(s) · +", ["_gt_2"], " -", ["_gt_3"], " (truncated)"],
   "39710d03e866ef2f": [["_gt_1"], " file(s) · +", ["_gt_2"], " -", ["_gt_3"]],
   "9ec40be10697b223": "워크트리 설정 중…",
