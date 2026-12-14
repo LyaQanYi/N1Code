@@ -11,10 +11,10 @@ const mocks = vi.hoisted(() => {
   const listeners = new Set<() => void>();
   return {
     version: 0,
-    isElectron: true,
     update: null as DesktopUpdateState | null,
     hasUpdates: false,
     rows: [] as ReadonlyArray<UpdateEverythingRow>,
+    desktopUpdateStateCalls: 0,
     updateEverythingCalls: 0,
     updateEverythingRunCalls: 0,
     subscribe: (listener: () => void) => {
@@ -27,19 +27,21 @@ const mocks = vi.hoisted(() => {
     },
   };
 });
-vi.mock("../../state/desktopUpdate", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../state/desktopUpdate")>()),
-  useDesktopUpdateState: (await import("react")).useSyncExternalStore.bind(
-    null,
-    mocks.subscribe,
-    () => mocks.update,
-  ),
-}));
+vi.mock("../../state/desktopUpdate", async (importOriginal) => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    ...(await importOriginal<typeof import("../../state/desktopUpdate")>()),
+    useDesktopUpdateState: () => {
+      mocks.desktopUpdateStateCalls += 1;
+      return useSyncExternalStore(mocks.subscribe, () => mocks.update);
+    },
+  };
+});
+// Browser ESM snapshots mocked primitive exports once at load time, so tests toggle desktop
+// runtime presence via window.desktopBridge.
 vi.mock("../../env", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../env")>()),
-  get isElectron() {
-    return mocks.isElectron;
-  },
+  isElectron: true,
 }));
 vi.mock("./useUpdateEverything", async () => {
   const { useSyncExternalStore } = await import("react");
@@ -91,19 +93,17 @@ function nightlyUpdate(releaseNotes: DesktopUpdateState["releaseNotes"]): Deskto
 function setup(
   update: DesktopUpdateState | null,
   {
-    isElectron = true,
     hasUpdates = false,
     rows = [],
   }: {
-    isElectron?: boolean;
     hasUpdates?: boolean;
     rows?: ReadonlyArray<UpdateEverythingRow>;
   } = {},
 ) {
-  mocks.isElectron = isElectron;
   mocks.update = update;
   mocks.hasUpdates = hasUpdates;
   mocks.rows = rows;
+  mocks.desktopUpdateStateCalls = 0;
   mocks.updateEverythingCalls = 0;
   mocks.updateEverythingRunCalls = 0;
 }
@@ -126,7 +126,14 @@ describe("SidebarUpdatePill update everything", () => {
   });
 
   it("avoids an empty 0-machine table and disables Update when only skipped machines remain", async () => {
-    setup(null, {
+    const upToDate: DesktopUpdateState = {
+      ...nightlyUpdate([]),
+      status: "up-to-date",
+      availableVersion: null,
+    };
+    const checkForUpdate = vi.fn(async () => ({ checked: true, state: upToDate }));
+    using _bridge = stubGlobal("desktopBridge", { checkForUpdate });
+    setup(upToDate, {
       hasUpdates: true,
       rows: [
         {
@@ -156,19 +163,22 @@ describe("SidebarUpdatePill update everything", () => {
       availableVersion: null,
       message: "Remote auto-updates are disabled in N1 Code local-only mode.",
     };
-    setup(disabled, { isElectron: true, hasUpdates: true });
+    using _bridge = stubGlobal("desktopBridge", {});
+    setup(disabled, { hasUpdates: true });
     await using screen = await render(<SidebarUpdatePill />);
 
     expect(screen.container.innerHTML).toBe("");
+    expect(mocks.desktopUpdateStateCalls).toBeGreaterThan(0);
     expect(mocks.updateEverythingCalls).toBe(0);
     expect(mocks.updateEverythingRunCalls).toBe(0);
   });
 
   it("returns null without mounting update subscriptions in pure-local web mode", async () => {
-    setup(null, { isElectron: false, hasUpdates: true });
+    setup(null, { hasUpdates: true });
     await using screen = await render(<SidebarUpdatePill />);
 
     expect(screen.container.innerHTML).toBe("");
+    expect(mocks.desktopUpdateStateCalls).toBe(0);
     expect(mocks.updateEverythingCalls).toBe(0);
     expect(mocks.updateEverythingRunCalls).toBe(0);
   });

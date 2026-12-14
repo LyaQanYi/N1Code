@@ -1243,6 +1243,60 @@ const readSymbolicBranchAndHead = Effect.fn(
   };
 });
 
+function displayBranchFromSymbolicRef(symbolicRef: string | null, fallback = "HEAD"): string {
+  if (symbolicRef === null) {
+    return fallback;
+  }
+  return symbolicRef.startsWith("refs/heads/")
+    ? symbolicRef.slice("refs/heads/".length)
+    : symbolicRef;
+}
+
+function parseCommitAbbrevSha(stdout: string, branchName: string | null): string | null {
+  const expectedPrefix = `[${branchName ?? "detached HEAD"} `;
+  for (const line of stdout.split(/\r?\n/u)) {
+    if (!line.startsWith(expectedPrefix)) continue;
+    const closeIdx = line.indexOf("]", expectedPrefix.length);
+    if (closeIdx === -1) continue;
+    const candidate = line.slice(expectedPrefix.length, closeIdx).trim();
+    if (/^[0-9a-f]{4,64}$/iu.test(candidate)) {
+      return candidate.toLowerCase();
+    }
+  }
+  return null;
+}
+
+interface ReflogEntry {
+  readonly sha: string;
+  readonly subject: string;
+}
+
+const readRecentHeadReflog = Effect.fn("WorktreeCollectMergeService.readRecentHeadReflog")(
+  function* (cwd: string, limit: number, gitOptions?: RunGitOptions) {
+    const res = yield* runGit(
+      cwd,
+      ["--no-optional-locks", "log", "-g", "-n", String(limit), "--format=%H%x1f%gs%x1e", "HEAD"],
+      gitOptions,
+    );
+    if (res.exitCode !== 0) {
+      return null;
+    }
+    const entries: Array<ReflogEntry> = [];
+    for (const rawRecord of res.stdout.split("\x1e")) {
+      const record = rawRecord.replace(/^[\r\n]+/u, "");
+      if (record.length === 0) continue;
+      const sepIdx = record.indexOf("\x1f");
+      if (sepIdx === -1) continue;
+      const sha = record.slice(0, sepIdx).trim();
+      const subject = record.slice(sepIdx + 1).replace(/[\r\n]+$/u, "");
+      if (GIT_OID_PATTERN.test(sha)) {
+        entries.push({ sha, subject });
+      }
+    }
+    return entries as ReadonlyArray<ReflogEntry>;
+  },
+);
+
 async function hashUntrackedEntryForSnapshot(
   canonicalChild: string,
   relPath: string,
@@ -1970,6 +2024,75 @@ export const collectAndMergeWorktree = Effect.fn(
         };
       }
       const parentBaseline = initialParent.snapshot;
+      if (parentBaseline.realpath !== canonicalParent) {
+        return {
+          merged: false,
+          strategy: params.strategy,
+          targetBranch,
+          childBranch: initialChildBranch,
+          targetHeadSha,
+          childHeadSha,
+          snapshotId: currentSnapshotId,
+          commitSha: null,
+          changedFiles: [],
+          insertions: 0,
+          deletions: 0,
+          diff: "",
+          diffTruncated: false,
+          conflictFiles: [],
+          abortedCleanly: true,
+          worktreeCleaned: false,
+          branchDeleted: false,
+          branchDeleteError: null,
+          errorCode: "GIT_ERROR" as const,
+          message: `Refused to merge into "${targetBranch}": parent workspace path changed concurrently.`,
+        };
+      }
+      // Reject even same-SHA branch switches that occurred while computing the child snapshot.
+      if (
+        !parentRefResult.ok ||
+        parentBaseline.symbolicBranch !== parentSymbolicRef ||
+        parentBaseline.headSha !== targetHeadSha
+      ) {
+        const refreshedTargetBranch = displayBranchFromSymbolicRef(
+          parentBaseline.symbolicBranch,
+          parentBaseline.targetBranch,
+        );
+        const [refreshedSnapshotId, refreshedSummary] = yield* Effect.all([
+          computeWorktreeSnapshotId({
+            canonicalParent,
+            parentSymbolicRef: parentBaseline.symbolicBranch,
+            parentHeadSha: parentBaseline.headSha,
+            canonicalChild,
+            childSymbolicRef: initialChildRef.symbolicRef,
+            childHeadSha,
+            gitOptions,
+          }),
+          readDiffSummary(parentBaseline.headSha, childHeadSha, true),
+        ]);
+        const driftDetail =
+          parentBaseline.symbolicBranch !== parentSymbolicRef
+            ? `parent target branch changed from ${parentSymbolicRef ?? "detached HEAD"} to ${parentBaseline.symbolicBranch ?? "detached HEAD"}`
+            : `parent target HEAD moved from ${targetHeadSha?.slice(0, 8) ?? "unknown"} to ${parentBaseline.headSha.slice(0, 8)}`;
+        return {
+          merged: false,
+          strategy: params.strategy,
+          targetBranch: refreshedTargetBranch,
+          childBranch: initialChildBranch,
+          targetHeadSha: parentBaseline.headSha,
+          childHeadSha,
+          snapshotId: refreshedSnapshotId,
+          commitSha: null,
+          ...refreshedSummary,
+          conflictFiles: [],
+          abortedCleanly: true,
+          worktreeCleaned: false,
+          branchDeleted: false,
+          branchDeleteError: null,
+          errorCode: "SNAPSHOT_STALE" as const,
+          message: `Merge preview is stale because ${driftDetail} during inspection. Refresh the preview and confirm again.`,
+        };
+      }
       if (parentBaseline.activeOps.length > 0) {
         const summary = yield* readDiffSummary(parentBaseline.headSha, childHeadSha, true);
         return {
@@ -2043,7 +2166,54 @@ export const collectAndMergeWorktree = Effect.fn(
           message: `Failed to inspect child worktree status: ${(childStatus.stderr || childStatus.stdout).trim() || "git status failed"}`,
         };
       }
+      const abortOnUnexpectedChildRef = (message: string) => ({
+        merged: false,
+        strategy: params.strategy,
+        targetBranch,
+        childBranch: initialChildBranch,
+        targetHeadSha: parentBaseline.headSha,
+        childHeadSha,
+        snapshotId: currentSnapshotId,
+        commitSha: null,
+        changedFiles: [],
+        insertions: 0,
+        deletions: 0,
+        diff: "",
+        diffTruncated: false,
+        conflictFiles: [],
+        abortedCleanly: true,
+        worktreeCleaned: false,
+        branchDeleted: false,
+        branchDeleteError: null,
+        errorCode: "GIT_ERROR" as const,
+        message,
+      });
+
+      let autoCommitCreated = false;
+      let autoCommitAbbrevSha: string | null = null;
+      let preCommitHeadReflog: ReadonlyArray<ReflogEntry> | null = null;
+
       if (childStatus.stdout.length > 0) {
+        const preCommitChildRefResult = yield* readSymbolicBranchAndHead(
+          canonicalChild,
+          gitOptions,
+        );
+        if (!preCommitChildRefResult.ok) {
+          return abortOnUnexpectedChildRef(
+            `Failed to verify child worktree HEAD before snapshot: ${preCommitChildRefResult.detail}`,
+          );
+        }
+        if (
+          preCommitChildRefResult.info.symbolicRef !== initialChildRef.symbolicRef ||
+          preCommitChildRefResult.info.headSha !== childHeadSha
+        ) {
+          return abortOnUnexpectedChildRef(
+            `Refused to snapshot child worktree: child ref changed concurrently from ${initialChildRef.symbolicRef ?? "detached HEAD"} (${childHeadSha.slice(0, 8)}) to ${preCommitChildRefResult.info.symbolicRef ?? "detached HEAD"} (${preCommitChildRefResult.info.headSha.slice(0, 8)}).`,
+          );
+        }
+
+        preCommitHeadReflog = yield* readRecentHeadReflog(canonicalChild, 2, gitOptions);
+
         const addRes = yield* execGit(canonicalChild, ["add", "-A"]);
         if (addRes.exitCode !== 0) {
           return {
@@ -2077,11 +2247,17 @@ export const collectAndMergeWorktree = Effect.fn(
           autoCommitMsg,
           gitOptions,
         );
-        const commitRes = yield* execGit(canonicalChild, commitArgs);
-        if (
-          commitRes.exitCode !== 0 &&
-          !/nothing to commit/iu.test(commitRes.stdout + commitRes.stderr)
-        ) {
+        const commitRes = yield* runGit(canonicalChild, commitArgs, {
+          ...gitOptions,
+          env: {
+            ...gitOptions.env,
+            GIT_REFLOG_ACTION: undefined,
+          },
+        });
+        if (commitRes.exitCode === 0) {
+          autoCommitCreated = true;
+          autoCommitAbbrevSha = parseCommitAbbrevSha(commitRes.stdout, initialChildRef.branchName);
+        } else if (!/nothing to commit/iu.test(commitRes.stdout + commitRes.stderr)) {
           return {
             merged: false,
             strategy: params.strategy,
@@ -2112,33 +2288,109 @@ export const collectAndMergeWorktree = Effect.fn(
         gitOptions,
       );
       if (!postSnapshotChildRefResult.ok) {
-        return {
-          merged: false,
-          strategy: params.strategy,
-          targetBranch,
-          childBranch: initialChildBranch,
-          targetHeadSha: parentBaseline.headSha,
-          childHeadSha,
-          snapshotId: currentSnapshotId,
-          commitSha: null,
-          changedFiles: [],
-          insertions: 0,
-          deletions: 0,
-          diff: "",
-          diffTruncated: false,
-          conflictFiles: [],
-          abortedCleanly: true,
-          worktreeCleaned: false,
-          branchDeleted: false,
-          branchDeleteError: null,
-          errorCode: "GIT_ERROR" as const,
-          message: `Failed to verify child worktree HEAD before merge: ${postSnapshotChildRefResult.detail}`,
-        };
+        return abortOnUnexpectedChildRef(
+          `Failed to verify child worktree HEAD before merge: ${postSnapshotChildRefResult.detail}`,
+        );
       }
       const postSnapshotChildRef = postSnapshotChildRefResult.info;
+
+      // Reject post-commit hook branch switches or HEAD rewrites before merging or deleting branches.
+      if (postSnapshotChildRef.symbolicRef !== initialChildRef.symbolicRef) {
+        return abortOnUnexpectedChildRef(
+          `Refused to merge or clean up: child worktree branch changed unexpectedly from ${initialChildRef.symbolicRef ?? "detached HEAD"} to ${postSnapshotChildRef.symbolicRef ?? "detached HEAD"} during snapshot.`,
+        );
+      }
+      if (initialChildRef.symbolicRef !== null) {
+        const symbolicTipRes = yield* execGit(canonicalChild, [
+          "--no-optional-locks",
+          "rev-parse",
+          "--verify",
+          `${initialChildRef.symbolicRef}^{commit}`,
+        ]);
+        if (
+          symbolicTipRes.exitCode !== 0 ||
+          symbolicTipRes.stdout.trim() !== postSnapshotChildRef.headSha
+        ) {
+          return abortOnUnexpectedChildRef(
+            `Refused to merge or clean up: child branch "${initialChildRef.symbolicRef}" no longer matches child HEAD (${postSnapshotChildRef.headSha.slice(0, 8)}).`,
+          );
+        }
+      }
+      if (!autoCommitCreated) {
+        if (postSnapshotChildRef.headSha !== childHeadSha) {
+          return abortOnUnexpectedChildRef(
+            `Refused to merge or clean up: child worktree HEAD moved unexpectedly from ${childHeadSha.slice(0, 8)} to ${postSnapshotChildRef.headSha.slice(0, 8)} without creating a snapshot commit.`,
+          );
+        }
+      } else {
+        if (postSnapshotChildRef.headSha === childHeadSha) {
+          return abortOnUnexpectedChildRef(
+            `Refused to merge or clean up: child snapshot commit did not advance HEAD beyond ${childHeadSha.slice(0, 8)}.`,
+          );
+        }
+        if (
+          autoCommitAbbrevSha !== null &&
+          !postSnapshotChildRef.headSha.toLowerCase().startsWith(autoCommitAbbrevSha)
+        ) {
+          return abortOnUnexpectedChildRef(
+            `Refused to merge or clean up: child HEAD (${postSnapshotChildRef.headSha.slice(0, 8)}) does not match the created snapshot commit (${autoCommitAbbrevSha}).`,
+          );
+        }
+        const [parentsRes, postCommitHeadReflog] = yield* Effect.all([
+          execGit(canonicalChild, [
+            "--no-optional-locks",
+            "rev-list",
+            "--parents",
+            "-n",
+            "1",
+            postSnapshotChildRef.headSha,
+          ]),
+          readRecentHeadReflog(canonicalChild, 2, gitOptions),
+        ]);
+        const parentTokens = parentsRes.stdout.trim().split(/\s+/u).filter(Boolean);
+        if (
+          parentsRes.exitCode !== 0 ||
+          parentTokens.length !== 2 ||
+          parentTokens[0] !== postSnapshotChildRef.headSha ||
+          parentTokens[1] !== childHeadSha
+        ) {
+          return abortOnUnexpectedChildRef(
+            `Refused to merge or clean up: child HEAD (${postSnapshotChildRef.headSha.slice(0, 8)}) is not a single snapshot commit on top of ${childHeadSha.slice(0, 8)}.`,
+          );
+        }
+        if (preCommitHeadReflog !== null && postCommitHeadReflog !== null) {
+          const reflogUnchanged =
+            preCommitHeadReflog.length === postCommitHeadReflog.length &&
+            preCommitHeadReflog.every(
+              (entry, idx) =>
+                postCommitHeadReflog[idx]?.sha === entry.sha &&
+                postCommitHeadReflog[idx]?.subject === entry.subject,
+            );
+          if (!reflogUnchanged) {
+            const preTop = preCommitHeadReflog[0];
+            const postTop = postCommitHeadReflog[0];
+            const postPrev = postCommitHeadReflog[1];
+            const singleSnapshotEntry =
+              postTop !== undefined &&
+              postTop.sha === postSnapshotChildRef.headSha &&
+              postTop.subject.startsWith("commit:") &&
+              (preTop === undefined
+                ? postCommitHeadReflog.length === 1
+                : postPrev !== undefined &&
+                  postPrev.sha === preTop.sha &&
+                  postPrev.subject === preTop.subject);
+            if (!singleSnapshotEntry) {
+              return abortOnUnexpectedChildRef(
+                `Refused to merge or clean up: child worktree HEAD history was modified after snapshot commit (${postSnapshotChildRef.headSha.slice(0, 8)}).`,
+              );
+            }
+          }
+        }
+      }
+
       const expectedChildHeadSha = postSnapshotChildRef.headSha;
-      const childBranch = postSnapshotChildRef.displayBranch;
-      const postSnapshotChildBranch = postSnapshotChildRef.branchName;
+      const childBranch = initialChildBranch;
+      const postSnapshotChildBranch = initialChildRef.branchName;
 
       // Confirm child has no remaining uncollected files after snapshot (e.g., late hook writes).
       const postSnapshotChildStatus = yield* execGit(canonicalChild, DEFENSIVE_STATUS_ARGS);
@@ -2263,22 +2515,18 @@ export const collectAndMergeWorktree = Effect.fn(
               note: "Worktree was preserved because new uncommitted changes appeared in the child worktree after snapshot.",
             };
           }
-          const postChildHead = yield* execGit(canonicalChild, [
-            "--no-optional-locks",
-            "rev-parse",
-            "--verify",
-            "HEAD^{commit}",
-          ]);
+          const postChildRef = yield* readSymbolicBranchAndHead(canonicalChild, gitOptions);
           if (
-            postChildHead.exitCode !== 0 ||
-            postChildHead.stdout.trim() !== expectedChildHeadSha
+            !postChildRef.ok ||
+            postChildRef.info.symbolicRef !== initialChildRef.symbolicRef ||
+            postChildRef.info.headSha !== expectedChildHeadSha
           ) {
             return {
               cleaned: false,
               branchDeleted: false,
               branchDeleteError: null,
               reason: "head_moved" as const,
-              note: "Worktree was preserved because new commits appeared in the child worktree after snapshot.",
+              note: "Worktree was preserved because child worktree branch or HEAD changed after snapshot.",
             };
           }
           // Override status.showUntrackedFiles=no so git worktree remove itself also refuses to delete untracked files.
@@ -2386,16 +2634,11 @@ export const collectAndMergeWorktree = Effect.fn(
       }
       if (aheadCount === 0) {
         // Decouple aheadCount === 0 from safe cleanup: re-check child cleanliness before reporting lossless completion.
-        const [recheckStatus, recheckHead] = yield* Effect.all([
+        const [recheckStatus, recheckRef] = yield* Effect.all([
           execGit(canonicalChild, DEFENSIVE_STATUS_ARGS),
-          execGit(canonicalChild, [
-            "--no-optional-locks",
-            "rev-parse",
-            "--verify",
-            "HEAD^{commit}",
-          ]),
+          readSymbolicBranchAndHead(canonicalChild, gitOptions),
         ]);
-        if (recheckStatus.exitCode !== 0 || recheckHead.exitCode !== 0) {
+        if (recheckStatus.exitCode !== 0 || !recheckRef.ok) {
           return {
             merged: false,
             strategy: params.strategy,
@@ -2416,7 +2659,11 @@ export const collectAndMergeWorktree = Effect.fn(
               "Refused to treat child worktree as cleanly merged: failed to verify child worktree cleanliness.",
           };
         }
-        if (recheckStatus.stdout.length > 0 || recheckHead.stdout.trim() !== expectedChildHeadSha) {
+        if (
+          recheckStatus.stdout.length > 0 ||
+          recheckRef.info.symbolicRef !== initialChildRef.symbolicRef ||
+          recheckRef.info.headSha !== expectedChildHeadSha
+        ) {
           return {
             merged: false,
             strategy: params.strategy,
@@ -2432,9 +2679,14 @@ export const collectAndMergeWorktree = Effect.fn(
             worktreeCleaned: false,
             branchDeleted: false,
             branchDeleteError: null,
-            errorCode: "DIRTY_WORKING_TREE" as const,
+            errorCode:
+              recheckRef.info.symbolicRef !== initialChildRef.symbolicRef
+                ? ("GIT_ERROR" as const)
+                : ("DIRTY_WORKING_TREE" as const),
             message:
-              "Refused to clean up or report lossless merge: uncollected changes appeared in the child worktree after snapshot. Worktree was preserved.",
+              recheckRef.info.symbolicRef !== initialChildRef.symbolicRef
+                ? `Refused to clean up or report lossless merge: child worktree branch changed from ${initialChildRef.symbolicRef ?? "detached HEAD"} to ${recheckRef.info.symbolicRef ?? "detached HEAD"}. Worktree was preserved.`
+                : "Refused to clean up or report lossless merge: uncollected changes appeared in the child worktree after snapshot. Worktree was preserved.",
           };
         }
         const cleanup = yield* cleanupAfterSuccess();
@@ -2642,24 +2894,6 @@ export const collectAndMergeWorktree = Effect.fn(
                   targetCommitSha,
                   parentBaseline.headSha,
                 ];
-          const updateRefRes = yield* execGit(canonicalParent, updateRefArgs);
-          if (updateRefRes.exitCode !== 0) {
-            return {
-              merged: false,
-              strategy: params.strategy,
-              targetBranch,
-              childBranch,
-              ...postSnapshotFailureMeta,
-              commitSha: null,
-              ...summary,
-              conflictFiles: [],
-              abortedCleanly: true,
-              worktreeCleaned: false,
-              errorCode: "GIT_ERROR" as const,
-              message: `Refused to update "${targetBranch}": branch ref changed concurrently (${(updateRefRes.stderr || updateRefRes.stdout).trim() || "git update-ref failed"}).`,
-            };
-          }
-
           const rollbackRef = () => {
             const rollbackArgs =
               parentBaseline.symbolicBranch !== null
@@ -2683,58 +2917,111 @@ export const collectAndMergeWorktree = Effect.fn(
             return execCleanupGit(canonicalParent, rollbackArgs);
           };
 
-          const [postSymRes, postHeadRes] = yield* Effect.all([
-            execCleanupGit(canonicalParent, ["--no-optional-locks", "symbolic-ref", "-q", "HEAD"]),
-            execCleanupGit(canonicalParent, [
-              "--no-optional-locks",
-              "rev-parse",
-              "--verify",
-              "HEAD^{commit}",
-            ]),
-          ]);
-          const postSym = postSymRes.exitCode === 0 ? postSymRes.stdout.trim() || null : null;
-          const postHead = postHeadRes.exitCode === 0 ? postHeadRes.stdout.trim() : "";
-          if (postSym !== parentBaseline.symbolicBranch || postHead !== targetCommitSha) {
-            const rbRes = yield* rollbackRef();
-            return {
-              merged: false,
-              strategy: params.strategy,
-              targetBranch,
-              childBranch,
-              ...postSnapshotFailureMeta,
-              commitSha: null,
-              ...summary,
-              conflictFiles: [],
-              abortedCleanly: rbRes.exitCode === 0,
-              worktreeCleaned: false,
-              errorCode: "GIT_ERROR" as const,
-              message: `Aborted parent sync because HEAD changed concurrently after ref update. ${rollbackStatusSuffix(rbRes.exitCode === 0, "Target branch ref was restored")}`,
-            };
-          }
+          // Keep ref update, index/worktree sync, and failure rollback in one uninterruptible
+          // region so request cancellation cannot leave HEAD advanced with an old index.
+          let refUpdated = false;
+          let treeSynced = false;
+          const refSyncOutcome = yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              const updateRefRes = yield* execGit(canonicalParent, updateRefArgs);
+              if (updateRefRes.exitCode !== 0) {
+                return {
+                  ok: false as const,
+                  result: {
+                    merged: false,
+                    strategy: params.strategy,
+                    targetBranch,
+                    childBranch,
+                    ...postSnapshotFailureMeta,
+                    commitSha: null,
+                    ...summary,
+                    conflictFiles: [],
+                    abortedCleanly: true,
+                    worktreeCleaned: false,
+                    errorCode: "GIT_ERROR" as const,
+                    message: `Refused to update "${targetBranch}": branch ref changed concurrently (${(updateRefRes.stderr || updateRefRes.stdout).trim() || "git update-ref failed"}).`,
+                  },
+                };
+              }
+              refUpdated = true;
 
-          const readTreeRes = yield* execGit(canonicalParent, [
-            "read-tree",
-            "-m",
-            "-u",
-            parentBaseline.headSha,
-            targetCommitSha,
-          ]);
-          if (readTreeRes.exitCode !== 0) {
-            const rbRes = yield* rollbackRef();
-            return {
-              merged: false,
-              strategy: params.strategy,
-              targetBranch,
-              childBranch,
-              ...postSnapshotFailureMeta,
-              commitSha: null,
-              ...summary,
-              conflictFiles: [],
-              abortedCleanly: rbRes.exitCode === 0,
-              worktreeCleaned: false,
-              errorCode: "DIRTY_WORKING_TREE" as const,
-              message: `Aborted parent working tree sync to preserve concurrent local changes: ${(readTreeRes.stderr || readTreeRes.stdout).trim() || "git read-tree failed"}. ${rollbackStatusSuffix(rbRes.exitCode === 0, "Target branch ref was restored")}`,
-            };
+              const [postSymRes, postHeadRes] = yield* Effect.all([
+                execCleanupGit(canonicalParent, [
+                  "--no-optional-locks",
+                  "symbolic-ref",
+                  "-q",
+                  "HEAD",
+                ]),
+                execCleanupGit(canonicalParent, [
+                  "--no-optional-locks",
+                  "rev-parse",
+                  "--verify",
+                  "HEAD^{commit}",
+                ]),
+              ]);
+              const postSym = postSymRes.exitCode === 0 ? postSymRes.stdout.trim() || null : null;
+              const postHead = postHeadRes.exitCode === 0 ? postHeadRes.stdout.trim() : "";
+              if (postSym !== parentBaseline.symbolicBranch || postHead !== targetCommitSha) {
+                const rbRes = yield* rollbackRef();
+                refUpdated = false;
+                return {
+                  ok: false as const,
+                  result: {
+                    merged: false,
+                    strategy: params.strategy,
+                    targetBranch,
+                    childBranch,
+                    ...postSnapshotFailureMeta,
+                    commitSha: null,
+                    ...summary,
+                    conflictFiles: [],
+                    abortedCleanly: rbRes.exitCode === 0,
+                    worktreeCleaned: false,
+                    errorCode: "GIT_ERROR" as const,
+                    message: `Aborted parent sync because HEAD changed concurrently after ref update. ${rollbackStatusSuffix(rbRes.exitCode === 0, "Target branch ref was restored")}`,
+                  },
+                };
+              }
+
+              const readTreeRes = yield* execCleanupGit(canonicalParent, [
+                "read-tree",
+                "-m",
+                "-u",
+                parentBaseline.headSha,
+                targetCommitSha,
+              ]);
+              if (readTreeRes.exitCode !== 0) {
+                const rbRes = yield* rollbackRef();
+                refUpdated = false;
+                return {
+                  ok: false as const,
+                  result: {
+                    merged: false,
+                    strategy: params.strategy,
+                    targetBranch,
+                    childBranch,
+                    ...postSnapshotFailureMeta,
+                    commitSha: null,
+                    ...summary,
+                    conflictFiles: [],
+                    abortedCleanly: rbRes.exitCode === 0,
+                    worktreeCleaned: false,
+                    errorCode: "DIRTY_WORKING_TREE" as const,
+                    message: `Aborted parent working tree sync to preserve concurrent local changes: ${(readTreeRes.stderr || readTreeRes.stdout).trim() || "git read-tree failed"}. ${rollbackStatusSuffix(rbRes.exitCode === 0, "Target branch ref was restored")}`,
+                  },
+                };
+              }
+
+              treeSynced = true;
+              return { ok: true as const };
+            }).pipe(
+              Effect.onError(() =>
+                refUpdated && !treeSynced ? Effect.ignore(rollbackRef()) : Effect.void,
+              ),
+            ),
+          );
+          if (!refSyncOutcome.ok) {
+            return refSyncOutcome.result;
           }
         }
         landedCommitSha = targetCommitSha;

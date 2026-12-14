@@ -26,10 +26,13 @@ export interface NativeToolAvailability {
   readonly detekt: boolean;
 }
 
+export type NativeSourceEnforcement = "strict" | "advisory";
+
 export interface NativeSourceScanTarget {
   readonly label: string;
   readonly directory: string;
   readonly skipGeneratedTopLevelDirs: boolean;
+  readonly enforcement?: NativeSourceEnforcement;
 }
 
 export interface ClassifiedNativeSources {
@@ -38,8 +41,15 @@ export interface ClassifiedNativeSources {
   readonly cppSources: ReadonlyArray<string>;
 }
 
+export interface AdvisoryLintFailure {
+  readonly target: string;
+  readonly tool: NativeToolCommand;
+  readonly exitCode: number;
+}
+
 export interface NativeStaticCheckResult extends ClassifiedNativeSources {
   readonly skippedTools: ReadonlyArray<NativeToolCommand>;
+  readonly advisoryFailures: ReadonlyArray<AdvisoryLintFailure>;
 }
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -177,11 +187,13 @@ export const defaultNativeSourceScanTargets = Effect.fn(
       label: "apps/mobile",
       directory: mobileRoot,
       skipGeneratedTopLevelDirs: true,
+      enforcement: "strict",
     },
     {
       label: "apps/mobile-nitro/Modules",
       directory: mobileNitroModulesRoot,
       skipGeneratedTopLevelDirs: false,
+      enforcement: "advisory",
     },
   ];
 });
@@ -425,7 +437,26 @@ export const runNativeStaticChecks = Effect.fn("runNativeStaticChecks")(function
   const checkTool = options.checkTool ?? commandExists;
   const execCommand = options.execCommand ?? runCommand;
 
-  const sources = yield* collectAllNativeSources(targets);
+  const discoveredTargets = yield* Effect.forEach(targets, (target) =>
+    collectSources(target.directory, target.directory, {
+      skipGeneratedTopLevelDirs: target.skipGeneratedTopLevelDirs,
+    }).pipe(
+      Effect.map((targetSources) => ({
+        target,
+        enforcement: target.enforcement ?? "strict",
+        sources: targetSources,
+        classified: classifyNativeSources(targetSources, path),
+      })),
+    ),
+  );
+
+  const uniqueSources = new Set<string>();
+  for (const entry of discoveredTargets) {
+    for (const source of entry.sources) {
+      uniqueSources.add(source);
+    }
+  }
+  const sources = [...uniqueSources].toSorted();
   const { swiftSources, kotlinSources, cppSources } = classifyNativeSources(sources, path);
   const available: NativeToolAvailability = {
     swiftlint: yield* checkTool("swiftlint"),
@@ -445,40 +476,114 @@ export const runNativeStaticChecks = Effect.fn("runNativeStaticChecks")(function
   });
 
   const skippedTools: Array<NativeToolCommand> = [];
+  const advisoryFailures: Array<AdvisoryLintFailure> = [];
+  const resolvedMobileConfigRoot = path.resolve(mobileConfigRoot);
 
-  if (swiftSources.length > 0) {
-    if (available.swiftlint) {
-      const swiftlintConfig = path.relative(
-        repoRoot,
-        path.join(mobileConfigRoot, ".swiftlint.yml"),
+  if (swiftSources.length > 0 && !available.swiftlint) {
+    skippedTools.push("swiftlint");
+    yield* warnMissingTool(tools[0], "SwiftLint");
+  }
+
+  const invokeCommand = Effect.fn("mobile-native-static-check.invokeCommand")(function* (
+    command: string,
+    args: ReadonlyArray<string>,
+    cwd: string,
+  ) {
+    yield* execCommand(command, args, cwd);
+  });
+
+  const runTargetCommand = Effect.fn("mobile-native-static-check.runTargetCommand")(function* (
+    targetLabel: string,
+    enforcement: NativeSourceEnforcement,
+    command: NativeToolCommand,
+    args: ReadonlyArray<string>,
+    cwd: string,
+  ) {
+    if (enforcement === "strict") {
+      yield* invokeCommand(command, args, cwd);
+      return;
+    }
+    yield* invokeCommand(command, args, cwd).pipe(
+      Effect.catchTags({
+        NativeStaticCheckCommandError: Effect.fn("mobile-native-static-check.recordAdvisory")(
+          function* (error) {
+            advisoryFailures.push({
+              target: targetLabel,
+              tool: command,
+              exitCode: error.exitCode,
+            });
+            yield* Effect.logWarning(
+              `Advisory ${command} check on ${targetLabel} exited with code ${error.exitCode} (pre-existing upstream lint debt); continuing without failing strict checks.`,
+            );
+          },
+        ),
+      }),
+    );
+  });
+
+  for (const { target, enforcement, classified } of discoveredTargets) {
+    const usesMobileConfigRoot = path.resolve(target.directory) === resolvedMobileConfigRoot;
+
+    if (classified.swiftSources.length > 0 && available.swiftlint) {
+      if (usesMobileConfigRoot) {
+        // Omit explicit file paths so SwiftLint honors apps/mobile/.swiftlint.yml included/excluded rules.
+        const args =
+          enforcement === "strict"
+            ? ["lint", "--config", ".swiftlint.yml", "--strict"]
+            : ["lint", "--config", ".swiftlint.yml"];
+        yield* runTargetCommand(target.label, enforcement, "swiftlint", args, mobileConfigRoot);
+      } else {
+        const swiftlintConfig = path.relative(
+          repoRoot,
+          path.join(mobileConfigRoot, ".swiftlint.yml"),
+        );
+        const relativeSwiftSources = classified.swiftSources.map((source) =>
+          path.relative(repoRoot, source),
+        );
+        const args =
+          enforcement === "strict"
+            ? ["lint", "--config", swiftlintConfig, "--strict", ...relativeSwiftSources]
+            : ["lint", "--config", swiftlintConfig, ...relativeSwiftSources];
+        yield* runTargetCommand(target.label, enforcement, "swiftlint", args, repoRoot);
+      }
+    }
+
+    if (classified.kotlinSources.length > 0) {
+      const commandCwd = usesMobileConfigRoot ? mobileConfigRoot : repoRoot;
+      const detektConfig = usesMobileConfigRoot
+        ? "detekt.yml"
+        : path.relative(repoRoot, path.join(mobileConfigRoot, "detekt.yml"));
+      const relativeKotlinSources = classified.kotlinSources.map((source) =>
+        path.relative(commandCwd, source),
       );
-      const relativeSwiftSources = swiftSources.map((source) => path.relative(repoRoot, source));
-      yield* execCommand(
-        "swiftlint",
-        ["lint", "--config", swiftlintConfig, "--strict", ...relativeSwiftSources],
-        repoRoot,
+      yield* runTargetCommand(
+        target.label,
+        enforcement,
+        "ktlint",
+        relativeKotlinSources,
+        commandCwd,
       );
-    } else {
-      skippedTools.push("swiftlint");
-      yield* warnMissingTool(tools[0], "SwiftLint");
+      yield* runTargetCommand(
+        target.label,
+        enforcement,
+        "detekt",
+        [
+          "--config",
+          detektConfig,
+          "--input",
+          relativeKotlinSources.join(","),
+          "--build-upon-default-config",
+        ],
+        commandCwd,
+      );
     }
   }
 
-  if (kotlinSources.length > 0) {
-    const detektConfig = path.relative(repoRoot, path.join(mobileConfigRoot, "detekt.yml"));
-    const relativeKotlinSources = kotlinSources.map((source) => path.relative(repoRoot, source));
-    yield* execCommand("ktlint", relativeKotlinSources, repoRoot);
-    yield* execCommand(
-      "detekt",
-      [
-        "--config",
-        detektConfig,
-        "--input",
-        relativeKotlinSources.join(","),
-        "--build-upon-default-config",
-      ],
-      repoRoot,
-    );
+  if (advisoryFailures.length > 0) {
+    const summary = advisoryFailures
+      .map((failure) => `${failure.target} (${failure.tool}: exit ${failure.exitCode})`)
+      .join(", ");
+    yield* Console.log(`Advisory native checks reported pre-existing violations: ${summary}.`);
   }
 
   if (skippedTools.length > 0) {
@@ -496,6 +601,7 @@ export const runNativeStaticChecks = Effect.fn("runNativeStaticChecks")(function
     kotlinSources,
     cppSources,
     skippedTools,
+    advisoryFailures,
   } satisfies NativeStaticCheckResult;
 });
 

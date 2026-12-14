@@ -4,13 +4,14 @@ import {
   CLI_NPM_PACKAGE_NAME,
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHANNELS,
-  cliReleaseChannelOf,
+  cliReleaseChannelForVersion,
   cliReleaseIndexPageUrl,
-  isSemverPrereleaseVersion,
-  newestCliReleaseVersion,
+  cliReleaseTagUrl,
+  newestCliRelease,
   releaseAssetUrl,
   updateFeedFileName,
   type CliReleaseChannel,
+  type SelectedCliRelease,
 } from "@n1code/shared/cliRelease";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
@@ -68,13 +69,13 @@ export class CliUpdateError extends Schema.TaggedError<CliUpdateError>()("CliUpd
   }
 }
 
-const ReleaseIndex = Schema.Array(
-  Schema.Struct({
-    tag_name: Schema.String,
-    draft: Schema.optional(Schema.Boolean),
-    prerelease: Schema.optional(Schema.Boolean),
-  }),
-);
+const ReleaseEntry = Schema.Struct({
+  tag_name: Schema.String,
+  draft: Schema.optional(Schema.Boolean),
+  prerelease: Schema.optional(Schema.Boolean),
+});
+const ReleaseIndex = Schema.Array(ReleaseEntry);
+const decodeReleaseEntry = Schema.decodeUnknownEffect(Schema.fromJsonString(ReleaseEntry));
 const decodeReleaseIndex = Schema.decodeUnknownEffect(Schema.fromJsonString(ReleaseIndex));
 
 const RELEASE_INDEX_TIMEOUT = Duration.seconds(30);
@@ -109,7 +110,7 @@ const buildAuthenticatedUpdateCommand = (input: {
   return parts.join(" ");
 };
 
-export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(function* (
+export const resolveNewestRelease = Effect.fn("cli.update.resolve_newest")(function* (
   channel: CliReleaseChannel,
   explicitGithubToken?: string | undefined,
   retryCommand?: string | undefined,
@@ -160,10 +161,10 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
           }),
       ),
     );
-    const version = newestCliReleaseVersion(releases, channel, {
+    const release = newestCliRelease(releases, channel, {
       includeDrafts: channel === "preview" && githubToken !== undefined,
     });
-    if (version !== undefined) return version;
+    if (release !== undefined) return release;
     if (releases.length === 0) break;
   }
   if (channel === "preview") {
@@ -176,6 +177,79 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
     });
   }
   return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
+});
+
+const resolveExplicitRelease = Effect.fn("cli.update.resolve_explicit")(function* (input: {
+  readonly version: string;
+  readonly alreadyOnDisk: boolean;
+  readonly releaseBaseUrl: string | undefined;
+  readonly githubToken: string | undefined;
+}) {
+  const inferredChannel = cliReleaseChannelForVersion(input.version);
+  if (inferredChannel !== "stable" || input.alreadyOnDisk || input.releaseBaseUrl !== undefined) {
+    return { version: input.version, channel: inferredChannel } satisfies SelectedCliRelease;
+  }
+  const httpClient = yield* HttpClient.HttpClient;
+  const withAuth = (request: HttpClientRequest.HttpClientRequest) =>
+    input.githubToken === undefined
+      ? request
+      : HttpClientRequest.setHeader(request, "Authorization", `Bearer ${input.githubToken}`);
+  const tagRequest = withAuth(
+    HttpClientRequest.get(cliReleaseTagUrl(input.version)).pipe(
+      HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
+    ),
+  );
+  const tagResult = yield* httpClient.execute(tagRequest).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap((response) => response.text),
+    Effect.flatMap(decodeReleaseEntry),
+    Effect.timeout(RELEASE_INDEX_TIMEOUT),
+    Effect.match({
+      onSuccess: (entry) => ({ found: true as const, entry, notFound: false }),
+      onFailure: (error) => ({
+        found: false as const,
+        entry: undefined,
+        notFound:
+          HttpClientError.isHttpClientError(error) &&
+          error.reason._tag === "StatusCodeError" &&
+          error.reason.response.status === 404,
+      }),
+    }),
+  );
+  if (tagResult.found) {
+    return {
+      version: input.version,
+      channel: cliReleaseChannelForVersion(input.version, tagResult.entry),
+    };
+  }
+  // GitHub's /releases/tags/:tag hides drafts; authenticated requests can read them via /releases.
+  if (tagResult.notFound && input.githubToken !== undefined) {
+    const expectedTag = `v${input.version}`;
+    for (let page = 1; page <= RELEASE_INDEX_MAX_PAGES; page += 1) {
+      const pageRequest = withAuth(
+        HttpClientRequest.get(cliReleaseIndexPageUrl(page)).pipe(
+          HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
+        ),
+      );
+      const releases = yield* httpClient.execute(pageRequest).pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap((response) => response.text),
+        Effect.flatMap(decodeReleaseIndex),
+        Effect.timeoutOption(RELEASE_INDEX_TIMEOUT),
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (releases === undefined || releases.length === 0) break;
+      const match = releases.find((release) => release.tag_name === expectedTag);
+      if (match !== undefined) {
+        return {
+          version: input.version,
+          channel: cliReleaseChannelForVersion(input.version, match),
+        };
+      }
+    }
+  }
+  return { version: input.version, channel: inferredChannel };
 });
 
 /** The version an update mirror's feed file for this platform offers on `channel`. */
@@ -212,8 +286,7 @@ export const resolveMirrorVersion = Effect.fn("cli.update.resolve_mirror")(funct
   if (
     version === undefined ||
     !isExactServiceVersion(version) ||
-    cliReleaseChannelOf(version) !== channel ||
-    (channel === "stable" && isSemverPrereleaseVersion(version))
+    cliReleaseChannelForVersion(version) !== channel
   ) {
     return yield* unreadable;
   }
@@ -386,10 +459,13 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   const githubToken = resolveGithubToken(input.githubToken, environment);
 
   const currentVersion = packageJson.version;
-  const channel = input.channel ?? cliReleaseChannelOf(currentVersion);
+  const currentChannel = cliReleaseChannelForVersion(currentVersion);
+  const channel = input.channel ?? currentChannel;
   const refusal = managedUpdateRefusal(
     policy.document,
-    input.requestedVersion === undefined ? channel : cliReleaseChannelOf(input.requestedVersion),
+    input.requestedVersion === undefined
+      ? channel
+      : cliReleaseChannelForVersion(input.requestedVersion),
   );
   if (refusal !== undefined) {
     return yield* new CliUpdateError({ reason: refusal });
@@ -405,18 +481,39 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     allowDowngrade: input.allowDowngrade,
     assumeYes: input.assumeYes,
   });
+  const releaseBaseUrl =
+    mirror?.feedUrl ?? (environment[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined);
+  const isRuntimeOnDisk = (version: string) =>
+    fs.readFileString(pinnedRuntimePaths(path, input.baseDir, version, platform).sentinelPath).pipe(
+      Effect.map((sentinel) => sentinel.trim() === version),
+      Effect.orElseSucceed(() => false),
+    );
+  const requestedOnDisk =
+    input.requestedVersion === undefined
+      ? undefined
+      : yield* isRuntimeOnDisk(input.requestedVersion);
   const progress = createUpdateProgress();
   progress.status("Checking for updates...");
-  const targetVersion = yield* (
+  const { version: targetVersion, channel: targetChannel } = yield* (
     input.requestedVersion !== undefined
-      ? Effect.succeed(input.requestedVersion)
+      ? resolveExplicitRelease({
+          version: input.requestedVersion,
+          alreadyOnDisk: requestedOnDisk ?? false,
+          releaseBaseUrl,
+          githubToken,
+        })
       : mirror === undefined
-        ? resolveNewestVersion(channel, githubToken, retryCommand)
-        : resolveMirrorVersion(mirror, channel)
+        ? resolveNewestRelease(channel, githubToken, retryCommand)
+        : resolveMirrorVersion(mirror, channel).pipe(
+            Effect.map((version): SelectedCliRelease => ({ version, channel })),
+          )
   ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
-  const targetChannel = cliReleaseChannelOf(targetVersion);
 
-  const currentChannel = cliReleaseChannelOf(currentVersion);
+  const resolvedRefusal = managedUpdateRefusal(policy.document, targetChannel);
+  if (resolvedRefusal !== undefined) {
+    return yield* new CliUpdateError({ reason: resolvedRefusal });
+  }
+
   if (targetChannel === "preview" && currentChannel !== "preview") {
     yield* Console.log(
       [
@@ -477,12 +574,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     });
   }
 
-  const alreadyOnDisk = yield* fs
-    .readFileString(pinnedRuntimePaths(path, input.baseDir, targetVersion, platform).sentinelPath)
-    .pipe(
-      Effect.map((sentinel) => sentinel.trim() === targetVersion),
-      Effect.orElseSucceed(() => false),
-    );
+  const alreadyOnDisk = requestedOnDisk ?? (yield* isRuntimeOnDisk(targetVersion));
 
   progress.heading(
     executableCurrent && restartPending
@@ -517,8 +609,6 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     }
   }
 
-  const releaseBaseUrl =
-    mirror?.feedUrl ?? (environment[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined);
   const runtime = yield* ensurePinnedRuntimeInstalled({
     onProgress: progress.report,
     baseDir: input.baseDir,

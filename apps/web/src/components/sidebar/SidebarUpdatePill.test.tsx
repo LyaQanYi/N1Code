@@ -145,4 +145,15 @@ describe("SidebarUpdatePill pure-local gating", () => {
     expect(mocks.updateEverythingCalls).toBe(0);
     expect(mocks.updateEverythingRunCalls).toBe(0);
   });
+
+  it("returns null without subscribing when window.desktopBridge is absent in pure-local mode", () => {
+    vi.stubGlobal("window", {});
+    resetMocks({ isElectron: true, hasCloudConfig: false, updateState: null });
+
+    const html = renderToStaticMarkup(<SidebarUpdatePill />);
+    expect(html).toBe("");
+    expect(mocks.desktopUpdateStateCalls).toBe(0);
+    expect(mocks.updateEverythingCalls).toBe(0);
+    expect(mocks.updateEverythingRunCalls).toBe(0);
+  });
 });

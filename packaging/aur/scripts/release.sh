@@ -20,11 +20,12 @@ fi
 version="${tag#v}"
 pkgver="${version//-/_}"
 release_json="$(gh api "repos/$repo/releases/tags/$tag")"
+# Match the Linux desktop AppImage architectures published by .github/workflows/n1-release.yml.
+architectures=(x86_64)
 declare -A appimage_names appimage_checksums
-for architecture in x86_64 aarch64; do
-  upstream_arch="${architecture/aarch64/arm64}"
-  versioned_name="N1-Code-${version}-${upstream_arch}.AppImage"
-  versionless_name="${asset_prefix}-${upstream_arch}.AppImage"
+for architecture in "${architectures[@]}"; do
+  versioned_name="N1-Code-${version}-${architecture}.AppImage"
+  versionless_name="${asset_prefix}-${architecture}.AppImage"
   if ! asset="$(jq -er --arg versioned "$versioned_name" \
     --arg versionless "$versionless_name" '
     [.assets[] | select(.name == $versioned or .name == $versionless)]
@@ -57,7 +58,7 @@ sed -Ei \
   -e "/# upstream license$/s/'[0-9a-f]{64}'/'$license_sha256'/" \
   PKGBUILD
 
-for architecture in x86_64 aarch64; do
+for architecture in "${architectures[@]}"; do
   sed -Ei \
     -e "s/^_asset_${architecture}=.*/_asset_${architecture}=\"${appimage_names[$architecture]}\"/" \
     -e "s/^sha256sums_${architecture}=.*/sha256sums_${architecture}=('${appimage_checksums[$architecture]}')/" \

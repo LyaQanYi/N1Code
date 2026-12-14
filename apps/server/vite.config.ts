@@ -178,7 +178,11 @@ export default mergeConfig(
       fileParallelism: !process.env.T3_CACHED_TESTS,
       pool: "forks",
       maxWorkers: Math.min(4, Math.max(2, Math.floor(NodeOS.availableParallelism() / 2))),
-      sequence: { sequencer: WeightedShardSequencer },
+      sequence: {
+        // Vitest requires a unique groupOrder whenever a project overrides maxWorkers.
+        groupOrder: 1,
+        sequencer: WeightedShardSequencer,
+      },
       setupFiles: [
         "./src/testUtils/gitConfig.setup.ts",
         "./src/testUtils/managedServiceEnv.setup.ts",

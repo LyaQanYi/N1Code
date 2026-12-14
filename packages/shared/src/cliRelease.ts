@@ -157,37 +157,56 @@ export function cliReleaseIndexPageUrl(page: number): string {
   return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=100&page=${page}`;
 }
 
+export function cliReleaseTagUrl(version: string): string {
+  return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases/tags/v${encodeURIComponent(version)}`;
+}
+
+export interface CliReleaseEntry {
+  readonly tag_name: string;
+  readonly draft?: boolean | undefined;
+  readonly prerelease?: boolean | undefined;
+}
+
+export interface SelectedCliRelease {
+  readonly version: string;
+  readonly channel: CliReleaseChannel;
+}
+
+/** Classifies a release version using SemVer suffixes plus optional GitHub prerelease metadata. */
+export function cliReleaseChannelForVersion(
+  version: string,
+  metadata?: { readonly prerelease?: boolean | undefined },
+): CliReleaseChannel {
+  const explicit = cliReleaseChannelOf(version);
+  if (explicit !== "stable") return explicit;
+  return metadata?.prerelease === true || isSemverPrereleaseVersion(version) ? "preview" : "stable";
+}
+
 /** Draft assets are not publicly downloadable; include them only when authenticated. */
-export function newestCliReleaseVersion(
-  releases: ReadonlyArray<{
-    readonly tag_name: string;
-    readonly draft?: boolean | undefined;
-    readonly prerelease?: boolean | undefined;
-  }>,
+export function newestCliRelease(
+  releases: ReadonlyArray<CliReleaseEntry>,
   channel: CliReleaseChannel,
   options?: { readonly includeDrafts?: boolean },
-): string | undefined {
+): SelectedCliRelease | undefined {
   for (const release of releases) {
     if (release.draft && options?.includeDrafts !== true) continue;
     const version = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(release.tag_name)?.[1];
     if (version === undefined) continue;
-    if (channel === "stable") {
-      if (release.prerelease === true || isSemverPrereleaseVersion(version)) continue;
-      return version;
+    const resolvedChannel = cliReleaseChannelForVersion(version, release);
+    if (resolvedChannel === channel) {
+      return { version, channel: resolvedChannel };
     }
-    if (channel === "preview") {
-      if (
-        cliReleaseChannelOf(version) === "preview" ||
-        ((release.prerelease === true || isSemverPrereleaseVersion(version)) &&
-          cliReleaseChannelOf(version) !== "nightly")
-      ) {
-        return version;
-      }
-      continue;
-    }
-    if (cliReleaseChannelOf(version) === channel) return version;
   }
   return undefined;
+}
+
+/** Draft assets are not publicly downloadable; include them only when authenticated. */
+export function newestCliReleaseVersion(
+  releases: ReadonlyArray<CliReleaseEntry>,
+  channel: CliReleaseChannel,
+  options?: { readonly includeDrafts?: boolean },
+): string | undefined {
+  return newestCliRelease(releases, channel, options)?.version;
 }
 
 const NpmReleaseMigrationManifest = Schema.Struct({

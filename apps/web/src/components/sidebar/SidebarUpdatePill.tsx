@@ -200,14 +200,18 @@ export async function installLocalUpdate(
   }
 }
 
-export function SidebarUpdatePill() {
-  if (!isElectron && !hasCloudPublicConfig()) return null;
-  return <SidebarUpdatePillGate />;
+function hasDesktopBridgeRuntime(): boolean {
+  return typeof window !== "undefined" && window.desktopBridge !== undefined;
 }
 
-function SidebarUpdatePillGate() {
+export function SidebarUpdatePill() {
+  const hasDesktopBridge = hasDesktopBridgeRuntime();
+  if ((!isElectron || !hasDesktopBridge) && !hasCloudPublicConfig()) return null;
+  return <SidebarUpdatePillGate hasDesktopBridge={hasDesktopBridge} />;
+}
+
+function SidebarUpdatePillGate({ hasDesktopBridge }: { readonly hasDesktopBridge: boolean }) {
   const state = useDesktopUpdateState();
-  const hasDesktopBridge = typeof window !== "undefined" && window.desktopBridge !== undefined;
   if (
     !shouldMountSidebarUpdateControl({
       isElectron,

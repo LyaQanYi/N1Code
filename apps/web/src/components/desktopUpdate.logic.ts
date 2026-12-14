@@ -276,7 +276,7 @@ export function shouldMountSidebarUpdateControl({
   readonly hasCloudConfig: boolean;
   readonly hasDesktopBridge: boolean;
 }): boolean {
-  if (!isElectron && !hasCloudConfig) return false;
+  if ((!isElectron || !hasDesktopBridge) && !hasCloudConfig) return false;
   if (isDesktopUpdateDisabled(state)) return false;
   // Wait for the initial desktop IPC snapshot so disabled local-only Electron builds
   // never mount fleet update subscriptions before state settles.

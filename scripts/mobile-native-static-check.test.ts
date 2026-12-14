@@ -11,7 +11,9 @@ import {
   collectSources,
   defaultNativeSourceScanTargets,
   makeMobileNativeStaticCheckCommand,
+  NativeStaticCheckCommandError,
   NativeStaticCheckMissingToolError,
+  NativeStaticCheckProcessError,
   requireKotlinTools,
   requireNativeTools,
   runNativeStaticChecks,
@@ -28,6 +30,7 @@ const makeFixtureRepo = Effect.gen(function* () {
   const files = [
     // apps/mobile handwritten sources
     "apps/mobile/modules/t3-terminal/ios/TerminalView.swift",
+    "apps/mobile/modules/t3-review-diff/tests/ios/main.swift",
     "apps/mobile/modules/t3-terminal/android/TerminalView.kt",
     "apps/mobile/modules/t3-highlights/cpp/HybridT3Highlights.cpp",
     // apps/mobile generated folders (must be skipped)
@@ -60,11 +63,13 @@ const makeFixtureRepo = Effect.gen(function* () {
         label: "apps/mobile",
         directory: mobileRoot,
         skipGeneratedTopLevelDirs: true,
+        enforcement: "strict" as const,
       },
       {
         label: "apps/mobile-nitro/Modules",
         directory: nitroModulesRoot,
         skipGeneratedTopLevelDirs: false,
+        enforcement: "advisory" as const,
       },
     ] as const,
   };
@@ -78,8 +83,11 @@ it.layer(NodeServices.layer)("mobile-native-static-check", (it) => {
         const path = yield* Path.Path;
         const targets = yield* defaultNativeSourceScanTargets();
         assert.deepStrictEqual(
-          targets.map((target) => target.label),
-          ["apps/mobile", "apps/mobile-nitro/Modules"],
+          targets.map((target) => ({ label: target.label, enforcement: target.enforcement })),
+          [
+            { label: "apps/mobile", enforcement: "strict" },
+            { label: "apps/mobile-nitro/Modules", enforcement: "advisory" },
+          ],
         );
 
         const sources = yield* collectAllNativeSources(targets);
@@ -125,6 +133,7 @@ it.layer(NodeServices.layer)("mobile-native-static-check", (it) => {
         mobileOnly.map((file) => path.relative(fixture.repoRoot, file).replaceAll("\\", "/")),
         [
           "apps/mobile/modules/t3-highlights/cpp/HybridT3Highlights.cpp",
+          "apps/mobile/modules/t3-review-diff/tests/ios/main.swift",
           "apps/mobile/modules/t3-terminal/android/TerminalView.kt",
           "apps/mobile/modules/t3-terminal/ios/TerminalView.swift",
         ],
@@ -139,6 +148,7 @@ it.layer(NodeServices.layer)("mobile-native-static-check", (it) => {
           "apps/mobile-nitro/Modules/T3Platform/android/src/main/java/HybridT3Platform.kt",
           "apps/mobile-nitro/Modules/T3Platform/ios/HybridT3Platform.swift",
           "apps/mobile/modules/t3-highlights/cpp/HybridT3Highlights.cpp",
+          "apps/mobile/modules/t3-review-diff/tests/ios/main.swift",
           "apps/mobile/modules/t3-terminal/android/TerminalView.kt",
           "apps/mobile/modules/t3-terminal/ios/TerminalView.swift",
         ],
@@ -190,81 +200,244 @@ it.layer(NodeServices.layer)("mobile-native-static-check", (it) => {
     }),
   );
 
-  it.effect("runs linters across both mobile and mobile-nitro sources and honors strictTools", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixtureRepo;
-      const invoked: Array<{
-        readonly command: string;
-        readonly args: ReadonlyArray<string>;
-        readonly cwd: string;
-      }> = [];
-      const recordCommand = (command: string, args: ReadonlyArray<string>, cwd: string) =>
-        Effect.sync(() => {
-          invoked.push({ command, args, cwd });
+  it.effect(
+    "runs linters per target, honors .swiftlint.yml scoping, and enforces strictTools",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixtureRepo;
+        const invoked: Array<{
+          readonly command: string;
+          readonly args: ReadonlyArray<string>;
+          readonly cwd: string;
+        }> = [];
+        const recordCommand = (command: string, args: ReadonlyArray<string>, cwd: string) =>
+          Effect.sync(() => {
+            invoked.push({ command, args, cwd });
+          });
+
+        // Strict mode fails fast without invoking any linter when swiftlint is absent.
+        const strictError = yield* runNativeStaticChecks({
+          strictTools: true,
+          repoRoot: fixture.repoRoot,
+          mobileConfigRoot: fixture.mobileRoot,
+          targets: fixture.targets,
+          checkTool: (tool: NativeToolCommand) => Effect.succeed(tool !== "swiftlint"),
+          execCommand: recordCommand,
+        }).pipe(Effect.flip);
+        assert.instanceOf(strictError, NativeStaticCheckMissingToolError);
+        assert.deepStrictEqual(strictError.commands, ["swiftlint"]);
+        assert.strictEqual(invoked.length, 0);
+
+        // Default mode skips missing swiftlint once and runs ktlint + detekt per target.
+        const defaultResult = yield* runNativeStaticChecks({
+          strictTools: false,
+          repoRoot: fixture.repoRoot,
+          mobileConfigRoot: fixture.mobileRoot,
+          targets: fixture.targets,
+          checkTool: (tool: NativeToolCommand) => Effect.succeed(tool !== "swiftlint"),
+          execCommand: recordCommand,
         });
+        assert.deepStrictEqual(defaultResult.skippedTools, ["swiftlint"]);
+        assert.deepStrictEqual(defaultResult.advisoryFailures, []);
+        assert.deepStrictEqual(
+          invoked.map((entry) => ({
+            command: entry.command,
+            cwd: entry.cwd,
+            args: entry.args.map((arg) => arg.replaceAll("\\", "/")),
+          })),
+          [
+            {
+              command: "ktlint",
+              cwd: fixture.mobileRoot,
+              args: ["modules/t3-terminal/android/TerminalView.kt"],
+            },
+            {
+              command: "detekt",
+              cwd: fixture.mobileRoot,
+              args: [
+                "--config",
+                "detekt.yml",
+                "--input",
+                "modules/t3-terminal/android/TerminalView.kt",
+                "--build-upon-default-config",
+              ],
+            },
+            {
+              command: "ktlint",
+              cwd: fixture.repoRoot,
+              args: [
+                "apps/mobile-nitro/Modules/T3Platform/android/src/main/java/HybridT3Platform.kt",
+              ],
+            },
+            {
+              command: "detekt",
+              cwd: fixture.repoRoot,
+              args: [
+                "--config",
+                "apps/mobile/detekt.yml",
+                "--input",
+                "apps/mobile-nitro/Modules/T3Platform/android/src/main/java/HybridT3Platform.kt",
+                "--build-upon-default-config",
+              ],
+            },
+          ],
+        );
 
-      // Strict mode fails fast without invoking any linter when swiftlint is absent.
-      const strictError = yield* runNativeStaticChecks({
-        strictTools: true,
-        repoRoot: fixture.repoRoot,
-        mobileConfigRoot: fixture.mobileRoot,
-        targets: fixture.targets,
-        checkTool: (tool: NativeToolCommand) => Effect.succeed(tool !== "swiftlint"),
-        execCommand: recordCommand,
-      }).pipe(Effect.flip);
-      assert.instanceOf(strictError, NativeStaticCheckMissingToolError);
-      assert.deepStrictEqual(strictError.commands, ["swiftlint"]);
-      assert.strictEqual(invoked.length, 0);
+        // When all tools are present:
+        // - apps/mobile runs swiftlint without explicit paths from apps/mobile so .swiftlint.yml
+        //   included/excluded rules filter out tests/ios/main.swift.
+        // - apps/mobile-nitro/Modules runs swiftlint without --strict in advisory mode.
+        invoked.length = 0;
+        const fullResult = yield* runNativeStaticChecks({
+          strictTools: true,
+          repoRoot: fixture.repoRoot,
+          mobileConfigRoot: fixture.mobileRoot,
+          targets: fixture.targets,
+          checkTool: () => Effect.succeed(true),
+          execCommand: recordCommand,
+        });
+        assert.deepStrictEqual(fullResult.skippedTools, []);
+        assert.deepStrictEqual(fullResult.advisoryFailures, []);
+        assert.deepStrictEqual(
+          invoked.map((entry) => ({
+            command: entry.command,
+            cwd: entry.cwd,
+            args: entry.args.map((arg) => arg.replaceAll("\\", "/")),
+          })),
+          [
+            {
+              command: "swiftlint",
+              cwd: fixture.mobileRoot,
+              args: ["lint", "--config", ".swiftlint.yml", "--strict"],
+            },
+            {
+              command: "ktlint",
+              cwd: fixture.mobileRoot,
+              args: ["modules/t3-terminal/android/TerminalView.kt"],
+            },
+            {
+              command: "detekt",
+              cwd: fixture.mobileRoot,
+              args: [
+                "--config",
+                "detekt.yml",
+                "--input",
+                "modules/t3-terminal/android/TerminalView.kt",
+                "--build-upon-default-config",
+              ],
+            },
+            {
+              command: "swiftlint",
+              cwd: fixture.repoRoot,
+              args: [
+                "lint",
+                "--config",
+                "apps/mobile/.swiftlint.yml",
+                "apps/mobile-nitro/Modules/T3Platform/ios/HybridT3Platform.swift",
+              ],
+            },
+            {
+              command: "ktlint",
+              cwd: fixture.repoRoot,
+              args: [
+                "apps/mobile-nitro/Modules/T3Platform/android/src/main/java/HybridT3Platform.kt",
+              ],
+            },
+            {
+              command: "detekt",
+              cwd: fixture.repoRoot,
+              args: [
+                "--config",
+                "apps/mobile/detekt.yml",
+                "--input",
+                "apps/mobile-nitro/Modules/T3Platform/android/src/main/java/HybridT3Platform.kt",
+                "--build-upon-default-config",
+              ],
+            },
+          ],
+        );
+      }),
+  );
 
-      // Default mode skips missing swiftlint and runs ktlint + detekt on both mobile and Nitro Kotlin files.
-      const defaultResult = yield* runNativeStaticChecks({
-        strictTools: false,
-        repoRoot: fixture.repoRoot,
-        mobileConfigRoot: fixture.mobileRoot,
-        targets: fixture.targets,
-        checkTool: (tool: NativeToolCommand) => Effect.succeed(tool !== "swiftlint"),
-        execCommand: recordCommand,
-      });
-      assert.deepStrictEqual(defaultResult.skippedTools, ["swiftlint"]);
-      assert.deepStrictEqual(
-        invoked.map((entry) => entry.command),
-        ["ktlint", "detekt"],
-      );
-      assert.deepStrictEqual(
-        invoked[0]?.args.map((arg) => arg.replaceAll("\\", "/")),
-        [
-          "apps/mobile-nitro/Modules/T3Platform/android/src/main/java/HybridT3Platform.kt",
-          "apps/mobile/modules/t3-terminal/android/TerminalView.kt",
-        ],
-      );
+  it.effect(
+    "keeps apps/mobile strict while treating apps/mobile-nitro/Modules command exits as advisory",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixtureRepo;
 
-      // When all tools are present, swiftlint receives explicit Swift paths from both apps/mobile and apps/mobile-nitro/Modules.
-      invoked.length = 0;
-      const fullResult = yield* runNativeStaticChecks({
-        strictTools: true,
-        repoRoot: fixture.repoRoot,
-        mobileConfigRoot: fixture.mobileRoot,
-        targets: fixture.targets,
-        checkTool: () => Effect.succeed(true),
-        execCommand: recordCommand,
-      });
-      assert.deepStrictEqual(fullResult.skippedTools, []);
-      assert.deepStrictEqual(
-        invoked.map((entry) => entry.command),
-        ["swiftlint", "ktlint", "detekt"],
-      );
-      assert.deepStrictEqual(
-        invoked[0]?.args.map((arg) => arg.replaceAll("\\", "/")),
-        [
-          "lint",
-          "--config",
-          "apps/mobile/.swiftlint.yml",
-          "--strict",
-          "apps/mobile-nitro/Modules/T3Platform/ios/HybridT3Platform.swift",
-          "apps/mobile/modules/t3-terminal/ios/TerminalView.swift",
-        ],
-      );
-    }),
+        // Non-zero lint exits on advisory mobile-nitro target are reported without failing strict checks.
+        const advisoryResult = yield* runNativeStaticChecks({
+          strictTools: true,
+          repoRoot: fixture.repoRoot,
+          mobileConfigRoot: fixture.mobileRoot,
+          targets: fixture.targets,
+          checkTool: () => Effect.succeed(true),
+          execCommand: (command, args, cwd) =>
+            cwd === fixture.repoRoot
+              ? Effect.fail(
+                  new NativeStaticCheckCommandError({
+                    command,
+                    argumentCount: args.length,
+                    cwd,
+                    shell: false,
+                    exitCode: command === "ktlint" ? 1 : 2,
+                  }),
+                )
+              : Effect.void,
+        });
+        assert.deepStrictEqual(advisoryResult.advisoryFailures, [
+          { target: "apps/mobile-nitro/Modules", tool: "swiftlint", exitCode: 2 },
+          { target: "apps/mobile-nitro/Modules", tool: "ktlint", exitCode: 1 },
+          { target: "apps/mobile-nitro/Modules", tool: "detekt", exitCode: 2 },
+        ]);
+
+        // Non-zero lint exits on strict apps/mobile still fail the check.
+        const strictFailure = yield* runNativeStaticChecks({
+          strictTools: true,
+          repoRoot: fixture.repoRoot,
+          mobileConfigRoot: fixture.mobileRoot,
+          targets: fixture.targets,
+          checkTool: () => Effect.succeed(true),
+          execCommand: (command, args, cwd) =>
+            cwd === fixture.mobileRoot && command === "swiftlint"
+              ? Effect.fail(
+                  new NativeStaticCheckCommandError({
+                    command,
+                    argumentCount: args.length,
+                    cwd,
+                    shell: false,
+                    exitCode: 2,
+                  }),
+                )
+              : Effect.void,
+        }).pipe(Effect.flip);
+        assert.instanceOf(strictFailure, NativeStaticCheckCommandError);
+        assert.strictEqual(strictFailure.command, "swiftlint");
+
+        // Process spawn errors on advisory targets still fail rather than being swallowed.
+        const spawnFailure = yield* runNativeStaticChecks({
+          strictTools: true,
+          repoRoot: fixture.repoRoot,
+          mobileConfigRoot: fixture.mobileRoot,
+          targets: fixture.targets,
+          checkTool: () => Effect.succeed(true),
+          execCommand: (command, args, cwd) =>
+            cwd === fixture.repoRoot && command === "swiftlint"
+              ? Effect.fail(
+                  new NativeStaticCheckProcessError({
+                    operation: "spawn",
+                    command,
+                    argumentCount: args.length,
+                    cwd,
+                    shell: false,
+                    cause: new Error("ENOENT"),
+                  }),
+                )
+              : Effect.void,
+        }).pipe(Effect.flip);
+        assert.instanceOf(spawnFailure, NativeStaticCheckProcessError);
+        assert.strictEqual(spawnFailure.command, "swiftlint");
+      }),
   );
 
   it.effect("parses the --strict-tools CLI flag with false as default", () =>

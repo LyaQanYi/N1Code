@@ -66,6 +66,7 @@ vi.mock("electron", () => ({
       appListeners.delete(eventName);
     },
     getPreferredSystemLanguages: () => electronApp.preferredSystemLanguages,
+    getPath: (name: string) => (name === "sessionData" || name === "userData" ? storage.root : ""),
   },
   BrowserWindow: { fromWebContents },
   session: {
@@ -176,10 +177,10 @@ describe("BrowserSession", () => {
         clearCache: vi.fn(() => Promise.resolve()),
         clearStorageData: vi.fn(() => Promise.resolve()),
         closeAllConnections: vi.fn(() => Promise.resolve()),
-        // Like Electron, only a `persist:` partition has storage on disk.
+        // Like Electron, only a `persist:` partition has storage on disk, under `Partitions/<name>`.
         storagePath:
           storage.root !== "" && partition.startsWith("persist:")
-            ? `${storage.root}/Partitions/${partition}`
+            ? `${storage.root}/Partitions/${partition.slice("persist:".length)}`
             : null,
         getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 t3code/0.0.27"),
         setPermissionRequestHandler: vi.fn(),
@@ -739,7 +740,7 @@ describe("BrowserSession", () => {
       const fs = yield* FileSystem.FileSystem;
       assert.isTrue(
         yield* fs.exists(
-          `${storage.root}/Partitions/${persistent}/n1code-certificate-approvals.json`,
+          `${storage.root}/Partitions/${persistent.slice("persist:".length)}/n1code-certificate-approvals.json`,
         ),
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -757,7 +758,7 @@ describe("BrowserSession", () => {
           return yield* browserSessions.getPartition("scope-legacy");
         }).pipe(Effect.provide(layer));
 
-        const partitionDir = `${storage.root}/Partitions/${partition}`;
+        const partitionDir = `${storage.root}/Partitions/${partition.slice("persist:".length)}`;
         const legacyFile = `${partitionDir}/t3code-certificate-approvals.json`;
         yield* fs.makeDirectory(partitionDir, { recursive: true });
         yield* fs.writeFileString(
@@ -781,6 +782,153 @@ describe("BrowserSession", () => {
 
           yield* browserSessions.clearCookies([partition]);
           assert.isFalse(yield* fs.exists(legacyFile));
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "reuses an existing legacy partition directory to preserve session data and certificate approvals",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        storage.root = yield* fs.makeTempDirectoryScoped();
+        const url = "https://localhost:18443/";
+
+        const { canonicalDefault, canonicalProfile } = yield* Effect.gen(function* () {
+          const browserSessions = yield* BrowserSession.BrowserSession;
+          return {
+            canonicalDefault: yield* browserSessions.getPartition("scope-upgraded"),
+            canonicalProfile: yield* browserSessions.getPartition(
+              '["scope-upgraded","work"]',
+              true,
+              "profile",
+            ),
+          };
+        }).pipe(Effect.provide(layer));
+
+        assert.isTrue(canonicalDefault.startsWith("persist:n1code-preview-"));
+        assert.isTrue(canonicalProfile.startsWith("persist:n1code-preview-profile-"));
+        const defaultSuffix = canonicalDefault.slice("persist:n1code-preview-".length);
+        const profileSuffix = canonicalProfile.slice("persist:n1code-preview-".length);
+        const legacyDefault = `persist:t3code-preview-${defaultSuffix}`;
+        const legacyProfile = `persist:t3code-preview-${profileSuffix}`;
+        const legacyDefaultDir = `${storage.root}/Partitions/t3code-preview-${defaultSuffix}`;
+        const legacyProfileDir = `${storage.root}/Partitions/t3code-preview-${profileSuffix}`;
+        const legacyCookiesFile = `${legacyDefaultDir}/Cookies`;
+        const legacyLocalStorageFile = `${legacyDefaultDir}/Local Storage/leveldb/000001.ldb`;
+        const legacyApprovalsFile = `${legacyDefaultDir}/t3code-certificate-approvals.json`;
+
+        yield* fs.makeDirectory(`${legacyDefaultDir}/Local Storage/leveldb`, { recursive: true });
+        yield* fs.writeFileString(legacyCookiesFile, "existing-login-cookies");
+        yield* fs.writeFileString(legacyLocalStorageFile, "existing-site-data");
+        yield* fs.writeFileString(
+          legacyApprovalsFile,
+          JSON.stringify([
+            {
+              origin: "https://localhost:18443",
+              fingerprint: selfSignedCertificate.fingerprint,
+              error: "net::ERR_CERT_AUTHORITY_INVALID",
+            },
+          ]),
+        );
+        yield* fs.makeDirectory(legacyProfileDir, { recursive: true });
+        yield* fs.writeFileString(`${legacyProfileDir}/Cookies`, "existing-profile-cookies");
+
+        fromPartition.mockClear();
+        sessions.clear();
+        appListeners.clear();
+
+        yield* Effect.gen(function* () {
+          const browserSessions = yield* BrowserSession.BrowserSession;
+
+          // Opening session before getPartition (matching preview IPC getConfig) reuses the legacy partition.
+          const openedDefault = yield* browserSessions.getSession("scope-upgraded");
+          const resolvedDefault = yield* browserSessions.getPartition("scope-upgraded");
+          assert.strictEqual(resolvedDefault, legacyDefault);
+          assert.isTrue(browserSessions.isPartition(resolvedDefault));
+          assert.strictEqual(openedDefault.storagePath, legacyDefaultDir);
+          assert.strictEqual(yield* fs.readFileString(legacyCookiesFile), "existing-login-cookies");
+          assert.strictEqual(
+            yield* fs.readFileString(legacyLocalStorageFile),
+            "existing-site-data",
+          );
+          assert.isFalse(
+            yield* fs.exists(`${storage.root}/Partitions/n1code-preview-${defaultSuffix}`),
+          );
+
+          showMessageBox.mockReset();
+          showMessageBox.mockReturnValue(1);
+          assert.isTrue(yield* certificateError(openedDefault, { url }).trusted);
+          assert.strictEqual(showMessageBox.mock.calls.length, 0);
+
+          // Calling getPartition before getSession on a named profile also reuses its legacy directory.
+          const resolvedProfile = yield* browserSessions.getPartition(
+            '["scope-upgraded","work"]',
+            true,
+            "profile",
+          );
+          assert.strictEqual(resolvedProfile, legacyProfile);
+          const openedProfile = yield* browserSessions.getSession(
+            '["scope-upgraded","work"]',
+            true,
+            "profile",
+          );
+          assert.strictEqual(openedProfile.storagePath, legacyProfileDir);
+
+          // Brand-new profiles without a legacy directory continue using the n1code partition prefix.
+          const freshPartition = yield* browserSessions.getPartition("scope-fresh");
+          assert.isTrue(freshPartition.startsWith("persist:n1code-preview-"));
+          assert.deepStrictEqual(
+            fromPartition.mock.calls.map(([partition]) => partition),
+            [legacyDefault, legacyProfile],
+          );
+
+          // Clearing cookies on the reused legacy partition clears storage and deletes legacy approvals.
+          yield* browserSessions.clearCookies([resolvedDefault]);
+          assert.strictEqual(sessions.get(legacyDefault)?.clearStorageData.mock.calls.length, 1);
+          assert.isFalse(yield* fs.exists(legacyApprovalsFile));
+          assert.isFalse(yield* certificateError(openedDefault, { url }).trusted);
+          assert.strictEqual(showMessageBox.mock.calls.length, 1);
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "prefers canonical partition when both directories exist and ignores non-directory legacy entries",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        storage.root = yield* fs.makeTempDirectoryScoped();
+
+        const { canonicalBoth, canonicalFileOnly } = yield* Effect.gen(function* () {
+          const browserSessions = yield* BrowserSession.BrowserSession;
+          return {
+            canonicalBoth: yield* browserSessions.getPartition("scope-both"),
+            canonicalFileOnly: yield* browserSessions.getPartition("scope-file-only"),
+          };
+        }).pipe(Effect.provide(layer));
+
+        const bothSuffix = canonicalBoth.slice("persist:n1code-preview-".length);
+        const fileOnlySuffix = canonicalFileOnly.slice("persist:n1code-preview-".length);
+
+        yield* fs.makeDirectory(`${storage.root}/Partitions/n1code-preview-${bothSuffix}`, {
+          recursive: true,
+        });
+        yield* fs.makeDirectory(`${storage.root}/Partitions/t3code-preview-${bothSuffix}`, {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          `${storage.root}/Partitions/t3code-preview-${fileOnlySuffix}`,
+          "not-a-directory",
+        );
+
+        yield* Effect.gen(function* () {
+          const browserSessions = yield* BrowserSession.BrowserSession;
+          assert.strictEqual(yield* browserSessions.getPartition("scope-both"), canonicalBoth);
+          assert.strictEqual(
+            yield* browserSessions.getPartition("scope-file-only"),
+            canonicalFileOnly,
+          );
         }).pipe(Effect.provide(layer));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

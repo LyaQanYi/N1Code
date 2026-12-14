@@ -3,6 +3,6 @@
   "name": "N1 Code SnapShots",
   "description": "Allows N1 Code to capture the focused window, identify it for optional accessibility text, and animate it into N1 Code. Disable this extension to revoke access.",
   "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
-  "version": 3,
+  "version": 4,
   "url": "https://github.com/LyaQanYi/N1Code"
 }

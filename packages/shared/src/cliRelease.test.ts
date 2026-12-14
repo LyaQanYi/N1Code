@@ -10,9 +10,12 @@ import {
   cliArchiveFileName,
   cliArchiveTarCommand,
   cliExecutableName,
+  cliReleaseChannelForVersion,
   cliReleaseDownloadBaseUrl,
+  cliReleaseTagUrl,
   isSemverPrereleaseVersion,
   matchesCliRuntimeVersionOutput,
+  newestCliRelease,
   newestCliReleaseVersion,
   parseChecksums,
 } from "./cliRelease.ts";
@@ -40,7 +43,7 @@ describe("cliRelease", () => {
     expect(cliArchiveTarCommand("win32", {})).toBe("C:\\Windows\\System32\\tar.exe");
   });
 
-  it("picks the newest non-draft release on the requested channel and excludes prereleases from stable", () => {
+  it("picks the newest non-draft release on the requested channel and propagates its resolved channel", () => {
     const releases = [
       { tag_name: "v1.2.4-preview.20260912.9", draft: true, prerelease: true },
       { tag_name: "v1.2.4-preview.20260912.8", prerelease: true },
@@ -52,22 +55,46 @@ describe("cliRelease", () => {
       { tag_name: "v1.2.3", prerelease: false },
       { tag_name: "v1.2.3-nightly.20260911.2", prerelease: true },
     ];
+    expect(newestCliRelease(releases, "preview")).toEqual({
+      version: "1.2.4-preview.20260912.8",
+      channel: "preview",
+    });
+    expect(newestCliRelease(releases, "preview", { includeDrafts: true })).toEqual({
+      version: "1.2.4-preview.20260912.9",
+      channel: "preview",
+    });
+    expect(newestCliRelease(releases, "nightly")).toEqual({
+      version: "1.2.4-nightly.20260912.7",
+      channel: "nightly",
+    });
+    expect(newestCliRelease(releases, "stable")).toEqual({
+      version: "1.2.3",
+      channel: "stable",
+    });
     expect(newestCliReleaseVersion(releases, "preview")).toBe("1.2.4-preview.20260912.8");
     expect(newestCliReleaseVersion(releases, "preview", { includeDrafts: true })).toBe(
       "1.2.4-preview.20260912.9",
     );
     expect(newestCliReleaseVersion(releases, "nightly")).toBe("1.2.4-nightly.20260912.7");
     expect(newestCliReleaseVersion(releases, "stable")).toBe("1.2.3");
-    expect(
-      newestCliReleaseVersion([{ tag_name: "v0.1.1", prerelease: true }], "stable"),
-    ).toBeUndefined();
-    expect(newestCliReleaseVersion([{ tag_name: "v0.1.1", prerelease: true }], "preview")).toBe(
-      "0.1.1",
+    expect(newestCliRelease([{ tag_name: "v0.1.1", prerelease: true }], "stable")).toBeUndefined();
+    expect(newestCliRelease([{ tag_name: "v0.1.1", prerelease: true }], "preview")).toEqual({
+      version: "0.1.1",
+      channel: "preview",
+    });
+    expect(newestCliRelease([{ tag_name: "v1.2.4-rc.1" }], "stable")).toBeUndefined();
+    expect(newestCliRelease([{ tag_name: "v1.2.4-beta.1" }], "stable")).toBeUndefined();
+    expect(newestCliRelease([{ tag_name: "v1.2.4-rc.1" }], "preview")).toEqual({
+      version: "1.2.4-rc.1",
+      channel: "preview",
+    });
+    expect(newestCliRelease([{ tag_name: "v1.2.3" }], "preview")).toBeUndefined();
+    expect(cliReleaseChannelForVersion("0.1.1")).toBe("stable");
+    expect(cliReleaseChannelForVersion("0.1.1", { prerelease: true })).toBe("preview");
+    expect(cliReleaseChannelForVersion("1.2.4-rc.1")).toBe("preview");
+    expect(cliReleaseChannelForVersion("1.2.4-nightly.20260912.7", { prerelease: true })).toBe(
+      "nightly",
     );
-    expect(newestCliReleaseVersion([{ tag_name: "v1.2.4-rc.1" }], "stable")).toBeUndefined();
-    expect(newestCliReleaseVersion([{ tag_name: "v1.2.4-beta.1" }], "stable")).toBeUndefined();
-    expect(newestCliReleaseVersion([{ tag_name: "v1.2.4-rc.1" }], "preview")).toBe("1.2.4-rc.1");
-    expect(newestCliReleaseVersion([{ tag_name: "v1.2.3" }], "preview")).toBeUndefined();
     expect(isSemverPrereleaseVersion("0.1.1-rc.1")).toBe(true);
     expect(isSemverPrereleaseVersion("0.1.1-beta.1+build.4")).toBe(true);
     expect(isSemverPrereleaseVersion("0.1.1+build.4")).toBe(false);
@@ -84,6 +111,9 @@ describe("cliRelease", () => {
     expect(cliExecutableName("linux")).toBe("n1");
     expect(cliExecutableName("win32")).toBe("n1.exe");
     expect(CLI_RELEASES_PAGE_URL).toBe("https://github.com/LyaQanYi/N1Code/releases");
+    expect(cliReleaseTagUrl("0.1.1")).toBe(
+      "https://api.github.com/repos/LyaQanYi/N1Code/releases/tags/v0.1.1",
+    );
     expect(cliReleaseDownloadBaseUrl("0.1.0")).toBe(
       "https://github.com/LyaQanYi/N1Code/releases/download/v0.1.0",
     );

@@ -4,7 +4,10 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 
@@ -13,6 +16,7 @@ import {
   collectAndMergeWorktree,
 } from "./WorktreeCollectMergeService.ts";
 
+vi.mock("node:child_process", { spy: true });
 vi.mock("node:fs/promises", { spy: true });
 
 function git(cwd: string, args: ReadonlyArray<string>): string {
@@ -1977,5 +1981,402 @@ describe("WorktreeCollectMergeService", () => {
       expect(resB.merged).toBe(true);
       expect(yield* worktreeCollectMergeTesting.activeMergeLockKeys).toEqual([]);
     }),
+  );
+
+  it.effect(
+    "aborts cleanly when parent switches to another clean branch at the same SHA during snapshot fingerprinting",
+    () =>
+      Effect.gen(function* () {
+        const actualFsp = yield* Effect.promise(() =>
+          vi.importActual<typeof import("node:fs/promises")>("node:fs/promises"),
+        );
+
+        for (const strategy of ["squash", "merge"] as const) {
+          const { repoDir, wtDir, branchName } = yield* Effect.promise(() =>
+            createRepoWithWorktree(`worker/parent-switch-fp-${strategy}`),
+          );
+          const shaBefore = git(repoDir, ["rev-parse", "HEAD"]);
+          git(repoDir, ["branch", "branch-b", "main"]);
+          expect(git(repoDir, ["rev-parse", "refs/heads/branch-b"])).toBe(shaBefore);
+
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(wtDir, "untracked-trigger.txt"), "child work\n"),
+          );
+
+          const preview = yield* collectAndMergeWorktree({
+            parentCwd: repoDir,
+            childWorktreePath: wtDir,
+            childBranch: branchName,
+            strategy: "diff_only",
+          });
+          expect(preview.errorCode).toBeNull();
+          expect(preview.targetBranch).toBe("main");
+          expect(preview.targetHeadSha).toBe(shaBefore);
+          expect(preview.snapshotId).toMatch(/^snap_[0-9a-f]{24}$/u);
+
+          let switchedDuringFingerprint = false;
+          const openSpy = vi.spyOn(NodeFSP, "open").mockImplementation(async (...args) => {
+            if (!switchedDuringFingerprint && String(args[0]).endsWith("untracked-trigger.txt")) {
+              switchedDuringFingerprint = true;
+              git(repoDir, ["checkout", "-q", "branch-b"]);
+            }
+            return actualFsp.open(...args);
+          });
+
+          const abortedResult = yield* collectAndMergeWorktree({
+            parentCwd: repoDir,
+            childWorktreePath: wtDir,
+            childBranch: branchName,
+            strategy,
+            cleanupWorktree: true,
+            snapshotId: preview.snapshotId!,
+          }).pipe(Effect.ensuring(Effect.sync(() => openSpy.mockRestore())));
+
+          expect(switchedDuringFingerprint).toBe(true);
+          expect(abortedResult.merged).toBe(false);
+          expect(abortedResult.errorCode).toBe("SNAPSHOT_STALE");
+          expect(abortedResult.abortedCleanly).toBe(true);
+          expect(abortedResult.worktreeCleaned).toBe(false);
+          expect(abortedResult.branchDeleted).toBe(false);
+          expect(abortedResult.targetBranch).toBe("branch-b");
+          expect(abortedResult.targetHeadSha).toBe(shaBefore);
+          expect(abortedResult.snapshotId).toBeTruthy();
+          expect(abortedResult.snapshotId).not.toBe(preview.snapshotId);
+          expect(git(repoDir, ["rev-parse", "--abbrev-ref", "HEAD"])).toBe("branch-b");
+          expect(git(repoDir, ["rev-parse", "refs/heads/main"])).toBe(shaBefore);
+          expect(git(repoDir, ["rev-parse", "refs/heads/branch-b"])).toBe(shaBefore);
+          expect(git(repoDir, ["status", "--porcelain"])).toBe("");
+          expect(
+            yield* Effect.promise(() =>
+              NodeFSP.readFile(NodePath.join(wtDir, "untracked-trigger.txt"), "utf8"),
+            ),
+          ).toBe("child work\n");
+
+          // Confirming again with the refreshed snapshotId merges cleanly into branch-b while leaving main untouched.
+          const confirmed = yield* collectAndMergeWorktree({
+            parentCwd: repoDir,
+            childWorktreePath: wtDir,
+            childBranch: branchName,
+            strategy,
+            cleanupWorktree: true,
+            snapshotId: abortedResult.snapshotId!,
+          });
+          expect(confirmed.merged).toBe(true);
+          expect(confirmed.errorCode).toBeNull();
+          expect(confirmed.targetBranch).toBe("branch-b");
+          expect(git(repoDir, ["rev-parse", "refs/heads/main"])).toBe(shaBefore);
+          expect(git(repoDir, ["rev-parse", "refs/heads/branch-b"])).not.toBe(shaBefore);
+        }
+      }),
+  );
+
+  it.effect(
+    "aborts merge and cleanup when child post-commit hook switches branches or rewrites HEAD",
+    () =>
+      Effect.gen(function* () {
+        // Case 1: Child post-commit hook checks out another clean branch.
+        for (const strategy of ["squash", "merge"] as const) {
+          const { repoDir, wtDir, branchName } = yield* Effect.promise(() =>
+            createRepoWithWorktree(`worker/post-commit-switch-${strategy}`),
+          );
+          const innocentBranch = `innocent/other-${strategy}`;
+          git(repoDir, ["checkout", "-q", "-b", innocentBranch]);
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(repoDir, "innocent.txt"), "do not merge or delete\n"),
+          );
+          git(repoDir, ["add", "-A"]);
+          git(repoDir, ["commit", "-m", "innocent branch commit"]);
+          const innocentSha = git(repoDir, ["rev-parse", "HEAD"]);
+          git(repoDir, ["checkout", "-q", "main"]);
+          const parentHeadBefore = git(repoDir, ["rev-parse", "HEAD"]);
+
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(wtDir, "child-work.txt"), "from child\n"),
+          );
+
+          const postCommitHook = NodePath.join(repoDir, ".git", "hooks", "post-commit");
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              postCommitHook,
+              [
+                "#!/bin/sh",
+                "set -e",
+                "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX",
+                `git -C ${shellQuote(wtDir)} checkout -q ${shellQuote(innocentBranch)}`,
+                "exit 0",
+                "",
+              ].join("\n"),
+              { mode: 0o755 },
+            ),
+          );
+
+          const result = yield* collectAndMergeWorktree({
+            parentCwd: repoDir,
+            childWorktreePath: wtDir,
+            childBranch: branchName,
+            strategy,
+            cleanupWorktree: true,
+          });
+
+          expect(result.merged).toBe(false);
+          expect(result.errorCode).toBe("GIT_ERROR");
+          expect(result.abortedCleanly).toBe(true);
+          expect(result.worktreeCleaned).toBe(false);
+          expect(result.branchDeleted).toBe(false);
+          expect(git(repoDir, ["rev-parse", "HEAD"])).toBe(parentHeadBefore);
+          expect(git(repoDir, ["status", "--porcelain"])).toBe("");
+          expect(git(repoDir, ["rev-parse", "--verify", `refs/heads/${innocentBranch}`])).toBe(
+            innocentSha,
+          );
+          expect(
+            gitRaw(repoDir, ["rev-parse", "--verify", `refs/heads/${branchName}`]).status,
+          ).toBe(0);
+          expect(
+            yield* Effect.promise(() =>
+              NodeFSP.stat(wtDir)
+                .then((stat) => stat.isDirectory())
+                .catch(() => false),
+            ),
+          ).toBe(true);
+          expect(
+            yield* Effect.promise(() =>
+              NodeFSP.stat(NodePath.join(repoDir, "innocent.txt"))
+                .then(() => true)
+                .catch(() => false),
+            ),
+          ).toBe(false);
+        }
+
+        // Case 2: Child post-commit hook stays on the same branch but resets HEAD to a sibling commit.
+        {
+          const { repoDir, wtDir, branchName } = yield* Effect.promise(() =>
+            createRepoWithWorktree("worker/post-commit-sibling"),
+          );
+          const childBaseSha = git(wtDir, ["rev-parse", "HEAD"]);
+          git(repoDir, ["checkout", "-q", "-b", "sibling-source", childBaseSha]);
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(repoDir, "sibling.txt"), "wrong sibling commit\n"),
+          );
+          git(repoDir, ["add", "-A"]);
+          git(repoDir, ["commit", "-m", "sibling commit"]);
+          const siblingSha = git(repoDir, ["rev-parse", "HEAD"]);
+          git(repoDir, ["checkout", "-q", "main"]);
+          const parentHeadBefore = git(repoDir, ["rev-parse", "HEAD"]);
+
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(wtDir, "child-real.txt"), "real child work\n"),
+          );
+
+          const postCommitHook = NodePath.join(repoDir, ".git", "hooks", "post-commit");
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              postCommitHook,
+              [
+                "#!/bin/sh",
+                "set -e",
+                "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX",
+                `git -C ${shellQuote(wtDir)} reset -q --hard ${shellQuote(siblingSha)}`,
+                "exit 0",
+                "",
+              ].join("\n"),
+              { mode: 0o755 },
+            ),
+          );
+
+          const result = yield* collectAndMergeWorktree({
+            parentCwd: repoDir,
+            childWorktreePath: wtDir,
+            childBranch: branchName,
+            strategy: "squash",
+            cleanupWorktree: true,
+          });
+
+          expect(result.merged).toBe(false);
+          expect(result.errorCode).toBe("GIT_ERROR");
+          expect(result.abortedCleanly).toBe(true);
+          expect(result.worktreeCleaned).toBe(false);
+          expect(result.branchDeleted).toBe(false);
+          expect(git(repoDir, ["rev-parse", "HEAD"])).toBe(parentHeadBefore);
+          expect(git(repoDir, ["status", "--porcelain"])).toBe("");
+          expect(
+            yield* Effect.promise(() =>
+              NodeFSP.stat(NodePath.join(repoDir, "sibling.txt"))
+                .then(() => true)
+                .catch(() => false),
+            ),
+          ).toBe(false);
+        }
+      }),
+  );
+
+  it.effect(
+    "keeps HEAD, index, and working tree consistent when cancelled right after git update-ref succeeds",
+    () =>
+      Effect.gen(function* () {
+        const actualChildProcess = yield* Effect.promise(() =>
+          vi.importActual<typeof import("node:child_process")>("node:child_process"),
+        );
+
+        const interceptUpdateRefClose = () => {
+          let resolveUpdateRefExited!: () => void;
+          const updateRefExited = new Promise<void>((resolve) => {
+            resolveUpdateRefExited = resolve;
+          });
+          let resolveReleaseClose!: () => void;
+          const releaseClose = new Promise<void>((resolve) => {
+            resolveReleaseClose = resolve;
+          });
+
+          let intercepted = false;
+          const spawnSpy = vi
+            .spyOn(NodeChildProcess, "spawn")
+            .mockImplementation((command, args, options) => {
+              const child = actualChildProcess.spawn(command, args, options);
+              if (
+                !intercepted &&
+                command === "git" &&
+                Array.isArray(args) &&
+                args[0] === "update-ref" &&
+                !args.some((arg) => arg.includes("(rollback)"))
+              ) {
+                intercepted = true;
+                const origEmit: (
+                  this: NodeChildProcess.ChildProcess,
+                  event: string | symbol,
+                  ...emitArgs: ReadonlyArray<unknown>
+                ) => boolean = child.emit;
+                child.emit = ((event: string | symbol, ...emitArgs: ReadonlyArray<unknown>) => {
+                  if (event === "close") {
+                    resolveUpdateRefExited();
+                    void releaseClose.then(() => {
+                      origEmit.call(child, "close", ...emitArgs);
+                    });
+                    return true;
+                  }
+                  return origEmit.call(child, event, ...emitArgs);
+                }) as typeof child.emit;
+              }
+              return child;
+            });
+
+          return {
+            updateRefExited,
+            releaseClose: resolveReleaseClose,
+            cleanup: Effect.sync(() => {
+              resolveReleaseClose();
+              spawnSpy.mockRestore();
+            }),
+          };
+        };
+
+        // Case 1: Cancelled after update-ref succeeds while read-tree sync succeeds inside the uninterruptible region.
+        {
+          const { repoDir, wtDir, branchName } = yield* Effect.promise(() =>
+            createRepoWithWorktree("worker/interrupt-sync-ok"),
+          );
+          const parentHeadBefore = git(repoDir, ["rev-parse", "HEAD"]);
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(wtDir, "child-feature.txt"), "from child\n"),
+          );
+          git(wtDir, ["add", "-A"]);
+          git(wtDir, ["commit", "-m", "child feature"]);
+
+          const gate = interceptUpdateRefClose();
+          yield* Effect.gen(function* () {
+            const mergeFiber = yield* Effect.forkChild(
+              collectAndMergeWorktree({
+                parentCwd: repoDir,
+                childWorktreePath: wtDir,
+                childBranch: branchName,
+                strategy: "squash",
+                cleanupWorktree: true,
+              }),
+            );
+            yield* Effect.promise(() => gate.updateRefExited);
+
+            const headAfterUpdateRef = git(repoDir, ["rev-parse", "HEAD"]);
+            expect(headAfterUpdateRef).not.toBe(parentHeadBefore);
+
+            const interruptFiber = yield* Fiber.interrupt(mergeFiber).pipe(
+              Effect.forkChild({ startImmediately: true }),
+            );
+            yield* Effect.yieldNow;
+            gate.releaseClose();
+
+            yield* Fiber.await(interruptFiber);
+            const mergeExit = yield* Fiber.await(mergeFiber);
+
+            expect(Exit.isFailure(mergeExit) && Cause.hasInterruptsOnly(mergeExit.cause)).toBe(
+              true,
+            );
+            expect(git(repoDir, ["rev-parse", "HEAD"])).toBe(headAfterUpdateRef);
+            expect(git(repoDir, ["diff", "--cached"])).toBe("");
+            expect(git(repoDir, ["status", "--porcelain"])).toBe("");
+            expect(
+              yield* Effect.promise(() =>
+                NodeFSP.readFile(NodePath.join(repoDir, "child-feature.txt"), "utf8"),
+              ),
+            ).toBe("from child\n");
+            expect(yield* worktreeCollectMergeTesting.activeMergeLockKeys).toEqual([]);
+          }).pipe(Effect.ensuring(gate.cleanup));
+        }
+
+        // Case 2: Cancelled after update-ref succeeds while read-tree fails, ensuring rollbackRef still completes.
+        {
+          const { repoDir, wtDir, branchName } = yield* Effect.promise(() =>
+            createRepoWithWorktree("worker/interrupt-sync-rollback"),
+          );
+          const parentHeadBefore = git(repoDir, ["rev-parse", "HEAD"]);
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(wtDir, "child-feature.txt"), "from child\n"),
+          );
+          git(wtDir, ["add", "-A"]);
+          git(wtDir, ["commit", "-m", "child feature"]);
+
+          const gate = interceptUpdateRefClose();
+          yield* Effect.gen(function* () {
+            const mergeFiber = yield* Effect.forkChild(
+              collectAndMergeWorktree({
+                parentCwd: repoDir,
+                childWorktreePath: wtDir,
+                childBranch: branchName,
+                strategy: "squash",
+                cleanupWorktree: true,
+              }),
+            );
+            yield* Effect.promise(() => gate.updateRefExited);
+
+            expect(git(repoDir, ["rev-parse", "HEAD"])).not.toBe(parentHeadBefore);
+            yield* Effect.promise(() =>
+              NodeFSP.writeFile(
+                NodePath.join(repoDir, "child-feature.txt"),
+                "concurrent-parent-file\n",
+              ),
+            );
+
+            const interruptFiber = yield* Fiber.interrupt(mergeFiber).pipe(
+              Effect.forkChild({ startImmediately: true }),
+            );
+            yield* Effect.yieldNow;
+            gate.releaseClose();
+
+            yield* Fiber.await(interruptFiber);
+            const mergeExit = yield* Fiber.await(mergeFiber);
+
+            expect(Exit.isFailure(mergeExit) && Cause.hasInterruptsOnly(mergeExit.cause)).toBe(
+              true,
+            );
+            expect(git(repoDir, ["rev-parse", "HEAD"])).toBe(parentHeadBefore);
+            expect(git(repoDir, ["diff", "--cached"])).toBe("");
+            expect(git(repoDir, ["status", "--porcelain"])).toBe("?? child-feature.txt");
+            expect(
+              yield* Effect.promise(() =>
+                NodeFSP.readFile(NodePath.join(repoDir, "child-feature.txt"), "utf8"),
+              ),
+            ).toBe("concurrent-parent-file\n");
+            expect(yield* worktreeCollectMergeTesting.activeMergeLockKeys).toEqual([]);
+          }).pipe(Effect.ensuring(gate.cleanup));
+        }
+      }),
   );
 });

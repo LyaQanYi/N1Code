@@ -36,10 +36,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("AUR release", 
   it.live.each([
     { nightly: false, naming: "versioned", failure: undefined },
     { nightly: false, naming: "versionless", failure: undefined },
+    { nightly: true, naming: "versioned", failure: undefined },
     { nightly: true, naming: "versionless", failure: undefined },
     { nightly: false, naming: "versioned", failure: "missing" },
+    { nightly: false, naming: "versioned", failure: "version" },
     { nightly: false, naming: "versioned", failure: "digest" },
-  ])("updates architecture-specific sources: %j", ({ nightly, naming, failure }) =>
+  ])("updates x86_64 AppImage sources: %j", ({ nightly, naming, failure }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -63,19 +65,20 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("AUR release", 
       const pkgname = nightly ? "n1code-nightly-bin" : "n1code-bin";
       const prefix =
         naming === "versioned" ? `N1-Code-${version}` : nightly ? "N1-Code-Nightly" : "N1-Code";
+      // Match n1-release.yml: desktop AppImage ships for x86_64 while linux-arm64 ships CLI only.
       const assets = [
-        { name: `${prefix}-x86_64.AppImage`, digest: `sha256:${"a".repeat(64)}` },
         ...(failure === "missing"
           ? []
           : [
               {
                 name:
                   failure === "version"
-                    ? "N1-Code-1.2.2-arm64.AppImage"
-                    : `${prefix}-arm64.AppImage`,
-                digest: failure === "digest" ? "invalid" : `sha256:${"b".repeat(64)}`,
+                    ? "N1-Code-1.2.2-x86_64.AppImage"
+                    : `${prefix}-x86_64.AppImage`,
+                digest: failure === "digest" ? "invalid" : `sha256:${"a".repeat(64)}`,
               },
             ]),
+        { name: `n1-${version}-linux-arm64.tar.gz`, digest: `sha256:${"b".repeat(64)}` },
       ];
       const fixture = path.join(root, "release.json");
       yield* fs.writeFileString(fixture, JSON.stringify({ assets }));
@@ -98,31 +101,28 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("AUR release", 
       const updatedRecipe = yield* fs.readFileString(recipe);
       assert.notInclude(updatedRecipe, "pingdotgg/t3code");
       assert.notInclude(updatedRecipe, "t3code");
-      for (const [arch, upstreamArch, checksum] of [
-        ["x86_64", "x86_64", "a"],
-        ["aarch64", "arm64", "b"],
-      ] as const) {
-        const selected = yield* run(
-          "bash",
-          [
-            "-c",
-            `source PKGBUILD
+      assert.notInclude(updatedRecipe, "aarch64");
+      assert.notInclude(updatedRecipe, "arm64");
+      const selected = yield* run(
+        "bash",
+        [
+          "-c",
+          `source PKGBUILD
           declare -n sources="source_$CARCH" sums="sha256sums_$CARCH"
           printf '%s\\n' "$pkgver" "\${arch[*]}" "\${sources[@]}" "\${sums[@]}" "$_appimage"`,
-          ],
-          packageDir,
-          { ...env, CARCH: arch },
-        );
-        assert.equal(Number(selected.code), 0, selected.stderr);
-        const localName = `N1-Code-${version}-${upstreamArch}.AppImage`;
-        assert.deepEqual(selected.stdout.trim().split("\n"), [
-          version.replace("-nightly.", "_nightly."),
-          "x86_64 aarch64",
-          `${localName}::https://github.com/LyaQanYi/N1Code/releases/download/v${version}/${prefix}-${upstreamArch}.AppImage`,
-          checksum.repeat(64),
-          localName,
-        ]);
-      }
+        ],
+        packageDir,
+        { ...env, CARCH: "x86_64" },
+      );
+      assert.equal(Number(selected.code), 0, selected.stderr);
+      const localName = `N1-Code-${version}-x86_64.AppImage`;
+      assert.deepEqual(selected.stdout.trim().split("\n"), [
+        version.replace("-nightly.", "_nightly."),
+        "x86_64",
+        `${localName}::https://github.com/LyaQanYi/N1Code/releases/download/v${version}/${prefix}-x86_64.AppImage`,
+        "a".repeat(64),
+        localName,
+      ]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
