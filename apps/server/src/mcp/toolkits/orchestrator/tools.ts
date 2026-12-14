@@ -135,7 +135,7 @@ const TaskCancelTool = Tool.make("task_cancel", {
 
 const CollectAndMergeTool = Tool.make("collect_and_merge", {
   description:
-    "Inspect or safely integrate a delegated child thread's isolated Git worktree branch into the parent branch. Supports `strategy: 'diff_only' | 'squash' | 'merge'` with a per-repo merge lock, dirty parent tree guard, and automatic `git merge --abort` / `git reset --merge` rollback on conflict.",
+    "Inspect or merge a delegated child thread's worktree into the parent branch (`diff_only` | `squash` | `merge`) with lock, dirty-tree guard, `snapshotId` check, and conflict rollback.",
   parameters: OrchestratorMcpCollectAndMergeInput,
   success: OrchestratorMcpCollectAndMergeResult,
   failure: OrchestratorMcpFailure,

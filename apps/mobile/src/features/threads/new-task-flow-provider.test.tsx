@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => ({
   projects: vi.fn(),
   status: vi.fn(),
   refs: vi.fn(),
-  readFile: vi.fn(),
+  resolveConfig: vi.fn(),
   session: vi.fn(),
   presentation: vi.fn(),
   registry: vi.fn(),
@@ -59,7 +59,7 @@ vi.mock("../../state/vcs", () => ({
 }));
 vi.mock("../../state/filesystem", () => ({ filesystemEnvironment: {} }));
 vi.mock("../../state/projects", () => ({
-  projectEnvironment: { readFile: mocks.readFile, openScratch: {} },
+  projectEnvironment: { resolveConfig: mocks.resolveConfig, openScratch: {} },
 }));
 vi.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: mocks.session },
@@ -208,8 +208,31 @@ function setup() {
     AsyncResult.success({ authenticated: true, scopes: [AuthFilesystemReadScope] }),
   );
   mocks.session.mockReturnValue(session);
-  const file = Atom.make(AsyncResult.success({ exists: true, contents: "{}" }));
-  mocks.readFile.mockReturnValue(file);
+  const resolvedConfig = Atom.make(
+    AsyncResult.success({
+      status: "missing" as const,
+      fileName: null,
+      filePath: null,
+      file: null,
+      scripts: [],
+      effectiveSettings: {
+        defaultThreadEnvMode: DEFAULT_SERVER_SETTINGS.defaultThreadEnvMode,
+        worktreeSubmodules: DEFAULT_SERVER_SETTINGS.worktreeSubmodules,
+        newWorktreesStartFromOrigin: DEFAULT_SERVER_SETTINGS.newWorktreesStartFromOrigin,
+        defaultRuntimeMode: DEFAULT_SERVER_SETTINGS.defaultRuntimeMode,
+        defaultModelSelection: DEFAULT_SERVER_SETTINGS.defaultModelSelection,
+      },
+      sources: {
+        defaultThreadEnvMode: "environment" as const,
+        worktreeSubmodules: "environment" as const,
+        newWorktreesStartFromOrigin: "environment" as const,
+        defaultRuntimeMode: "environment" as const,
+        defaultModelSelection: "environment" as const,
+      },
+      error: null,
+    }),
+  );
+  mocks.resolveConfig.mockReturnValue(resolvedConfig);
 
   const empty: ComposerDraft = { text: "", attachments: [] };
   const drafts = Atom.make<Record<string, ComposerDraft>>({}).pipe(Atom.keepAlive);
