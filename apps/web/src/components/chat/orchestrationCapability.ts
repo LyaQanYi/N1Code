@@ -17,6 +17,7 @@ import { m, type MessageResolver } from "../../i18n/messages";
 export interface ResolveWebOrchestrationStateInput {
   readonly preferredMode: OrchestrationMode;
   readonly isSubagentThread: boolean;
+  readonly isSideChatThread?: boolean | undefined;
   readonly providerInstanceId: ProviderInstanceId | null;
   readonly providerStatus: Pick<ServerProvider, "orchestrationCapabilities"> | null;
   readonly projection?:
@@ -41,6 +42,7 @@ export function resolveWebOrchestrationState(
   return resolveEffectiveOrchestrationState({
     preferredMode: input.preferredMode,
     isSubagentThread: input.isSubagentThread,
+    isSideChatThread: input.isSideChatThread,
     providerCapabilities: input.providerStatus?.orchestrationCapabilities,
     sessionCapabilities: activeSession?.capabilities,
   });
@@ -59,6 +61,8 @@ export function orchestrationDegradedReasonText(
       return resolve(msg("The N1 MCP server is unavailable for this session."));
     case "subagent_thread":
       return resolve(msg("Subagent threads run in Solo mode."));
+    case "side_chat":
+      return resolve(msg("Side chats run in Solo mode."));
   }
 }
 
@@ -81,6 +85,8 @@ export function orchestrationDegradedPreferenceNote(
       );
     case "subagent_thread":
       return resolve(msg("Subagent threads run in Solo mode."));
+    case "side_chat":
+      return resolve(msg("Side chats run in Solo mode."));
   }
 }
 

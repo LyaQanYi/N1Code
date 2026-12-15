@@ -3006,10 +3006,13 @@ export default function ChatView(props: ChatViewProps) {
   const activeOrchestrationMode: OrchestrationMode = serverThread
     ? resolveOrchestrationMode(serverThread.orchestrationMode)
     : (composerDraftOrchestrationMode ?? orchestrationPreferences.defaultMode);
-  const showOrchestrationModeToggle = activeThread?.lineage.relationshipToParent !== "subagent";
+  const showOrchestrationModeToggle =
+    activeThread?.lineage.relationshipToParent !== "subagent" &&
+    activeThread?.lineage.sideChat !== true;
   const activeOrchestrationState = resolveWebOrchestrationState({
     preferredMode: activeOrchestrationMode,
     isSubagentThread: activeThread?.lineage.relationshipToParent === "subagent",
+    isSideChatThread: activeThread?.lineage.sideChat === true,
     providerInstanceId: activeProviderInstanceId,
     providerStatus: activeProviderStatus,
     projection: serverProjection,

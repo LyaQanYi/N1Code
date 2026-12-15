@@ -297,7 +297,7 @@ const assertNotSoloThread = (caller: Caller) => {
   const scopeSolo = resolveOrchestrationMode(caller.scope.thread?.orchestrationMode) === "solo";
   const shellSolo =
     caller.caller !== undefined &&
-    resolveOrchestrationMode(caller.caller.orchestrationMode) === "solo";
+    McpInvocationContext.threadOrchestrationMode(caller.caller) === "solo";
   return scopeSolo || shellSolo
     ? Effect.fail(
         new OrchestratorMcpFailure({

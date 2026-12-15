@@ -1540,6 +1540,12 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
     }
   }
 
+  if (args.some((arg) => WINDOWS_SHELL_LINE_BREAK_TEST.test(arg))) {
+    yield* Effect.logWarning(
+      "Collapsing line breaks in arguments: this command only runs through cmd.exe",
+      { command: resolvedCommand },
+    );
+  }
   // Build the escaped command line without separate args to avoid Node DEP0190 with shell:true.
   return {
     command: [resolvedCommand, ...args].map(escapeWindowsShellArg).join(" "),

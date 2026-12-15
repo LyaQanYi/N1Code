@@ -323,6 +323,7 @@ type ThreadSettingsSessionProps = {
   readonly orchestrationMode?: OrchestrationMode;
   readonly onUpdateOrchestrationMode?: (mode: OrchestrationMode) => void;
   readonly isSubagentThread?: boolean;
+  readonly isSideChatThread?: boolean;
   readonly isFirstTurn?: boolean;
   readonly workspaceMode?: "local" | "worktree";
   readonly threadProjection?: ResolveMobileOrchestrationStateInput["projection"];
@@ -684,6 +685,7 @@ function ThreadSettingsSessionProvider(
   const orchestrationState = resolveMobileOrchestrationState({
     preferredMode: props.orchestrationMode,
     isSubagentThread: props.isSubagentThread === true,
+    isSideChatThread: props.isSideChatThread === true,
     providerInstanceId: activeOrchestrationProviderId,
     providers: config?.providers ?? [],
     projection: props.threadProjection,
@@ -1800,10 +1802,12 @@ export function ExistingThreadSettingsRouteScreen({
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
       isSubagentThread={selectedThread.lineage.relationshipToParent === "subagent"}
+      isSideChatThread={selectedThread.lineage.sideChat === true}
       isFirstTurn={selectedThread.itemCount === 0}
       workspaceMode={selectedThread.worktreePath !== null ? "worktree" : "local"}
       threadProjection={structure?.projection ?? null}
-      {...(selectedThread.lineage.relationshipToParent !== "subagent"
+      {...(selectedThread.lineage.relationshipToParent !== "subagent" &&
+      selectedThread.lineage.sideChat !== true
         ? {
             orchestrationMode: resolveOrchestrationMode(selectedThread.orchestrationMode),
             onUpdateOrchestrationMode: (orchestrationMode: OrchestrationMode) => {

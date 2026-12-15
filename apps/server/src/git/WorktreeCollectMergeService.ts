@@ -187,12 +187,9 @@ function runGit(
       let sigkillTimer: ReturnType<typeof setTimeout> | undefined;
       let settleFallbackTimer: ReturnType<typeof setTimeout> | undefined;
 
+      // Leaves a pending SIGKILL armed: git exiting does not mean its hooks in the group did.
       const clearAllTimers = () => {
         clearTimeout(timeoutTimer);
-        if (sigkillTimer !== undefined) {
-          clearTimeout(sigkillTimer);
-          sigkillTimer = undefined;
-        }
         if (settleFallbackTimer !== undefined) {
           clearTimeout(settleFallbackTimer);
           settleFallbackTimer = undefined;
@@ -1462,7 +1459,7 @@ const computeWorktreeSnapshotId = Effect.fn(
   return `snap_${hash.digest("hex").slice(0, 24)}`;
 });
 
-export interface CollectAndMergeWorktreeParams {
+export interface CollectAndMergeWorktreeParams<E = never> {
   readonly parentCwd: string;
   readonly childWorktreePath: string;
   readonly childBranch?: string | null | undefined;
@@ -1473,13 +1470,15 @@ export interface CollectAndMergeWorktreeParams {
   readonly gitTimeoutMs?: number | undefined;
   readonly snapshotId?: string | undefined;
   readonly pinnedChildHeadSha?: string | undefined;
+  /** Runs under the repo merge lock just before the first write to `parentCwd`; failing aborts. */
+  readonly assertTargetWritable?: Effect.Effect<void, E> | undefined;
 }
 
 export const collectAndMergeWorktree = Effect.fn(
   "WorktreeCollectMergeService.collectAndMergeWorktree",
-)(function* (
-  params: CollectAndMergeWorktreeParams,
-): Effect.fn.Return<GitCollectAndMergeWorktreeResult> {
+)(function* <E = never>(
+  params: CollectAndMergeWorktreeParams<E>,
+): Effect.fn.Return<GitCollectAndMergeWorktreeResult, E> {
   const maxDiffBytes = Math.max(
     1_024,
     Math.min(512_000, params.maxDiffBytes ?? DEFAULT_MAX_DIFF_BYTES),
@@ -2475,6 +2474,9 @@ export const collectAndMergeWorktree = Effect.fn(
           errorCode: preMutationParentCheck.errorCode,
           message: preMutationParentCheck.message,
         };
+      }
+      if (params.assertTargetWritable !== undefined) {
+        yield* params.assertTargetWritable;
       }
 
       type CleanupFailureReason = "status_failed" | "dirty" | "head_moved" | "remove_failed" | null;

@@ -11382,6 +11382,7 @@
   "117f5263a79d2bcc": "Ce fournisseur fonctionne uniquement en worker et ne prend pas en charge l’orchestration Lead MCP.",
   "934c67a41ab5ad7a": "Le serveur N1 MCP est indisponible pour cette session.",
   "8aca98778c97bc4c": "Les fils de sous-agent s’exécutent en mode Solo.",
+  "8fab8b174f39473c": "Les discussions annexes s’exécutent en mode Solo.",
   "0d562a09c9b6428e": "Exécuté en mode Solo car ce fournisseur ne prend pas en charge l’orchestration Lead MCP. Votre préférence Orchestrate est conservée.",
   "13ba96490b22d275": "Exécuté en mode Solo car le serveur N1 MCP est indisponible pour cette session. Votre préférence Orchestrate est conservée.",
   "74825bef5f11d369": "Lead / Orchestrate",

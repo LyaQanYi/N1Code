@@ -222,6 +222,13 @@ const resolveExplicitRelease = Effect.fn("cli.update.resolve_explicit")(function
       channel: cliReleaseChannelForVersion(input.version, tagResult.entry),
     };
   }
+  // Only a definitive 404 may fall back to the version-inferred channel; assuming "stable" after a
+  // rate limit or network error would let a prerelease past channel policy and the preview prompt.
+  if (!tagResult.notFound) {
+    return yield* new CliUpdateError({
+      reason: `Could not confirm whether ${CLI_COMMAND_NAME}@${input.version} is a stable or preview release. Retry later, or pass \`--github-token\` (or set GH_TOKEN / GITHUB_TOKEN) if GitHub is rate-limiting requests.`,
+    });
+  }
   // GitHub's /releases/tags/:tag hides drafts; authenticated requests can read them via /releases.
   if (tagResult.notFound && input.githubToken !== undefined) {
     const expectedTag = `v${input.version}`;

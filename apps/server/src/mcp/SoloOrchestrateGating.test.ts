@@ -152,7 +152,10 @@ const makeProjectLaunchHarness = (input: {
   return { projectId, modelSelection, dependencies };
 };
 
-const makeCallerShell = (orchestrationMode?: "solo" | "orchestrate"): OrchestrationV2ThreadShell =>
+const makeCallerShell = (
+  orchestrationMode?: "solo" | "orchestrate",
+  sideChat = false,
+): OrchestrationV2ThreadShell =>
   ({
     id: ThreadId.make("thread-lead"),
     projectId: ProjectId.make("project-solo-gating"),
@@ -164,6 +167,12 @@ const makeCallerShell = (orchestrationMode?: "solo" | "orchestrate"): Orchestrat
     archivedAt: null,
     deletedAt: null,
     pendingBackgroundTasks: [],
+    lineage: {
+      parentThreadId: sideChat ? ThreadId.make("thread-parent") : null,
+      relationshipToParent: sideChat ? "fork" : null,
+      rootThreadId: ThreadId.make(sideChat ? "thread-parent" : "thread-lead"),
+      ...(sideChat ? { sideChat: true } : {}),
+    },
     ...(orchestrationMode === undefined ? {} : { orchestrationMode }),
   }) as unknown as OrchestrationV2ThreadShell;
 
@@ -356,6 +365,17 @@ describe("Solo / Orchestrate MCP gating", () => {
           message: expect.stringMatching(/solo mode/i),
         });
         expect(soloViaShell.launched).toHaveLength(0);
+
+        // A side chat keeps the Orchestrate mode it copied at fork, yet launches nothing.
+        const sideChat = yield* invokeLaunch({
+          scope: makeScope("orchestrate"),
+          callerShell: makeCallerShell("orchestrate", true),
+        });
+        expect(sideChat.result).toMatchObject({
+          code: "invalid_request",
+          message: expect.stringMatching(/solo mode/i),
+        });
+        expect(sideChat.launched).toHaveLength(0);
 
         // Orchestrate thread succeeds
         const orchestrate = yield* invokeLaunch({

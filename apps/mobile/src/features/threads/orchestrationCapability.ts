@@ -17,6 +17,7 @@ import { m, type MessageResolver } from "../../i18n/messages";
 export interface ResolveMobileOrchestrationStateInput {
   readonly preferredMode: OrchestrationMode | undefined;
   readonly isSubagentThread: boolean;
+  readonly isSideChatThread?: boolean | undefined;
   readonly providerInstanceId: ProviderInstanceId | null | undefined;
   readonly providers: ReadonlyArray<
     Pick<ServerProvider, "instanceId" | "orchestrationCapabilities">
@@ -47,6 +48,7 @@ export function resolveMobileOrchestrationState(
   return resolveEffectiveOrchestrationState({
     preferredMode: input.preferredMode,
     isSubagentThread: input.isSubagentThread,
+    isSideChatThread: input.isSideChatThread,
     providerCapabilities: provider?.orchestrationCapabilities,
     sessionCapabilities: activeSession?.capabilities,
   });
@@ -100,6 +102,8 @@ export function mobileOrchestrationDegradedNotice(
       );
     case "subagent_thread":
       return resolve(msg("Subagent threads run in Solo mode."));
+    case "side_chat":
+      return resolve(msg("Side chats run in Solo mode."));
   }
 }
 

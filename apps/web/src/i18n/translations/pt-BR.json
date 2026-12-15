@@ -11350,6 +11350,7 @@
   "117f5263a79d2bcc": "Este provedor é apenas worker e não oferece suporte à orquestração Lead MCP.",
   "934c67a41ab5ad7a": "O servidor N1 MCP está indisponível para esta sessão.",
   "8aca98778c97bc4c": "Threads de subagente são executadas em modo Solo.",
+  "8fab8b174f39473c": "Chats paralelos são executados em modo Solo.",
   "0d562a09c9b6428e": "Executando em modo Solo porque este provedor não oferece suporte à orquestração Lead MCP. Sua preferência de Orchestrate está salva.",
   "13ba96490b22d275": "Executando em modo Solo porque o servidor N1 MCP está indisponível para esta sessão. Sua preferência de Orchestrate está salva.",
   "74825bef5f11d369": "Lead / Orchestrate",

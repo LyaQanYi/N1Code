@@ -137,6 +137,7 @@ import {
   type McpThreadInvocationScope,
   requireThreadScope,
   threadLinkFor,
+  threadOrchestrationMode,
 } from "./McpInvocationContext.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import {
@@ -3109,7 +3110,7 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-      if (resolveOrchestrationMode(parent.thread.orchestrationMode) === "solo") {
+      if (threadOrchestrationMode(parent.thread) === "solo") {
         return yield* failure(
           "invalid_request",
           "Multi-CLI delegation is disabled while this thread is in Solo mode. Switch the thread to Orchestrate mode to delegate tasks.",
@@ -3537,7 +3538,7 @@ const make = Effect.gen(function* () {
           );
         }
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
-        if (resolveOrchestrationMode(parent.thread.orchestrationMode) === "solo") {
+        if (threadOrchestrationMode(parent.thread) === "solo") {
           return yield* failure(
             "invalid_request",
             "Thread orchestration is disabled while this thread is in Solo mode. Switch the thread to Orchestrate mode to spawn threads.",
@@ -4215,7 +4216,7 @@ const make = Effect.gen(function* () {
           );
         }
         const { parent } = yield* loadThreadCaller(callerScope, "collect_and_merge");
-        if (resolveOrchestrationMode(parent.thread.orchestrationMode) === "solo") {
+        if (threadOrchestrationMode(parent.thread) === "solo") {
           return yield* failure(
             "invalid_request",
             "Worktree collection and merge is disabled while this thread is in Solo mode. Switch the thread to Orchestrate mode.",
@@ -4265,7 +4266,11 @@ const make = Effect.gen(function* () {
               case "child_runs_active":
               case "parent_not_found":
               case "parent_workspace_unresolvable":
+              case "intermediate_parent_busy":
+              case "invalid_strategy_options":
                 return failure("invalid_request", error.detail);
+              case "intermediate_parent_restricted":
+                return failure("capability_denied", error.detail);
             }
           }),
         );

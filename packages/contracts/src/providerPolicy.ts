@@ -56,6 +56,7 @@ export const resolveOrchestrationMode = (mode: OrchestrationMode | undefined): O
 
 export const OrchestrationDegradedReason = Schema.Literals([
   "subagent_thread",
+  "side_chat",
   "provider_unsupported",
   "mcp_unavailable",
 ]);
@@ -129,6 +130,8 @@ export function resolveProviderOrchestrationCapabilities(
 export interface ResolveEffectiveOrchestrationStateInput {
   readonly preferredMode: OrchestrationMode | undefined;
   readonly isSubagentThread?: boolean | undefined;
+  /** Side chats are asides inside their parent's view and never lead orchestration. */
+  readonly isSideChatThread?: boolean | undefined;
   readonly providerCapabilities?: ProviderOrchestrationCapabilities | null | undefined;
   readonly sessionCapabilities?: ProviderOrchestrationCapabilitySource | null | undefined;
   /** Explicit runtime MCP readiness check (e.g. from `McpProviderSessions`). */
@@ -158,6 +161,8 @@ export function resolveEffectiveOrchestrationState(
   let leadUnavailableReason: OrchestrationDegradedReason | null = null;
   if (input.isSubagentThread === true) {
     leadUnavailableReason = "subagent_thread";
+  } else if (input.isSideChatThread === true) {
+    leadUnavailableReason = "side_chat";
   } else if (
     (sessionCaps !== null &&
       !sessionCaps.canLeadOrchestration &&

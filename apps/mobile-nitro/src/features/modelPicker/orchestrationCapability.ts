@@ -15,6 +15,7 @@ import { mFallback, msg, type M } from "gt-i18n";
 export interface ResolveNitroOrchestrationStateInput {
   readonly preferredMode: OrchestrationMode | undefined;
   readonly isSubagentThread: boolean;
+  readonly isSideChatThread?: boolean | undefined;
   readonly providerInstanceId: ProviderInstanceId | null | undefined;
   readonly providers: ReadonlyArray<
     Pick<ServerProvider, "instanceId" | "orchestrationCapabilities">
@@ -45,6 +46,7 @@ export function resolveNitroOrchestrationState(
   return resolveEffectiveOrchestrationState({
     preferredMode: input.preferredMode,
     isSubagentThread: input.isSubagentThread,
+    isSideChatThread: input.isSideChatThread,
     providerCapabilities: provider?.orchestrationCapabilities,
     sessionCapabilities: activeSession?.capabilities,
   });
@@ -98,6 +100,8 @@ export function nitroOrchestrationDegradedNotice(
       );
     case "subagent_thread":
       return resolve(msg("Subagent threads run in Solo mode."));
+    case "side_chat":
+      return resolve(msg("Side chats run in Solo mode."));
   }
 }
 

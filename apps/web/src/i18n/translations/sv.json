@@ -11275,6 +11275,7 @@
   "117f5263a79d2bcc": "Den här leverantören är endast worker och stöder inte Lead MCP-orkestrering.",
   "934c67a41ab5ad7a": "N1 MCP-servern är inte tillgänglig för den här sessionen.",
   "8aca98778c97bc4c": "Underagenttrådar körs i Solo-läge.",
+  "8fab8b174f39473c": "Sidochattar körs i Solo-läge.",
   "0d562a09c9b6428e": "Kör i Solo-läge eftersom leverantören inte stöder Lead MCP-orkestrering. Ditt val av Orchestrate är sparat.",
   "13ba96490b22d275": "Kör i Solo-läge eftersom N1 MCP-servern inte är tillgänglig för den här sessionen. Ditt val av Orchestrate är sparat.",
   "74825bef5f11d369": "Lead / Orchestrate",

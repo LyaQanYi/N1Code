@@ -59,6 +59,13 @@ function matchReservedFlag(arg: string, reservedFlags: ReadonlySet<string>): str
     const flag = arg.slice(0, equalsIndex);
     if (reservedFlags.has(flag)) return flag;
   }
+  // Short options parse bundled (`-hv`) and with attached values (`-pX`), so any letter can select one.
+  if (arg.length > 2 && arg.startsWith("-") && !arg.startsWith("--")) {
+    for (const letter of arg.slice(1, equalsIndex > 0 ? equalsIndex : undefined)) {
+      const flag = `-${letter}`;
+      if (reservedFlags.has(flag)) return flag;
+    }
+  }
   return undefined;
 }
 

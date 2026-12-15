@@ -4709,9 +4709,10 @@ describe("OrchestratorMcpService thread stop", () => {
           childRuns = [{ id: RunId.make("run:waiting-1"), status: "waiting" }];
           assert.include(yield* expectError(childThreadId, { strategy: "squash" }), "waiting");
           assert.include(yield* expectError(childThreadId, { strategy: "merge" }), "waiting");
+          // diff_only never removes the worktree, so pairing it with cleanup is rejected outright.
           assert.include(
             yield* expectError(childThreadId, { strategy: "diff_only", cleanupWorktree: true }),
-            "waiting",
+            "cleanupWorktree only applies",
           );
           // Read-only diff_only without cleanup is NOT blocked by waiting runs (proceeds to worktree missing).
           const waitingPreview = yield* service.collectAndMerge(scope, {
@@ -4724,10 +4725,7 @@ describe("OrchestratorMcpService thread stop", () => {
           // Queued child run also blocks mutating operations.
           childRuns = [{ id: RunId.make("run:queued-1"), status: "queued" }];
           assert.include(yield* expectError(childThreadId, { strategy: "squash" }), "queued");
-          assert.include(
-            yield* expectError(childThreadId, { strategy: "diff_only", cleanupWorktree: true }),
-            "queued",
-          );
+          assert.include(yield* expectError(childThreadId, { strategy: "merge" }), "queued");
 
           // Direct parent lookup error fails closed instead of falling back to project.workspaceRoot.
           childRuns = [];

@@ -11439,6 +11439,7 @@
   "117f5263a79d2bcc": "Dieser Anbieter ist ein reiner Worker und unterstützt keine Lead-MCP-Orchestrierung.",
   "934c67a41ab5ad7a": "Der N1-MCP-Server ist für diese Sitzung nicht verfügbar.",
   "8aca98778c97bc4c": "Subagent-Threads laufen im Solo-Modus.",
+  "8fab8b174f39473c": "Nebenchats laufen im Solo-Modus.",
   "0d562a09c9b6428e": "Läuft im Solo-Modus, da dieser Anbieter keine Lead-MCP-Orchestrierung unterstützt. Deine Orchestrate-Einstellung bleibt gespeichert.",
   "13ba96490b22d275": "Läuft im Solo-Modus, da der N1-MCP-Server für diese Sitzung nicht verfügbar ist. Deine Orchestrate-Einstellung bleibt gespeichert.",
   "74825bef5f11d369": "Lead / Orchestrate",

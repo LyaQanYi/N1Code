@@ -1219,6 +1219,35 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
           "Example Corp manages N1 Code updates. Only stable releases can be installed.",
         );
 
+        // A rate-limited tag lookup must not be read as "stable" and slip past the same policy.
+        const rateLimitedError = yield* runUpdate(pinInput).pipe(
+          Effect.flip,
+          Effect.provide(
+            Layer.mergeAll(
+              service,
+              Layer.succeed(ProcessRunner.ProcessRunner, unrelatedLsof),
+              ManagedPolicy.layerTest({
+                schemaVersion: 1,
+                organization: "Example Corp",
+                limits: { updates: { mode: "auto", allowNightly: false } },
+              }),
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) =>
+                  Effect.succeed(
+                    HttpClientResponse.fromWeb(
+                      request,
+                      new Response("rate limited", { status: 403 }),
+                    ),
+                  ),
+                ),
+              ),
+              Layer.fresh(TestConsole.layer),
+            ),
+          ),
+        );
+        assert.include(rateLimitedError.message, "Could not confirm whether n1@0.1.1");
+
         const nonInteractive = yield* runUpdate(pinInput).pipe(
           Effect.exit,
           Effect.flatMap((exit) =>

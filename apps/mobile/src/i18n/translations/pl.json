@@ -968,6 +968,7 @@
   "0d562a09c9b6428e": "Działa w trybie Solo, ponieważ ten dostawca nie obsługuje orkiestracji Lead MCP. Twoja preferencja Orchestrate pozostaje zapisana.",
   "13ba96490b22d275": "Działa w trybie Solo, ponieważ serwer N1 MCP jest niedostępny dla tej sesji. Twoja preferencja Orchestrate pozostaje zapisana.",
   "8aca98778c97bc4c": "Wątki podagentów działają w trybie Solo.",
+  "8fab8b174f39473c": "Czaty boczne działają w trybie Solo.",
   "8c56b3d0091c0616": "bieżąca",
   "7b40332712128cb9": "worktree",
   "a61622d82b10ffb3": "zdalna",

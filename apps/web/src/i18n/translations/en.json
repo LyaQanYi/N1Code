@@ -11149,6 +11149,7 @@
   "117f5263a79d2bcc": "This provider is worker-only and does not support Lead MCP orchestration.",
   "934c67a41ab5ad7a": "The N1 MCP server is unavailable for this session.",
   "8aca98778c97bc4c": "Subagent threads run in Solo mode.",
+  "8fab8b174f39473c": "Side chats run in Solo mode.",
   "0d562a09c9b6428e": "Running in Solo mode because this provider does not support Lead MCP orchestration. Your Orchestrate preference is saved.",
   "13ba96490b22d275": "Running in Solo mode because the N1 MCP server is unavailable for this session. Your Orchestrate preference is saved.",
   "74825bef5f11d369": "Lead / Orchestrate",

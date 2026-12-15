@@ -898,6 +898,7 @@
   "0d562a09c9b6428e": "Se ejecuta en modo Solo porque este proveedor no admite orquestación Lead MCP. Tu preferencia de Orchestrate sigue guardada.",
   "13ba96490b22d275": "Se ejecuta en modo Solo porque el servidor N1 MCP no está disponible para esta sesión. Tu preferencia de Orchestrate sigue guardada.",
   "8aca98778c97bc4c": "Los hilos de subagente se ejecutan en modo Solo.",
+  "8fab8b174f39473c": "Los chats laterales se ejecutan en modo Solo.",
   "8c56b3d0091c0616": "actual",
   "7b40332712128cb9": "worktree",
   "a61622d82b10ffb3": "remota",

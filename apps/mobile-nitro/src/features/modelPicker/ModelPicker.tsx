@@ -157,6 +157,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
   const orchestrationState = resolveNitroOrchestrationState({
     preferredMode: preferredOrchestrationMode,
     isSubagentThread: shell?.lineage.relationshipToParent === "subagent",
+    isSideChatThread: shell?.lineage.sideChat === true,
     providerInstanceId: selection?.instanceId ?? null,
     providers: config?.providers ?? [],
     projection: threadDetail?.projection ?? null,
@@ -177,7 +178,8 @@ export function useThreadPicks(ref: ThreadRef | null) {
     effectiveOrchestrationMode: orchestrationState.effectiveOrchestrationMode,
     orchestrationDegradedReason: orchestrationState.orchestrationDegradedReason,
     orchestrationState,
-    canEditOrchestrationMode: shell?.lineage.relationshipToParent !== "subagent",
+    canEditOrchestrationMode:
+      shell?.lineage.relationshipToParent !== "subagent" && shell?.lineage.sideChat !== true,
     isFirstTurn: shell === null || shell.itemCount === 0,
     workspaceCwd: shell?.worktreePath ?? draftProject?.workspaceRoot ?? null,
     workspaceMode: shell?.worktreePath != null ? ("worktree" as const) : ("local" as const),

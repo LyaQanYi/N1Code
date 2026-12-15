@@ -893,6 +893,7 @@
   "0d562a09c9b6428e": "Running in Solo mode because this provider does not support Lead MCP orchestration. Your Orchestrate preference is saved.",
   "13ba96490b22d275": "Running in Solo mode because the N1 MCP server is unavailable for this session. Your Orchestrate preference is saved.",
   "8aca98778c97bc4c": "Subagent threads run in Solo mode.",
+  "8fab8b174f39473c": "Side chats run in Solo mode.",
   "8c56b3d0091c0616": "current",
   "7b40332712128cb9": "worktree",
   "a61622d82b10ffb3": "remote",

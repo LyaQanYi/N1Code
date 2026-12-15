@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Same lease key as turn startup.
+import * as NodePath from "node:path";
+
 import type {
   GitCollectAndMergeStrategy,
   GitCollectAndMergeWorktreeResult,
@@ -13,6 +16,7 @@ import * as Schema from "effect/Schema";
 import type * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
+import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { collectAndMergeWorktree, readWorktreeHeadSha } from "./WorktreeCollectMergeService.ts";
 
 export type WorktreeMergeThreadLookupError =
@@ -43,6 +47,9 @@ const WorktreeMergeCoordinationErrorCode = Schema.Literals([
   "parent_not_found",
   "project_lookup_failed",
   "parent_workspace_unresolvable",
+  "intermediate_parent_busy",
+  "intermediate_parent_restricted",
+  "invalid_strategy_options",
 ]);
 export type WorktreeMergeCoordinationErrorCode = typeof WorktreeMergeCoordinationErrorCode.Type;
 
@@ -298,6 +305,70 @@ export const assertChildMergeEligibleAndPinHead = Effect.fn(
   return { pinnedChildHeadSha: headSha ?? undefined };
 });
 
+/**
+ * A caller merging a grandchild writes into the intermediate thread's checkout, so that thread
+ * must be idle and must itself allow checkout writes; the caller's own gates do not cover it.
+ * Reads the thread fresh on every call so the in-lock re-check never reuses a stale snapshot.
+ */
+const assertIntermediateParentMergeable = Effect.fn(
+  "WorktreeMergeCoordination.assertIntermediateParentMergeable",
+)(function* (
+  parentThreadId: ThreadId,
+  target: ResolvedMergeTarget,
+  deps: MergeTargetDependencies,
+): Effect.fn.Return<OrchestrationV2ThreadShell, WorktreeMergeCoordinationError> {
+  const parent = yield* deps.threadManagement.getThreadShell(parentThreadId).pipe(
+    Effect.mapError(
+      (cause) =>
+        new WorktreeMergeCoordinationError({
+          code: "parent_lookup_failed",
+          cwd: target.parentCwd,
+          detail: `Failed to resolve parent thread ${parentThreadId}: ${errorCauseDetail(cause)}`,
+          cause,
+        }),
+    ),
+  );
+  if (parent === null || (parent.deletedAt !== null && parent.deletedAt !== undefined)) {
+    return yield* new WorktreeMergeCoordinationError({
+      code: "parent_not_found",
+      cwd: target.parentCwd,
+      detail: `Parent thread ${parentThreadId} for child ${target.childShell.id} could not be found.`,
+    });
+  }
+  if (parent.interactionMode === "plan" || parent.runtimeMode === "approval-required") {
+    return yield* new WorktreeMergeCoordinationError({
+      code: "intermediate_parent_restricted",
+      cwd: target.parentCwd,
+      detail: `Thread ${parent.id} owns the merge target checkout and is in ${parent.interactionMode === "plan" ? "plan mode" : "approval-required mode"}, so a merge into it is refused. Merge from that thread instead.`,
+    });
+  }
+  const nonTerminalRuns = deps.threadManagement.getThreadRecords(parent.id, ["runs"], {
+    runStatuses: NON_TERMINAL_MERGE_BLOCKING_RUN_STATUSES,
+  });
+  const { runs } = yield* nonTerminalRuns.pipe(
+    Effect.mapError(
+      (cause) =>
+        new WorktreeMergeCoordinationError({
+          code: "child_runs_lookup_failed",
+          cwd: target.parentCwd,
+          detail: `Failed to verify non-terminal runs for thread ${parent.id}: ${errorCauseDetail(cause)}`,
+          cause,
+        }),
+    ),
+  );
+  const busy =
+    parent.activeRunId !== null ||
+    runs.some((run) => NON_TERMINAL_MERGE_BLOCKING_RUN_STATUS_SET.has(run.status));
+  if (busy) {
+    return yield* new WorktreeMergeCoordinationError({
+      code: "intermediate_parent_busy",
+      cwd: target.parentCwd,
+      detail: `Thread ${parent.id} owns the merge target checkout and still has a non-terminal run. Wait for it to finish before merging ${target.childShell.id} into it.`,
+    });
+  }
+  return parent;
+});
+
 export interface CollectAndMergeChildWorktreeInput extends ResolveMergeTargetInput {
   readonly strategy: GitCollectAndMergeStrategy;
   readonly commitMessage?: string | undefined;
@@ -318,8 +389,26 @@ export const collectAndMergeChildWorktree = Effect.fn(
   },
   WorktreeMergeCoordinationError
 > {
+  if (input.strategy === "diff_only" && input.cleanupWorktree === true) {
+    return yield* new WorktreeMergeCoordinationError({
+      code: "invalid_strategy_options",
+      cwd: "",
+      detail:
+        "cleanupWorktree only applies after a successful squash or merge; diff_only never removes the child worktree.",
+    });
+  }
   const target = yield* resolveMergeTarget(input, deps);
-  const mutating = input.strategy !== "diff_only" || input.cleanupWorktree === true;
+  const mutating = input.strategy !== "diff_only";
+  const intermediateParentId =
+    mutating &&
+    input.expectedParentThreadId !== undefined &&
+    target.parentThreadId !== input.expectedParentThreadId
+      ? target.parentThreadId
+      : null;
+  const intermediateParent =
+    intermediateParentId === null
+      ? null
+      : yield* assertIntermediateParentMergeable(intermediateParentId, target, deps);
   const { pinnedChildHeadSha } = yield* assertChildMergeEligibleAndPinHead(
     {
       childShell: target.childShell,
@@ -329,7 +418,7 @@ export const collectAndMergeChildWorktree = Effect.fn(
     deps,
   );
 
-  const result = yield* collectAndMergeWorktree({
+  const merge = collectAndMergeWorktree({
     parentCwd: target.parentCwd,
     childWorktreePath: target.childWorktreePath,
     childBranch: target.childShell.branch,
@@ -339,7 +428,18 @@ export const collectAndMergeChildWorktree = Effect.fn(
     ...(input.maxDiffBytes === undefined ? {} : { maxDiffBytes: input.maxDiffBytes }),
     ...(input.snapshotId === undefined ? {} : { snapshotId: input.snapshotId }),
     ...(pinnedChildHeadSha === undefined ? {} : { pinnedChildHeadSha }),
+    ...(intermediateParentId === null
+      ? {}
+      : {
+          assertTargetWritable: Effect.asVoid(
+            assertIntermediateParentMergeable(intermediateParentId, target, deps),
+          ),
+        }),
   });
+  // That thread's turn startup holds this lease, so no run can begin on it mid-merge.
+  const result = yield* intermediateParent?.worktreePath == null
+    ? merge
+    : withWorkspaceLease(NodePath.resolve(intermediateParent.worktreePath), merge);
 
   return { target, result };
 });

@@ -36,6 +36,16 @@ describe("parseLaunchArgs", () => {
       message: "Demo launch argument '--port' is controlled by N1 Code and cannot be overridden.",
     });
 
+    for (const shortForm of ["-hv", "-vh", "-hfoo"]) {
+      assert.deepEqual(
+        parseLaunchArgs(shortForm, { providerLabel: "Demo", reservedFlags: reserved }),
+        {
+          ok: false,
+          message: "Demo launch argument '-h' is controlled by N1 Code and cannot be overridden.",
+        },
+      );
+    }
+
     const separator = parseLaunchArgs("-- positional", {
       providerLabel: "Demo",
       reservedFlags: reserved,

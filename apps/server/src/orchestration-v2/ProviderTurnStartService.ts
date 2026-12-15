@@ -402,7 +402,7 @@ export interface ProviderTurnStartServiceV2Shape {
 
 /**
  * Orchestrate mode and Claude's Ultracode are mutually exclusive multi-agent orchestrators.
- * When a root thread runs in effective `orchestrate` mode, ensure `ultracode` is turned off in the
+ * When a Lead-eligible thread runs in effective `orchestrate` mode, ensure `ultracode` is turned off in the
  * effective model selection sent to the provider so two orchestrators never layer together.
  */
 export function resolveEffectiveModelSelectionForOrchestrationMode(
@@ -413,6 +413,7 @@ export function resolveEffectiveModelSelectionForOrchestrationMode(
   const orchestrationState = resolveEffectiveOrchestrationState({
     preferredMode: thread.orchestrationMode,
     isSubagentThread: thread.lineage.relationshipToParent === "subagent",
+    isSideChatThread: thread.lineage.sideChat === true,
     ...(options?.canLeadOrchestration === false
       ? {
           providerCapabilities: {
@@ -1570,6 +1571,7 @@ export const layer: Layer.Layer<
         const state = resolveEffectiveOrchestrationState({
           preferredMode: projection.thread.orchestrationMode,
           isSubagentThread: projection.thread.lineage.relationshipToParent === "subagent",
+          isSideChatThread: projection.thread.lineage.sideChat === true,
           sessionCapabilities: session.providerSession.capabilities,
           ...(mcpReady === undefined ? {} : { mcpReady }),
         });

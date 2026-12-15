@@ -27,7 +27,7 @@ export function orchestrationDegradedBannerItem(
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem | null {
   const reason = state.orchestrationDegradedReason;
-  if (reason === null || reason === "subagent_thread") return null;
+  if (reason === null || reason === "subagent_thread" || reason === "side_chat") return null;
   return {
     id: `orchestration-degraded:${reason}`,
     variant: "warning",

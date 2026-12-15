@@ -892,6 +892,7 @@
   "0d562a09c9b6428e": "Kör i Solo-läge eftersom leverantören inte stöder Lead MCP-orkestrering. Ditt val av Orchestrate är sparat.",
   "13ba96490b22d275": "Kör i Solo-läge eftersom N1 MCP-servern inte är tillgänglig för den här sessionen. Ditt val av Orchestrate är sparat.",
   "8aca98778c97bc4c": "Underagenttrådar körs i Solo-läge.",
+  "8fab8b174f39473c": "Sidochattar körs i Solo-läge.",
   "8c56b3d0091c0616": "aktuell",
   "7b40332712128cb9": "worktree",
   "a61622d82b10ffb3": "fjärr",

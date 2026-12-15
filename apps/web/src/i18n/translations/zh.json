@@ -10445,6 +10445,7 @@
   "117f5263a79d2bcc": "此提供商仅支持作为 Worker 运行，不支持 Lead MCP 编排。",
   "934c67a41ab5ad7a": "当前会话无法使用 N1 MCP 服务器。",
   "8aca98778c97bc4c": "子智能体线程以 Solo 模式运行。",
+  "8fab8b174f39473c": "侧聊以 Solo 模式运行。",
   "0d562a09c9b6428e": "由于此提供商不支持 Lead MCP 编排，当前正以 Solo 模式运行。您的 Orchestrate 偏好已保留。",
   "13ba96490b22d275": "由于当前会话无法使用 N1 MCP 服务器，正以 Solo 模式运行。您的 Orchestrate 偏好已保留。",
   "74825bef5f11d369": "Lead / Orchestrate",
