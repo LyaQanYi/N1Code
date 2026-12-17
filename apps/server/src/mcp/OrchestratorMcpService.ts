@@ -4263,6 +4263,7 @@ const make = Effect.gen(function* () {
                 return failure("orchestration_error", error.detail);
               case "not_delegated_child":
               case "child_missing_worktree":
+              case "child_snapshot_stale":
               case "child_runs_active":
               case "parent_not_found":
               case "parent_workspace_unresolvable":

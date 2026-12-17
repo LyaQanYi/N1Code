@@ -41,6 +41,7 @@ const WorktreeMergeCoordinationErrorCode = Schema.Literals([
   "child_not_found",
   "not_delegated_child",
   "child_missing_worktree",
+  "child_snapshot_stale",
   "child_runs_lookup_failed",
   "child_runs_active",
   "parent_lookup_failed",
@@ -257,8 +258,48 @@ export const assertChildMergeEligibleAndPinHead = Effect.fn(
     return { pinnedChildHeadSha: undefined };
   }
 
-  const checkNonTerminalRuns = () =>
-    deps.threadManagement
+  const expectedWorktreePath = NodePath.resolve(input.childWorktreePath);
+  // Shares assertChildMergeEligibleAndPinHead's enclosing span.
+  const checkChildFreshAndIdle = Effect.fnUntraced(function* () {
+    const freshShell = yield* deps.threadManagement.getThreadShell(input.childShell.id).pipe(
+      Effect.mapError(
+        (cause) =>
+          new WorktreeMergeCoordinationError({
+            code: "child_lookup_failed",
+            cwd: input.childWorktreePath,
+            detail: `Failed to load child thread ${input.childShell.id}: ${errorCauseDetail(cause)}`,
+            cause,
+          }),
+      ),
+    );
+    if (
+      freshShell === null ||
+      (freshShell.deletedAt !== null && freshShell.deletedAt !== undefined)
+    ) {
+      return yield* new WorktreeMergeCoordinationError({
+        code: "child_not_found",
+        cwd: input.childWorktreePath,
+        detail: `Child thread ${input.childShell.id} was deleted before merge could proceed.`,
+      });
+    }
+    if (freshShell.worktreePath === null) {
+      return yield* new WorktreeMergeCoordinationError({
+        code: "child_missing_worktree",
+        cwd: input.childWorktreePath,
+        detail: `Child thread ${input.childShell.id} no longer has an isolated worktree.`,
+      });
+    }
+    if (
+      NodePath.resolve(freshShell.worktreePath) !== expectedWorktreePath ||
+      freshShell.branch !== input.childShell.branch
+    ) {
+      return yield* new WorktreeMergeCoordinationError({
+        code: "child_snapshot_stale",
+        cwd: input.childWorktreePath,
+        detail: `Child thread ${input.childShell.id} worktree or branch changed before merge lock was acquired.`,
+      });
+    }
+    const { runs } = yield* deps.threadManagement
       .getThreadRecords(input.childShell.id, ["runs"], {
         runStatuses: NON_TERMINAL_MERGE_BLOCKING_RUN_STATUSES,
       })
@@ -272,42 +313,36 @@ export const assertChildMergeEligibleAndPinHead = Effect.fn(
               cause,
             }),
         ),
-        Effect.flatMap(({ runs }) => {
-          const blockingRuns = runs.filter((run) =>
-            NON_TERMINAL_MERGE_BLOCKING_RUN_STATUS_SET.has(run.status),
-          );
-          if (blockingRuns.length > 0) {
-            const summary = blockingRuns.map((run) => `${run.id} (${run.status})`).join(", ");
-            return Effect.fail(
-              new WorktreeMergeCoordinationError({
-                code: "child_runs_active",
-                cwd: input.childWorktreePath,
-                detail: `Child thread ${input.childShell.id} still has non-terminal run(s): ${summary}. Wait for them to finish or interrupt them before merging or cleaning up its worktree.`,
-              }),
-            );
-          }
-          if (input.childShell.activeRunId !== null) {
-            return Effect.fail(
-              new WorktreeMergeCoordinationError({
-                code: "child_runs_active",
-                cwd: input.childWorktreePath,
-                detail: `Child thread ${input.childShell.id} still has an active run (${input.childShell.activeRunId}). Wait for it to finish or interrupt it before merging or cleaning up its worktree.`,
-              }),
-            );
-          }
-          return Effect.void;
-        }),
       );
+    const blockingRuns = runs.filter((run) =>
+      NON_TERMINAL_MERGE_BLOCKING_RUN_STATUS_SET.has(run.status),
+    );
+    if (blockingRuns.length > 0) {
+      const summary = blockingRuns.map((run) => `${run.id} (${run.status})`).join(", ");
+      return yield* new WorktreeMergeCoordinationError({
+        code: "child_runs_active",
+        cwd: input.childWorktreePath,
+        detail: `Child thread ${input.childShell.id} still has non-terminal run(s): ${summary}. Wait for them to finish or interrupt them before merging or cleaning up its worktree.`,
+      });
+    }
+    if (freshShell.activeRunId !== null) {
+      return yield* new WorktreeMergeCoordinationError({
+        code: "child_runs_active",
+        cwd: input.childWorktreePath,
+        detail: `Child thread ${input.childShell.id} still has an active run (${freshShell.activeRunId}). Wait for it to finish or interrupt it before merging or cleaning up its worktree.`,
+      });
+    }
+  });
 
-  yield* checkNonTerminalRuns();
+  yield* checkChildFreshAndIdle();
   const headSha = yield* readWorktreeHeadSha(input.childWorktreePath);
-  yield* checkNonTerminalRuns();
+  yield* checkChildFreshAndIdle();
   return { pinnedChildHeadSha: headSha ?? undefined };
 });
 
 /**
- * A caller merging a grandchild writes into the intermediate thread's checkout, so that thread
- * must be idle and must itself allow checkout writes; the caller's own gates do not cover it.
+ * A caller writing into another thread's checkout requires that thread to be idle; MCP callers
+ * also respect plan and approval-required mode gates on the target thread.
  * Reads the thread fresh on every call so the in-lock re-check never reuses a stale snapshot.
  */
 const assertIntermediateParentMergeable = Effect.fn(
@@ -316,6 +351,7 @@ const assertIntermediateParentMergeable = Effect.fn(
   parentThreadId: ThreadId,
   target: ResolvedMergeTarget,
   deps: MergeTargetDependencies,
+  options: { readonly enforceModeRestrictions: boolean },
 ): Effect.fn.Return<OrchestrationV2ThreadShell, WorktreeMergeCoordinationError> {
   const parent = yield* deps.threadManagement.getThreadShell(parentThreadId).pipe(
     Effect.mapError(
@@ -335,7 +371,10 @@ const assertIntermediateParentMergeable = Effect.fn(
       detail: `Parent thread ${parentThreadId} for child ${target.childShell.id} could not be found.`,
     });
   }
-  if (parent.interactionMode === "plan" || parent.runtimeMode === "approval-required") {
+  if (
+    options.enforceModeRestrictions &&
+    (parent.interactionMode === "plan" || parent.runtimeMode === "approval-required")
+  ) {
     return yield* new WorktreeMergeCoordinationError({
       code: "intermediate_parent_restricted",
       cwd: target.parentCwd,
@@ -399,47 +438,64 @@ export const collectAndMergeChildWorktree = Effect.fn(
   }
   const target = yield* resolveMergeTarget(input, deps);
   const mutating = input.strategy !== "diff_only";
-  const intermediateParentId =
+  const guardedParentId =
     mutating &&
-    input.expectedParentThreadId !== undefined &&
+    target.parentThreadId !== null &&
     target.parentThreadId !== input.expectedParentThreadId
       ? target.parentThreadId
       : null;
-  const intermediateParent =
-    intermediateParentId === null
+  const enforceModeRestrictions = input.expectedParentThreadId !== undefined;
+  const guardedParent =
+    guardedParentId === null
       ? null
-      : yield* assertIntermediateParentMergeable(intermediateParentId, target, deps);
-  const { pinnedChildHeadSha } = yield* assertChildMergeEligibleAndPinHead(
-    {
-      childShell: target.childShell,
-      childWorktreePath: target.childWorktreePath,
-      mutating,
-    },
-    deps,
-  );
+      : yield* assertIntermediateParentMergeable(guardedParentId, target, deps, {
+          enforceModeRestrictions,
+        });
 
-  const merge = collectAndMergeWorktree({
-    parentCwd: target.parentCwd,
-    childWorktreePath: target.childWorktreePath,
-    childBranch: target.childShell.branch,
-    strategy: input.strategy,
-    ...(input.commitMessage === undefined ? {} : { commitMessage: input.commitMessage }),
-    ...(input.cleanupWorktree === undefined ? {} : { cleanupWorktree: input.cleanupWorktree }),
-    ...(input.maxDiffBytes === undefined ? {} : { maxDiffBytes: input.maxDiffBytes }),
-    ...(input.snapshotId === undefined ? {} : { snapshotId: input.snapshotId }),
-    ...(pinnedChildHeadSha === undefined ? {} : { pinnedChildHeadSha }),
-    ...(intermediateParentId === null
-      ? {}
-      : {
-          assertTargetWritable: Effect.asVoid(
-            assertIntermediateParentMergeable(intermediateParentId, target, deps),
-          ),
-        }),
+  const parentLeaseKey =
+    guardedParent?.worktreePath == null ? null : NodePath.resolve(guardedParent.worktreePath);
+  const childLeaseKey = mutating ? NodePath.resolve(target.childWorktreePath) : null;
+
+  const mergeWithChildCheck = Effect.gen(function* () {
+    const { pinnedChildHeadSha } = yield* assertChildMergeEligibleAndPinHead(
+      {
+        childShell: target.childShell,
+        childWorktreePath: target.childWorktreePath,
+        mutating,
+      },
+      deps,
+    );
+
+    return yield* collectAndMergeWorktree({
+      parentCwd: target.parentCwd,
+      childWorktreePath: target.childWorktreePath,
+      childBranch: target.childShell.branch,
+      strategy: input.strategy,
+      ...(input.commitMessage === undefined ? {} : { commitMessage: input.commitMessage }),
+      ...(input.cleanupWorktree === undefined ? {} : { cleanupWorktree: input.cleanupWorktree }),
+      ...(input.maxDiffBytes === undefined ? {} : { maxDiffBytes: input.maxDiffBytes }),
+      ...(input.snapshotId === undefined ? {} : { snapshotId: input.snapshotId }),
+      ...(pinnedChildHeadSha === undefined ? {} : { pinnedChildHeadSha }),
+      ...(guardedParentId === null
+        ? {}
+        : {
+            assertTargetWritable: Effect.asVoid(
+              assertIntermediateParentMergeable(guardedParentId, target, deps, {
+                enforceModeRestrictions,
+              }),
+            ),
+          }),
+    });
   });
-  // That thread's turn startup holds this lease, so no run can begin on it mid-merge.
-  const result = yield* intermediateParent?.worktreePath == null
-    ? merge
-    : withWorkspaceLease(NodePath.resolve(intermediateParent.worktreePath), merge);
+
+  // Always acquire parent lease before child lease so concurrent merges and turn startups stay deadlock-free.
+  const childLeased =
+    childLeaseKey === null || childLeaseKey === parentLeaseKey
+      ? mergeWithChildCheck
+      : withWorkspaceLease(childLeaseKey, mergeWithChildCheck);
+  const result = yield* parentLeaseKey === null
+    ? childLeased
+    : withWorkspaceLease(parentLeaseKey, childLeased);
 
   return { target, result };
 });

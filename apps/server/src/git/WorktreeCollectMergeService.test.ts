@@ -1167,6 +1167,113 @@ describe("WorktreeCollectMergeService", () => {
           ).toBe("concurrent-user-staged\n");
         }
 
+        // Case 1b: Concurrent `git add` in parent between pre-commit check and isolated index copy aborts with DIRTY_WORKING_TREE.
+        {
+          const { repoDir, wtDir, branchName } = yield* Effect.promise(() =>
+            createRepoWithWorktree("worker/squash-precopy-race"),
+          );
+          const parentHeadBefore = git(repoDir, ["rev-parse", "HEAD"]);
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(wtDir, "child-only.txt"), "from child\n"),
+          );
+          git(wtDir, ["add", "-A"]);
+          git(wtDir, ["commit", "-m", "child commit"]);
+          // An active parent hook selects the hook-respecting squash commit path that uses runGitWithIsolatedIndexCopy.
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              NodePath.join(repoDir, ".git", "hooks", "pre-commit"),
+              "#!/bin/sh\nexit 0\n",
+              { mode: 0o755 },
+            ),
+          );
+
+          let injected = false;
+          const copySpy = vi.spyOn(NodeFSP, "copyFile");
+          copySpy.mockImplementation(async (src, dest) => {
+            if (!injected && String(dest).includes("n1-wt-idx-")) {
+              injected = true;
+              await NodeFSP.writeFile(
+                NodePath.join(repoDir, "raced-user.txt"),
+                "staged-before-copy\n",
+              );
+              git(repoDir, ["add", "raced-user.txt"]);
+              copySpy.mockRestore();
+              return NodeFSP.copyFile(src, dest);
+            }
+            copySpy.mockRestore();
+            return NodeFSP.copyFile(src, dest);
+          });
+          const result = yield* collectAndMergeWorktree({
+            parentCwd: repoDir,
+            childWorktreePath: wtDir,
+            childBranch: branchName,
+            strategy: "squash",
+            commitMessage: "feat: child only squash",
+          }).pipe(Effect.ensuring(Effect.sync(() => copySpy.mockRestore())));
+
+          expect(injected).toBe(true);
+          expect(result.merged).toBe(false);
+          expect(result.errorCode).toBe("DIRTY_WORKING_TREE");
+          expect(git(repoDir, ["rev-parse", "HEAD"])).toBe(parentHeadBefore);
+          expect(git(repoDir, ["diff", "--cached", "--name-only"]).split(/\r?\n/u)).toContain(
+            "raced-user.txt",
+          );
+          expect(
+            yield* Effect.promise(() =>
+              NodeFSP.readFile(NodePath.join(repoDir, "raced-user.txt"), "utf8"),
+            ),
+          ).toBe("staged-before-copy\n");
+        }
+
+        // Case 1c: Pre-commit hook modifies committed child file via isolated index while user concurrently stages another file in real index.
+        {
+          const { repoDir, wtDir, branchName } = yield* Effect.promise(() =>
+            createRepoWithWorktree("worker/squash-hook-edit-and-user-stage"),
+          );
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(wtDir, "child-only.txt"), "from child\n"),
+          );
+          git(wtDir, ["add", "-A"]);
+          git(wtDir, ["commit", "-m", "child commit"]);
+
+          const hookPath = NodePath.join(repoDir, ".git", "hooks", "pre-commit");
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              hookPath,
+              [
+                "#!/bin/sh",
+                "set -e",
+                `printf 'formatted-by-hook\\n' > ${shellQuote(NodePath.join(repoDir, "child-only.txt"))}`,
+                `git -C ${shellQuote(repoDir)} add child-only.txt`,
+                "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX",
+                `printf 'concurrent-user-staged\\n' > ${shellQuote(NodePath.join(repoDir, "user-staged.txt"))}`,
+                `git -C ${shellQuote(repoDir)} add user-staged.txt`,
+                "exit 0",
+                "",
+              ].join("\n"),
+              { mode: 0o755 },
+            ),
+          );
+
+          const result = yield* collectAndMergeWorktree({
+            parentCwd: repoDir,
+            childWorktreePath: wtDir,
+            childBranch: branchName,
+            strategy: "squash",
+            commitMessage: "feat: hook formatted child",
+          });
+
+          expect(result.merged).toBe(true);
+          expect(result.errorCode).toBeNull();
+          expect(
+            git(repoDir, ["diff-tree", "--no-commit-id", "--name-only", "-r", result.commitSha!]),
+          ).toBe("child-only.txt");
+          expect(git(repoDir, ["show", `${result.commitSha!}:child-only.txt`])).toBe(
+            "formatted-by-hook",
+          );
+          expect(git(repoDir, ["diff", "--cached", "--name-only"])).toBe("user-staged.txt");
+        }
+
         // Case 2: Failing parent pre-commit hook (squash) after concurrent staging preserves parent state with abortedCleanly=false.
         {
           const { repoDir, wtDir, branchName } = yield* Effect.promise(() =>

@@ -998,13 +998,18 @@ const hasActiveParentHooksOrSigning = Effect.fn(
   return activeFlags.some(Boolean);
 });
 
+type IsolatedIndexCommitResult =
+  | { readonly kind: "dirty_index"; readonly detail: string }
+  | { readonly kind: "executed"; readonly result: GitExecResult };
+
 const runGitWithIsolatedIndexCopy = Effect.fn(
   "WorktreeCollectMergeService.runGitWithIsolatedIndexCopy",
 )(function* (
   cwd: string,
+  expectedIndexTreeSha: string,
   args: ReadonlyArray<string>,
   gitOptions?: RunGitOptions,
-): Effect.fn.Return<GitExecResult> {
+): Effect.fn.Return<IsolatedIndexCommitResult> {
   const indexPathRes = yield* runGit(
     cwd,
     ["--no-optional-locks", "rev-parse", "--git-path", "index"],
@@ -1013,11 +1018,14 @@ const runGitWithIsolatedIndexCopy = Effect.fn(
   const rawIndexPath = indexPathRes.stdout.trim();
   if (indexPathRes.exitCode !== 0 || rawIndexPath.length === 0) {
     return {
-      exitCode: 1,
-      stdout: "",
-      stderr:
-        (indexPathRes.stderr || indexPathRes.stdout).trim() ||
-        "Failed to resolve parent git index path.",
+      kind: "executed",
+      result: {
+        exitCode: 1,
+        stdout: "",
+        stderr:
+          (indexPathRes.stderr || indexPathRes.stdout).trim() ||
+          "Failed to resolve parent git index path.",
+      },
     };
   }
   const realIndexPath = NodePath.resolve(cwd, rawIndexPath);
@@ -1026,9 +1034,12 @@ const runGitWithIsolatedIndexCopy = Effect.fn(
   );
   if (!tmpDir) {
     return {
-      exitCode: 1,
-      stdout: "",
-      stderr: "Failed to allocate temporary directory for isolated git index.",
+      kind: "executed",
+      result: {
+        exitCode: 1,
+        stdout: "",
+        stderr: "Failed to allocate temporary directory for isolated git index.",
+      },
     };
   }
   const tmpIndexPath = NodePath.join(tmpDir, "index");
@@ -1041,18 +1052,40 @@ const runGitWithIsolatedIndexCopy = Effect.fn(
       );
       if (!copied) {
         return {
-          exitCode: 1,
-          stdout: "",
-          stderr: "Failed to snapshot parent git index for isolated commit.",
+          kind: "executed" as const,
+          result: {
+            exitCode: 1,
+            stdout: "",
+            stderr: "Failed to snapshot parent git index for isolated commit.",
+          },
         };
       }
-      return yield* runGit(cwd, args, {
+      const isolatedGitOptions: RunGitOptions = {
         ...gitOptions,
         env: {
           ...gitOptions?.env,
           GIT_INDEX_FILE: tmpIndexPath,
         },
-      });
+      };
+      // Verify the copied index itself matches preCommitIndexTree before committing with it.
+      const copyTreeRes = yield* runGit(
+        cwd,
+        ["--no-optional-locks", "write-tree"],
+        isolatedGitOptions,
+      );
+      const copyTree = copyTreeRes.exitCode === 0 ? copyTreeRes.stdout.trim() : "";
+      if (copyTreeRes.exitCode !== 0 || copyTree !== expectedIndexTreeSha) {
+        return {
+          kind: "dirty_index" as const,
+          detail:
+            (copyTreeRes.stderr || copyTreeRes.stdout).trim() ||
+            "Isolated index copy diverged from verified squash tree.",
+        };
+      }
+      return {
+        kind: "executed" as const,
+        result: yield* runGit(cwd, args, isolatedGitOptions),
+      };
     }),
     Effect.promise(() =>
       NodeFSP.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined),
@@ -3484,12 +3517,31 @@ export const collectAndMergeWorktree = Effect.fn(
               mergeMessage,
               gitOptions,
             );
-            // Commit via an isolated copy of the verified squash index so concurrent `git add` in parent is never swallowed.
-            const commitRes = yield* runGitWithIsolatedIndexCopy(
+            // Copy first, verify write-tree on the copy, then commit with that exact copy so concurrent `git add` is never swallowed.
+            const isolatedCommit = yield* runGitWithIsolatedIndexCopy(
               canonicalParent,
+              preCommitIndexTree,
               commitArgs,
               gitOptions,
             );
+            if (isolatedCommit.kind === "dirty_index") {
+              return {
+                merged: false,
+                strategy: "squash" as const,
+                targetBranch,
+                childBranch,
+                ...postSnapshotFailureMeta,
+                commitSha: null,
+                ...summary,
+                conflictFiles: [],
+                abortedCleanly: false,
+                worktreeCleaned: false,
+                errorCode: "DIRTY_WORKING_TREE" as const,
+                message:
+                  "Aborted squash commit because parent working tree, index, or HEAD changed concurrently after staging squash changes. Parent state was preserved intact.",
+              };
+            }
+            const commitRes = isolatedCommit.result;
             const syncIndexAfterHookCommit = Effect.fn(
               "WorktreeCollectMergeService.syncIndexAfterHookCommit",
             )(function* (committedSha: string) {
@@ -3505,6 +3557,7 @@ export const collectAndMergeWorktree = Effect.fn(
                 yield* execCleanupGit(canonicalParent, [
                   "read-tree",
                   "-m",
+                  "-i",
                   preCommitIndexTree,
                   committedSha,
                 ]);
