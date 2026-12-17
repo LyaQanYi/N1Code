@@ -10,7 +10,7 @@ N1 Code ships its own manual-only GitHub Actions workflow at [`.github/workflows
 
 ### Triggering a release (maintainer or agent)
 
-1. Confirm the target semver version with the maintainer (without leading `v`, e.g. `0.1.1`) and align workspace manifests:
+1. Confirm the target semver version with the maintainer (without leading `v`, e.g. `0.1.2-beta.1` for a prerelease or `0.1.2` for a stable release) and align workspace manifests:
    ```bash
    node scripts/update-release-package-versions.ts <version>
    ```
@@ -36,7 +36,7 @@ N1 Code ships its own manual-only GitHub Actions workflow at [`.github/workflows
      -f draft=false \
      -f prerelease=true
    ```
-   - `prerelease=true` (default): marks the GitHub Release as a **Pre-release** (not `Latest`) and publishes npm under dist-tag `next`. Pass `-f prerelease=false` **only** when the maintainer explicitly requests a `latest` / stable release.
+   - `prerelease=true` (default): marks the GitHub Release as a **Pre-release** (not `Latest`) and publishes npm under dist-tag `next`. Must be paired with a prerelease version suffix (e.g. `0.1.2-beta.1`, `0.1.2-preview.1`, `0.1.2-nightly.20261217`). Pass `-f prerelease=false` **only** when the maintainer explicitly requests a `latest` / stable release, paired with a plain semver without a suffix (e.g. `0.1.2`). The workflow fails validation if `prerelease` and the version suffix disagree.
    - `publish_github_release=true`: validates fork invariants, builds unsigned desktop installers for **macOS ARM64** (`.dmg`, `.zip`), **Linux x64** (`.AppImage`, `.deb`), and **Windows x64** (NSIS `.exe`) plus standalone CLI archives (`darwin-arm64`, `linux-x64`, `linux-arm64`, `win32-x64`, `win32-arm64`), smoke-tests the CLI archives, generates `SHA256SUMS` / `SHA256SUMS.txt`, and creates/updates GitHub Release `v<version>`. Requires no extra secrets (uses `GITHUB_TOKEN`).
    - `publish_npm=true`: builds `@n1-code/cli`, stages a clean public package via `scripts/stage-n1-cli-npm.ts`, and runs `npm publish --access public --tag <next|latest>`. Configure **npm Trusted Publishing** for `LyaQanYi/N1Code` + `.github/workflows/n1-release.yml` on npmjs.org (recommended, uses OIDC `--provenance` with no static token), or add an `NPM_TOKEN` repository secret.
 5. Watch the run until completion:
@@ -84,4 +84,5 @@ Self-built from source (`apps/mobile`, `apps/mobile-nitro`). Not published to Ap
 - **Zero telemetry & pure-local lock:** `vp test run apps/server/src/telemetry/ZeroTelemetry.test.ts` must pass before every release. Remote desktop auto-updates stay hard-disabled (`DesktopUpdatePolicy` locked to `mode: "off"`, zero runtime `electron-updater` imports).
 - **Smoke fixture:** `scripts/fixtures/desktop-launch` is intentionally an old SQLite snapshot to verify forward migrations on packaged builds—never regenerate it on schema changes.
 - **Trademark & license compliance:** Keep `Copyright (c) 2026 T3 Tools Inc.` verbatim in `LICENSE` alongside N1 Code maintainers, preserve `third-party-licenses/`, and ensure zero user-facing T3 branding remains (`node scripts/rebrand-n1.ts --check` reports 0 pending replacements).
+- **Release channel invariant:** `n1-release.yml` enforces that `prerelease=true` always carries a SemVer prerelease suffix (`-beta.*`, `-preview.*`, `-nightly.*`, etc.) and `prerelease=false` never does, so an installed version string uniquely identifies its update channel. This invariant relies on `n1-release.yml` being the sole release entry point—creating a GitHub Release manually or toggling its `prerelease` flag afterward breaks channel consistency.
 - **State isolation & upgrade migration (`~/.t3` → `~/.n1`):** N1 Code writes exclusively to `~/.n1` (desktop state under `~/.n1/userdata`, dev state under `~/.n1/dev` or `<worktree>/.n1/userdata`) and intentionally never mutates `~/.t3` automatically so co-installed upstream T3 Code remains untouched. Users upgrading from an earlier N1 Code preview that stored data in `~/.t3/userdata` can migrate manually while N1 Code is stopped by copying `~/.t3/userdata` to `~/.n1/userdata` (or launching with `T3CODE_HOME=~/.t3/userdata`). Re-running CLI command install or boot service install/uninstall automatically cleans up legacy N1-owned `t3` symlinks and `t3code` service units without touching upstream T3 Code installations.

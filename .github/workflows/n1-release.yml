@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release semver version without leading 'v' (e.g. 0.1.0 or 0.1.1)"
+        description: "Release semver version without leading 'v' (e.g. 0.1.2-beta.1 for prerelease, 0.1.2 for stable)"
         required: true
         type: string
       publish_github_release:
@@ -27,7 +27,7 @@ on:
         default: false
         type: boolean
       prerelease:
-        description: "Mark as prerelease (default true; set false only when explicitly publishing a latest/stable release)"
+        description: "Mark as prerelease (default true; true requires a prerelease suffix like -beta.1, false requires a plain stable semver like 0.1.2)"
         required: false
         default: true
         type: boolean
@@ -52,11 +52,24 @@ jobs:
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
           ver="${INPUT_VERSION#v}"
           if [[ ! "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Invalid semver version: '$INPUT_VERSION' (expected e.g. 0.1.0)" >&2
+            echo "::error::Invalid semver version: '$INPUT_VERSION' (expected e.g. 0.1.2-beta.1 or 0.1.2)" >&2
+            exit 1
+          fi
+          has_suffix="false"
+          if [[ "$ver" == *-* ]]; then
+            has_suffix="true"
+          fi
+          if [[ "$INPUT_PRERELEASE" == "true" && "$has_suffix" != "true" ]]; then
+            echo "::error::prerelease=true requires a prerelease version suffix (e.g. ${ver}-beta.1), got '$ver'" >&2
+            exit 1
+          fi
+          if [[ "$INPUT_PRERELEASE" != "true" && "$has_suffix" == "true" ]]; then
+            echo "::error::prerelease=false requires a stable version without a prerelease suffix, got '$ver'" >&2
             exit 1
           fi
           echo "version=$ver" >> "$GITHUB_OUTPUT"
