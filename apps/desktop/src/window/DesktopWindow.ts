@@ -638,9 +638,11 @@ export function isSameOriginRendererNavigation(input: {
   }
 }
 
-// Keep main-window permissions minimal and default-deny; display capture uses PreviewManager's armed handler.
+// Keep main-window permissions minimal and default-deny; display capture only opens for PreviewManager's armed frame.
 const ALLOWED_MAIN_WINDOW_PERMISSIONS: ReadonlySet<string> = new Set([
   "clipboard-sanitized-write",
+  "clipboard-read",
+  "fullscreen",
   "notifications",
 ]);
 
@@ -664,6 +666,7 @@ export interface MainWindowPermissionCheckInput {
   readonly isMainFrame?: boolean | undefined;
   readonly mediaType?: string | undefined;
   readonly mediaTypes?: ReadonlyArray<string> | undefined;
+  readonly allowArmedDisplayCapture?: boolean | undefined;
 }
 
 export function isAllowedMainWindowPermission(input: MainWindowPermissionCheckInput): boolean {
@@ -680,8 +683,10 @@ export function isAllowedMainWindowPermission(input: MainWindowPermissionCheckIn
 
   if (input.permission === "media") {
     if (input.mediaTypes !== undefined) {
+      if (input.mediaTypes.length === 0) {
+        return input.isMainFrame === true && input.allowArmedDisplayCapture === true;
+      }
       return (
-        input.mediaTypes.length > 0 &&
         input.mediaTypes.every((type) => type === "audio") &&
         (input.mediaType === undefined || input.mediaType === "audio")
       );
@@ -695,6 +700,9 @@ export function isAllowedMainWindowPermission(input: MainWindowPermissionCheckIn
 export function configureMainWindowSessionPermissions(
   session: Pick<Electron.Session, "setPermissionCheckHandler" | "setPermissionRequestHandler">,
   appOrigin: string,
+  options?: {
+    readonly isDisplayCaptureArmedForFrame?: (frameTreeNodeId: number | undefined) => boolean;
+  },
 ): void {
   session.setPermissionCheckHandler((_webContents, permission, requestingOrigin, details) =>
     isAllowedMainWindowPermission({
@@ -707,7 +715,10 @@ export function configureMainWindowSessionPermissions(
       mediaType: details?.mediaType,
     }),
   );
-  session.setPermissionRequestHandler((_webContents, permission, callback, details) => {
+  session.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const allowArmedDisplayCapture =
+      details?.isMainFrame === true &&
+      options?.isDisplayCaptureArmedForFrame?.(webContents?.mainFrame?.frameTreeNodeId) === true;
     callback(
       isAllowedMainWindowPermission({
         appOrigin,
@@ -717,6 +728,7 @@ export function configureMainWindowSessionPermissions(
           details != null && "securityOrigin" in details ? details.securityOrigin : undefined,
         isMainFrame: details?.isMainFrame,
         mediaTypes: details != null && "mediaTypes" in details ? details.mediaTypes : undefined,
+        allowArmedDisplayCapture,
       }),
     );
   });
@@ -1380,6 +1392,9 @@ export const make = Effect.gen(function* () {
     configureMainWindowSessionPermissions(
       window.webContents.session,
       getDesktopOrigin(environment.isDevelopment),
+      {
+        isDisplayCaptureArmedForFrame: previewManager.isDisplayCaptureArmedForFrame,
+      },
     );
     // macOS's native checker follows the system languages; elsewhere Chromium keeps en-US.
     if (environment.platform !== "darwin") {

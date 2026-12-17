@@ -427,6 +427,7 @@ function layerTest(input: {
           setMainWindow: input.setPreviewMainWindow ?? (() => Effect.void),
           prepareWebview: () => Effect.void,
           isBrowserPartition: (partition) => partition.startsWith("persist:t3code-preview-"),
+          isDisplayCaptureArmedForFrame: () => false,
           getBrowserPartition: () => Effect.succeed("persist:t3code-preview-test"),
           reapplyZoom: () =>
             Effect.sync(() => {
@@ -1111,6 +1112,7 @@ describe("DesktopWindow", () => {
       >;
       type PermissionName = Parameters<CheckHandler>[1];
 
+      let armedFrameTreeNodeId: number | null = null;
       let checkHandler: CheckHandler | undefined;
       let requestHandler: RequestHandler | undefined;
       DesktopWindow.configureMainWindowSessionPermissions(
@@ -1123,6 +1125,10 @@ describe("DesktopWindow", () => {
           },
         },
         appOrigin,
+        {
+          isDisplayCaptureArmedForFrame: (frameTreeNodeId) =>
+            frameTreeNodeId !== undefined && armedFrameTreeNodeId === frameTreeNodeId,
+        },
       );
       if (!checkHandler || !requestHandler) {
         throw new Error("expected both permission handlers to be registered");
@@ -1137,10 +1143,11 @@ describe("DesktopWindow", () => {
       const request = (
         permission: PermissionName,
         details: Parameters<RequestHandler>[3],
+        frameTreeNodeId = 1,
       ): boolean => {
         let granted: boolean | undefined;
         requestHandler!(
-          {} as Electron.WebContents,
+          { mainFrame: { frameTreeNodeId } } as unknown as Electron.WebContents,
           permission,
           (value) => {
             granted = value;
@@ -1151,7 +1158,12 @@ describe("DesktopWindow", () => {
         return granted;
       };
 
-      for (const permission of ["clipboard-sanitized-write", "notifications"] as const) {
+      for (const permission of [
+        "clipboard-sanitized-write",
+        "clipboard-read",
+        "fullscreen",
+        "notifications",
+      ] as const) {
         assert.isTrue(
           check(permission, appOrigin, { isMainFrame: true, requestingUrl: appUrl }),
           `check should allow ${permission} for ${appOrigin}`,
@@ -1161,6 +1173,75 @@ describe("DesktopWindow", () => {
           `request should allow ${permission} for ${appOrigin}`,
         );
       }
+
+      // Electron 44.10.1 getDisplayMedia requests `media` with empty mediaTypes on the requesting main frame.
+      assert.isFalse(
+        request(
+          "media",
+          {
+            isMainFrame: true,
+            requestingUrl: appUrl,
+            securityOrigin: `${appOrigin}/`,
+            mediaTypes: [],
+          },
+          1,
+        ),
+        "unarmed display capture must be denied",
+      );
+      armedFrameTreeNodeId = 1;
+      assert.isTrue(
+        request(
+          "media",
+          {
+            isMainFrame: true,
+            requestingUrl: appUrl,
+            securityOrigin: `${appOrigin}/`,
+            mediaTypes: [],
+          },
+          1,
+        ),
+        "armed display capture on the matching main frame should be allowed",
+      );
+      assert.isFalse(
+        request(
+          "media",
+          {
+            isMainFrame: true,
+            requestingUrl: appUrl,
+            securityOrigin: `${appOrigin}/`,
+            mediaTypes: [],
+          },
+          2,
+        ),
+        "armed display capture on a different frame must be denied",
+      );
+      assert.isFalse(
+        request(
+          "media",
+          {
+            isMainFrame: false,
+            requestingUrl: appUrl,
+            securityOrigin: `${appOrigin}/`,
+            mediaTypes: [],
+          },
+          1,
+        ),
+        "armed display capture from a subframe must be denied",
+      );
+      assert.isFalse(
+        request(
+          "media",
+          {
+            isMainFrame: true,
+            requestingUrl: appUrl,
+            securityOrigin: `${appOrigin}/`,
+            mediaTypes: ["video"],
+          },
+          1,
+        ),
+        "camera capture must stay denied even while display capture is armed",
+      );
+      armedFrameTreeNodeId = null;
 
       assert.isTrue(
         check("media", `${appOrigin}/`, {
@@ -1210,8 +1291,6 @@ describe("DesktopWindow", () => {
         "display-capture",
         "openExternal",
         "local-fonts",
-        "clipboard-read",
-        "fullscreen",
         "pointerLock",
         "midi",
         "midiSysex",
@@ -1518,6 +1597,7 @@ describe("DesktopWindow", () => {
                 setMainWindow: () => Effect.void,
                 prepareWebview: () => Effect.void,
                 isBrowserPartition: () => false,
+                isDisplayCaptureArmedForFrame: () => false,
                 getBrowserPartition: () => Effect.succeed("persist:test"),
                 reapplyZoom: () => Effect.void,
               }),
@@ -1636,6 +1716,7 @@ describe("DesktopWindow", () => {
                 setMainWindow: () => Effect.void,
                 prepareWebview: () => Effect.void,
                 isBrowserPartition: () => false,
+                isDisplayCaptureArmedForFrame: () => false,
                 getBrowserPartition: () => Effect.succeed("persist:test"),
                 reapplyZoom: () => Effect.void,
               }),
@@ -1852,6 +1933,7 @@ describe("DesktopWindow", () => {
                 setMainWindow: () => Effect.void,
                 prepareWebview: () => Effect.void,
                 isBrowserPartition: () => false,
+                isDisplayCaptureArmedForFrame: () => false,
                 getBrowserPartition: () => Effect.succeed("persist:test"),
                 reapplyZoom: () => Effect.void,
               }),
