@@ -3548,45 +3548,55 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     "worktree path and title lookups skip deleted threads, and can include archived ones",
     () => threadWorktreePathsIncludeArchivedOnRequest,
   );
-  it.effect("reads a side chat's orchestration mode as Solo whatever mode it stores", () =>
-    Effect.gen(function* () {
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const parentId = ThreadId.make("thread:mode-parent");
-      yield* store.apply(recordsThreadCreated(parentId));
-      const parent = yield* store.getThread(parentId);
-      const storedMode = Effect.fn("storedMode")(function* (name: string, sideChat: boolean) {
-        const threadId = ThreadId.make(`thread:mode-${name}`);
-        const payload: typeof parent = {
-          ...parent,
-          id: threadId,
-          orchestrationMode: "orchestrate",
-          lineage: {
-            parentThreadId: parentId,
-            relationshipToParent: "fork",
-            rootThreadId: parentId,
-            ...(sideChat ? { sideChat: true } : {}),
-          },
-        };
-        yield* store.apply({
-          id: EventId.make(`event:mode-${name}:created`),
-          type: "thread.created",
-          threadId,
-          occurredAt: recordsAt(1),
-          payload,
+  it.effect(
+    "reads a side chat's or subagent's orchestration mode as Solo whatever mode it stores",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const parentId = ThreadId.make("thread:mode-parent");
+        yield* store.apply(recordsThreadCreated(parentId));
+        const parent = yield* store.getThread(parentId);
+        const storedMode = Effect.fn("storedMode")(function* (
+          name: string,
+          sideChat: boolean,
+          relationship: "fork" | "subagent",
+        ) {
+          const threadId = ThreadId.make(`thread:mode-${name}`);
+          const payload: typeof parent = {
+            ...parent,
+            id: threadId,
+            orchestrationMode: "orchestrate",
+            lineage: {
+              parentThreadId: parentId,
+              relationshipToParent: relationship,
+              rootThreadId: parentId,
+              ...(sideChat ? { sideChat: true } : {}),
+            },
+          };
+          yield* store.apply({
+            id: EventId.make(`event:mode-${name}:created`),
+            type: "thread.created",
+            threadId,
+            occurredAt: recordsAt(1),
+            payload,
+          });
+          const created = yield* store.getThreadOrchestrationMode(threadId);
+          yield* store.apply({
+            id: EventId.make(`event:mode-${name}:updated`),
+            type: "thread.orchestration-mode-updated",
+            threadId,
+            occurredAt: recordsAt(2),
+            payload,
+          });
+          return [created, yield* store.getThreadOrchestrationMode(threadId)];
         });
-        const created = yield* store.getThreadOrchestrationMode(threadId);
-        yield* store.apply({
-          id: EventId.make(`event:mode-${name}:updated`),
-          type: "thread.orchestration-mode-updated",
-          threadId,
-          occurredAt: recordsAt(2),
-          payload,
-        });
-        return [created, yield* store.getThreadOrchestrationMode(threadId)];
-      });
-      assert.deepStrictEqual(yield* storedMode("side-chat", true), ["solo", "solo"]);
-      assert.deepStrictEqual(yield* storedMode("fork", false), ["orchestrate", "orchestrate"]);
-    }),
+        assert.deepStrictEqual(yield* storedMode("side-chat", true, "fork"), ["solo", "solo"]);
+        assert.deepStrictEqual(yield* storedMode("subagent", false, "subagent"), ["solo", "solo"]);
+        assert.deepStrictEqual(yield* storedMode("fork", false, "fork"), [
+          "orchestrate",
+          "orchestrate",
+        ]);
+      }),
   );
   it.effect("keeps a run's explicit queue marker through a run.updated that omits it", () =>
     Effect.gen(function* () {

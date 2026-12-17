@@ -2968,17 +2968,6 @@ it("disables ultracode on root threads running in orchestrate mode", () => {
       },
     }),
   ).toBe(baseSelection);
-  // Worker-only provider (degraded to Solo) leaves model options untouched.
-  expect(
-    ProviderTurnStart.resolveEffectiveModelSelectionForOrchestrationMode(
-      baseSelection,
-      {
-        orchestrationMode: "orchestrate",
-        lineage: rootLineage,
-      },
-      { canLeadOrchestration: false },
-    ),
-  ).toBe(baseSelection);
 });
 
 effectIt.effect.each([

@@ -10695,7 +10695,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql<{ readonly orchestration_mode: string | null }>`
         SELECT
           CASE
-            WHEN json_extract(payload_json, '$.lineage.sideChat') = 1 THEN 'solo'
+            WHEN json_extract(payload_json, '$.lineage.sideChat') = 1
+              OR json_extract(payload_json, '$.lineage.relationshipToParent') = 'subagent'
+              THEN 'solo'
             ELSE json_extract(payload_json, '$.orchestrationMode')
           END AS orchestration_mode
         FROM orchestration_v2_projection_threads

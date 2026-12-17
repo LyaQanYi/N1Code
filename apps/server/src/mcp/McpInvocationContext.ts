@@ -270,12 +270,19 @@ export const hiddenUnlessWorkflowEvents = (): boolean => {
   return scope !== undefined && scope.thread === undefined && scope.workflows === true;
 };
 
-/** A thread record's mode for MCP gating: side chats run Solo whatever mode they copied at fork. */
+/** A thread record's mode for MCP gating: side chats and subagents always run Solo whatever mode they copied. */
 export const threadOrchestrationMode = (thread: {
   readonly orchestrationMode?: OrchestrationMode | undefined;
-  readonly lineage?: { readonly sideChat?: boolean | undefined } | undefined;
+  readonly lineage?:
+    | {
+        readonly sideChat?: boolean | undefined;
+        readonly relationshipToParent?: string | null | undefined;
+      }
+    | undefined;
 }): OrchestrationMode =>
-  thread.lineage?.sideChat === true ? "solo" : resolveOrchestrationMode(thread.orchestrationMode);
+  thread.lineage?.sideChat === true || thread.lineage?.relationshipToParent === "subagent"
+    ? "solo"
+    : resolveOrchestrationMode(thread.orchestrationMode);
 
 /** `McpSchema.EnabledWhen` for Lead orchestration tools: hidden from outside clients and Solo-mode threads. */
 export const hiddenInSoloMode = (): boolean => {

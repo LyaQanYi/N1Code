@@ -154,9 +154,15 @@ const makeProjectLaunchHarness = (input: {
 
 const makeCallerShell = (
   orchestrationMode?: "solo" | "orchestrate",
-  sideChat = false,
-): OrchestrationV2ThreadShell =>
-  ({
+  options?: {
+    readonly sideChat?: boolean;
+    readonly relationshipToParent?: "fork" | "subagent" | null;
+  },
+): OrchestrationV2ThreadShell => {
+  const sideChat = options?.sideChat === true;
+  const relationshipToParent = options?.relationshipToParent ?? (sideChat ? "fork" : null);
+  const hasParent = relationshipToParent !== null;
+  return {
     id: ThreadId.make("thread-lead"),
     projectId: ProjectId.make("project-solo-gating"),
     providerInstanceId: ProviderInstanceId.make("codex"),
@@ -168,13 +174,14 @@ const makeCallerShell = (
     deletedAt: null,
     pendingBackgroundTasks: [],
     lineage: {
-      parentThreadId: sideChat ? ThreadId.make("thread-parent") : null,
-      relationshipToParent: sideChat ? "fork" : null,
-      rootThreadId: ThreadId.make(sideChat ? "thread-parent" : "thread-lead"),
+      parentThreadId: hasParent ? ThreadId.make("thread-parent") : null,
+      relationshipToParent,
+      rootThreadId: ThreadId.make(hasParent ? "thread-parent" : "thread-lead"),
       ...(sideChat ? { sideChat: true } : {}),
     },
     ...(orchestrationMode === undefined ? {} : { orchestrationMode }),
-  }) as unknown as OrchestrationV2ThreadShell;
+  } as unknown as OrchestrationV2ThreadShell;
+};
 
 describe("Solo / Orchestrate MCP gating", () => {
   it.effect("hides delegation tools in Solo mode and exposes them in Orchestrate mode", () =>
@@ -188,6 +195,23 @@ describe("Solo / Orchestrate MCP gating", () => {
       expect(yield* check(makeScope("orchestrate"))).toBe(true);
       expect(yield* check(makeScope(undefined))).toBe(true);
       expect(yield* check(makeScope("orchestrate", false))).toBe(false);
+
+      // Side chats and subagents always resolve to Solo for MCP gating even if orchestrate was inherited.
+      expect(
+        McpInvocationContext.threadOrchestrationMode(
+          makeCallerShell("orchestrate", { sideChat: true }),
+        ),
+      ).toBe("solo");
+      expect(
+        McpInvocationContext.threadOrchestrationMode(
+          makeCallerShell("orchestrate", { relationshipToParent: "subagent" }),
+        ),
+      ).toBe("solo");
+      expect(
+        McpInvocationContext.threadOrchestrationMode(
+          makeCallerShell("orchestrate", { relationshipToParent: "fork" }),
+        ),
+      ).toBe("orchestrate");
     }),
   );
 
@@ -369,13 +393,24 @@ describe("Solo / Orchestrate MCP gating", () => {
         // A side chat keeps the Orchestrate mode it copied at fork, yet launches nothing.
         const sideChat = yield* invokeLaunch({
           scope: makeScope("orchestrate"),
-          callerShell: makeCallerShell("orchestrate", true),
+          callerShell: makeCallerShell("orchestrate", { sideChat: true }),
         });
         expect(sideChat.result).toMatchObject({
           code: "invalid_request",
           message: expect.stringMatching(/solo mode/i),
         });
         expect(sideChat.launched).toHaveLength(0);
+
+        // A subagent thread inherits Orchestrate from its Lead parent, yet is gated as Solo.
+        const subagent = yield* invokeLaunch({
+          scope: makeScope("orchestrate"),
+          callerShell: makeCallerShell("orchestrate", { relationshipToParent: "subagent" }),
+        });
+        expect(subagent.result).toMatchObject({
+          code: "invalid_request",
+          message: expect.stringMatching(/solo mode/i),
+        });
+        expect(subagent.launched).toHaveLength(0);
 
         // Orchestrate thread succeeds
         const orchestrate = yield* invokeLaunch({

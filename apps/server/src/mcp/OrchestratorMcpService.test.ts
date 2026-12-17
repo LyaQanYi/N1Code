@@ -4735,4 +4735,81 @@ describe("OrchestratorMcpService thread stop", () => {
         }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
       }),
   );
+
+  it.effect(
+    "rejects delegate_task and create_threads from subagent threads even when orchestrate mode was inherited",
+    () =>
+      Effect.gen(function* () {
+        const rootThreadId = ThreadId.make("thread:subagent-solo-root");
+        const subagentThreadId = ThreadId.make("thread:subagent-solo-worker");
+        const projectId = ProjectId.make("project:subagent-solo");
+        const scope: McpInvocationScope = {
+          environmentId: EnvironmentId.make("environment:subagent-solo"),
+          requestNamespace: "provider-session:subagent-solo",
+          thread: {
+            threadId: subagentThreadId,
+            providerSessionId: "provider-session:subagent-solo",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            orchestrationMode: "orchestrate",
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+        const layerDependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: () =>
+              Effect.succeed({
+                thread: {
+                  id: subagentThreadId,
+                  projectId,
+                  orchestrationMode: "orchestrate",
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  worktreePath: null,
+                  lineage: {
+                    relationshipToParent: "subagent",
+                    parentThreadId: rootThreadId,
+                    rootThreadId,
+                  },
+                },
+                runs: [],
+              } as unknown as OrchestrationV2ThreadProjection),
+          }),
+          ServerSettings.layerTest(),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+            list: () => Effect.succeed([]),
+          }),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const delegateError = yield* service
+            .delegateTask(scope, {
+              title: "Nested delegation",
+              task: "Attempt to spawn grandchild",
+              mode: "async",
+              isolation: "shared",
+            })
+            .pipe(Effect.flip);
+          assert.equal(delegateError.code, "invalid_request");
+          assert.match(delegateError.message, /solo mode/i);
+
+          const createError = yield* service
+            .createThreads(scope, {
+              threads: [{ title: "Nested thread", prompt: "Do work" }],
+            })
+            .pipe(Effect.flip);
+          assert.equal(createError.code, "invalid_request");
+          assert.match(createError.message, /solo mode/i);
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+      }),
+  );
 });
