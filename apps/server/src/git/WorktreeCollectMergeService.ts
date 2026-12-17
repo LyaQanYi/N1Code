@@ -1478,7 +1478,7 @@ export const collectAndMergeWorktree = Effect.fn(
   "WorktreeCollectMergeService.collectAndMergeWorktree",
 )(function* <E = never>(
   params: CollectAndMergeWorktreeParams<E>,
-): Effect.fn.Return<GitCollectAndMergeWorktreeResult, E> {
+): Effect.fn.Return<GitCollectAndMergeWorktreeResult, NoInfer<E>> {
   const maxDiffBytes = Math.max(
     1_024,
     Math.min(512_000, params.maxDiffBytes ?? DEFAULT_MAX_DIFF_BYTES),
