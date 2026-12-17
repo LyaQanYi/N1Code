@@ -224,7 +224,6 @@ export function useNewChatContext(draft: NewChatDraft) {
     projectLabel,
     projectConfig,
     projectConfigSettled,
-    projectConfigError: projectConfig?.status === "invalid" ? projectConfig.error : null,
     projectHasThreads,
     branchesResult,
     branchList,

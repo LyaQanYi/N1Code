@@ -110,7 +110,6 @@ describe("resolveNewTaskProjectDefaults (Mobile RN)", () => {
     expect(result.defaultWorkspaceMode).toBe("worktree");
     expect(result.projectSettings.sources.defaultThreadEnvMode).toBe("n1.json");
     expect(result.defaultWorkspaceModeSettled).toBe(true);
-    expect(result.projectConfigError).toBeNull();
   });
 
   it("2. respects t3.json only with source 't3.json'", () => {
@@ -145,7 +144,7 @@ describe("resolveNewTaskProjectDefaults (Mobile RN)", () => {
     expect(result.projectSettings.sources.defaultThreadEnvMode).toBe("n1.json");
   });
 
-  it("4. surfaces corrupted n1.json error explicitly without falling back to t3.json", () => {
+  it("4. ignores corrupted n1.json and falls back to environment defaults without reading t3.json", () => {
     const result = resolveNewTaskProjectDefaults({
       serverConfig: makeServerConfig(),
       project: baseProject,
@@ -159,11 +158,7 @@ describe("resolveNewTaskProjectDefaults (Mobile RN)", () => {
     });
     expect(result.defaultWorkspaceMode).toBe("local");
     expect(result.projectSettings.sources.defaultThreadEnvMode).toBe("environment");
-    expect(result.projectConfigError).toMatchObject({
-      operation: "decode",
-      fileName: "n1.json",
-      filePath: "/repos/demo/n1.json",
-    });
+    expect(result.projectConfig?.status).toBe("invalid");
   });
 
   it("5. honors explicit project override over n1.json", () => {

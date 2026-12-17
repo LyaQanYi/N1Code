@@ -48,7 +48,6 @@ export function resolveNewTaskProjectDefaults(input: {
     isScratch,
     projectSettings,
     projectConfig: resolvedConfig,
-    projectConfigError: resolvedConfig?.status === "invalid" ? resolvedConfig.error : null,
     defaultWorkspaceMode,
     defaultWorkspaceModeSettled,
   };
