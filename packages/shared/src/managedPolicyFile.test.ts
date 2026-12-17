@@ -43,7 +43,13 @@ const machine = (
         readMachineKey: (subkey) =>
           isRegistryError(registry)
             ? Effect.fail(registry)
-            : Effect.succeed(registry[subkey.slice(POLICY_SUBKEY.length + 1)]),
+            : Effect.succeed(
+                subkey === POLICY_SUBKEY
+                  ? registry[""]
+                  : subkey.startsWith(`${POLICY_SUBKEY}\\`)
+                    ? registry[subkey.slice(POLICY_SUBKEY.length + 1)]
+                    : undefined,
+              ),
       }),
     ),
     FileSystem.layerNoop({
@@ -342,7 +348,7 @@ describe("readManagedPolicy", () => {
         const product = value("ProductName");
         assert.match(product?.type === "REG_SZ" ? product.data : "", /Windows/);
         assert.equal(value("CurrentMajorVersionNumber")?.type, "REG_DWORD");
-        assert.isUndefined(yield* registry.readMachineKey("SOFTWARE\\T3CodeNoSuchKey"));
+        assert.isUndefined(yield* registry.readMachineKey("SOFTWARE\\N1CodeNoSuchKey"));
         const windows = yield* registry.readMachineKey(
           "SOFTWARE\\Microsoft\\Windows\\CurrentVersion",
         );
@@ -354,5 +360,158 @@ describe("readManagedPolicy", () => {
         const parent = yield* registry.readMachineKey("SOFTWARE\\Microsoft\\Windows NT");
         assert.isTrue(parent?.subkeys.includes("CurrentVersion"));
       }).pipe(Effect.provide(layerWindowsRegistry(() => import("ffi-rs")))),
+  );
+
+  it.effect(
+    "uses N1 Code paths exclusively and ignores side-by-side upstream T3 Code policies",
+    () =>
+      Effect.gen(function* () {
+        assert.equal(
+          managedPolicyPath("darwin"),
+          "/Library/Application Support/N1Code/policy.json",
+        );
+        assert.equal(managedPolicyPath("win32"), "C:\\Program Files\\N1Code\\policy.json");
+        assert.equal(managedPolicyPath("linux"), "/etc/n1code/policy.json");
+        assert.equal(
+          MACOS_MANAGED_PREFERENCES_PATH,
+          "/Library/Managed Preferences/com.n1code.n1code.plist",
+        );
+        assert.equal(WINDOWS_POLICY_KEY, "HKLM\\SOFTWARE\\Policies\\N1Code\\N1Code");
+
+        const upstreamPolicy = JSON.stringify({ schemaVersion: 1, organization: "Upstream T3" });
+        const n1Policy = JSON.stringify({ schemaVersion: 1, organization: "N1 Corp" });
+        const upstreamFiles: Readonly<Record<string, string>> = {
+          "/Library/Managed Preferences/com.t3tools.t3code.plist": "<upstream plist>",
+          "/Library/Application Support/T3Code/policy.json": upstreamPolicy,
+          "C:\\Program Files\\T3Code\\policy.json": upstreamPolicy,
+          "/etc/t3code/policy.json": upstreamPolicy,
+        };
+        const upstreamRegistry: Readonly<Record<string, RegistryKey>> = {
+          "SOFTWARE\\Policies\\T3Tools\\T3Code": {
+            values: [text("Policy", upstreamPolicy)],
+            subkeys: [],
+          },
+        };
+
+        const runIsolated = (
+          platform: NodeJS.Platform,
+          files: Readonly<Record<string, string>>,
+          registryByFullSubkey: Readonly<Record<string, RegistryKey>>,
+        ) => {
+          const queriedSubkeys: Array<string> = [];
+          const plutilTargets: Array<string> = [];
+          const layer = Layer.mergeAll(
+            Layer.succeed(
+              WindowsRegistry,
+              WindowsRegistry.of({
+                readMachineKey: (subkey) => {
+                  queriedSubkeys.push(subkey);
+                  return Effect.succeed(registryByFullSubkey[subkey]);
+                },
+              }),
+            ),
+            FileSystem.layerNoop({
+              exists: (path) => Effect.succeed(path in files),
+              readFileString: (path) => Effect.succeed(files[path] ?? ""),
+            }),
+            Layer.succeed(
+              ChildProcessSpawner.ChildProcessSpawner,
+              ChildProcessSpawner.make((command) => {
+                const { args = [] } = command as unknown as {
+                  readonly args?: ReadonlyArray<string>;
+                };
+                const target = args.at(-1) ?? "";
+                plutilTargets.push(target);
+                const stdout =
+                  target === MACOS_MANAGED_PREFERENCES_PATH ? n1Policy : upstreamPolicy;
+                return Effect.succeed(
+                  ChildProcessSpawner.makeHandle({
+                    pid: ChildProcessSpawner.ProcessId(1),
+                    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                    exitStatus: Effect.succeed({
+                      _tag: "Exited",
+                      code: ChildProcessSpawner.ExitCode(0),
+                    }),
+                    isRunning: Effect.succeed(false),
+                    kill: () => Effect.void,
+                    unref: Effect.succeed(Effect.void),
+                    stdin: Sink.drain,
+                    stdout: Stream.make(new TextEncoder().encode(stdout)),
+                    stderr: Stream.empty,
+                    all: Stream.empty,
+                    getInputFd: () => Sink.drain,
+                    getOutputFd: () => Stream.empty,
+                  }),
+                );
+              }),
+            ),
+          );
+          return readManagedPolicy(platform).pipe(
+            Effect.map((found) => ({ found, queriedSubkeys, plutilTargets })),
+            Effect.provide(layer),
+          );
+        };
+
+        // Upstream-only policies on every platform must be ignored completely.
+        const darwinUpstreamOnly = yield* runIsolated("darwin", upstreamFiles, upstreamRegistry);
+        assert.isUndefined(darwinUpstreamOnly.found);
+        assert.deepStrictEqual(darwinUpstreamOnly.plutilTargets, []);
+
+        const winUpstreamOnly = yield* runIsolated("win32", upstreamFiles, upstreamRegistry);
+        assert.isUndefined(winUpstreamOnly.found);
+        assert.deepStrictEqual(winUpstreamOnly.queriedSubkeys, [
+          "SOFTWARE\\Policies\\N1Code\\N1Code",
+        ]);
+
+        const linuxUpstreamOnly = yield* runIsolated("linux", upstreamFiles, upstreamRegistry);
+        assert.isUndefined(linuxUpstreamOnly.found);
+
+        // Side-by-side: N1 policies load cleanly without reading or colliding with upstream policies.
+        const darwinProfile = yield* runIsolated(
+          "darwin",
+          { ...upstreamFiles, [MACOS_MANAGED_PREFERENCES_PATH]: "<n1 plist>" },
+          upstreamRegistry,
+        );
+        assert.equal(darwinProfile.found?.source, MACOS_MANAGED_PREFERENCES_PATH);
+        assert.equal(darwinProfile.found?.document.organization, "N1 Corp");
+        assert.deepStrictEqual(darwinProfile.plutilTargets, [MACOS_MANAGED_PREFERENCES_PATH]);
+
+        const darwinFile = yield* runIsolated(
+          "darwin",
+          { ...upstreamFiles, [managedPolicyPath("darwin")]: n1Policy },
+          upstreamRegistry,
+        );
+        assert.equal(darwinFile.found?.source, managedPolicyPath("darwin"));
+        assert.equal(darwinFile.found?.document.organization, "N1 Corp");
+        assert.deepStrictEqual(darwinFile.plutilTargets, []);
+
+        const winRegistry = yield* runIsolated("win32", upstreamFiles, {
+          ...upstreamRegistry,
+          "SOFTWARE\\Policies\\N1Code\\N1Code": {
+            values: [text("Policy", n1Policy)],
+            subkeys: [],
+          },
+        });
+        assert.equal(winRegistry.found?.source, WINDOWS_POLICY_KEY);
+        assert.equal(winRegistry.found?.document.organization, "N1 Corp");
+        assert.deepStrictEqual(winRegistry.queriedSubkeys, ["SOFTWARE\\Policies\\N1Code\\N1Code"]);
+
+        const winFile = yield* runIsolated(
+          "win32",
+          { ...upstreamFiles, [managedPolicyPath("win32")]: n1Policy },
+          upstreamRegistry,
+        );
+        assert.equal(winFile.found?.source, managedPolicyPath("win32"));
+        assert.equal(winFile.found?.document.organization, "N1 Corp");
+        assert.deepStrictEqual(winFile.queriedSubkeys, ["SOFTWARE\\Policies\\N1Code\\N1Code"]);
+
+        const linuxFile = yield* runIsolated(
+          "linux",
+          { ...upstreamFiles, [managedPolicyPath("linux")]: n1Policy },
+          upstreamRegistry,
+        );
+        assert.equal(linuxFile.found?.source, managedPolicyPath("linux"));
+        assert.equal(linuxFile.found?.document.organization, "N1 Corp");
+      }),
   );
 });

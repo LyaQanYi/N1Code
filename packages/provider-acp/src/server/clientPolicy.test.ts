@@ -8,9 +8,11 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodePath from "node:path";
 
 import {
+  acpAllowOnceOrAskPermissionDisposition,
   acpClientExecuteDisposition,
   acpMcpToolApprovalElicitationDisposition,
   acpPermissionDisposition,
+  acpStandardApprovalOptions,
   makeAcpClientPolicyGrants,
   type AcpRuntimePolicy,
 } from "./clientPolicy.ts";
@@ -449,5 +451,39 @@ describe("makeAcpClientPolicyGrants", () => {
     grants.recordApproval({ toolKind: "execute", scope: "session", turnKey: "turn-1" });
     assert.isTrue(grants.allowsExecute("turn-9"));
     assert.isTrue(grants.allowsExecute(null));
+  });
+});
+
+describe("acpStandardApprovalOptions and acpAllowOnceOrAskPermissionDisposition", () => {
+  it("maps non-empty ACP option kinds to N1 approval decisions and always includes Cancel", () => {
+    const req: EffectAcpSchema.RequestPermissionRequest = {
+      sessionId: "s1",
+      toolCall: { toolCallId: "tc1", kind: "execute" },
+      options: [
+        { optionId: "once", kind: "allow_once", name: "Once" },
+        { optionId: "   ", kind: "allow_always", name: "Blank id ignored" },
+        { optionId: "deny", kind: "reject_once", name: "Deny" },
+      ],
+    };
+    assert.deepEqual(acpStandardApprovalOptions(req), [
+      { decision: "accept", label: "Allow once" },
+      { decision: "decline", label: "Deny" },
+      { decision: "cancel", label: "Cancel" },
+    ]);
+  });
+
+  it("downgrades allow to ask when allow_once is absent", () => {
+    const fullAccess: AcpRuntimePolicy = { runtimeMode: "full-access", cwd: "/tmp/ws" };
+    const withoutOnce: EffectAcpSchema.RequestPermissionRequest = {
+      sessionId: "s1",
+      toolCall: { toolCallId: "tc1", kind: "execute" },
+      options: [{ optionId: "always", kind: "allow_always", name: "Always" }],
+    };
+    const withOnce: EffectAcpSchema.RequestPermissionRequest = {
+      ...withoutOnce,
+      options: [{ optionId: "once", kind: "allow_once", name: "Once" }],
+    };
+    assert.equal(acpAllowOnceOrAskPermissionDisposition(fullAccess, withoutOnce), "ask");
+    assert.equal(acpAllowOnceOrAskPermissionDisposition(fullAccess, withOnce), "allow");
   });
 });

@@ -126,7 +126,7 @@ function isLiveActivitiesEnabled(): boolean {
 }
 
 function appUrlScheme(bundleId: string): string {
-  return bundleId.endsWith(".dev") ? "t3nitro-dev" : "t3nitro";
+  return bundleId.endsWith(".dev") ? "n1nitro-dev" : "n1nitro";
 }
 
 async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {

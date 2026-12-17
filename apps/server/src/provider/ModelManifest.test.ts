@@ -1,8 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ServerSettingsError } from "@n1code/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -258,8 +260,10 @@ describe("ModelManifest service", () => {
           }),
         ),
       );
+      assert.deepStrictEqual(yield* service.current, ModelManifest.BUNDLED_MODEL_MANIFEST);
       assert.deepStrictEqual(yield* service.refresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
       assert.deepStrictEqual(yield* service.forceRefresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
+      assert.deepStrictEqual(yield* service.refreshOnDemand, ModelManifest.BUNDLED_MODEL_MANIFEST);
       assert.strictEqual(fetchCount, 0);
     }).pipe(
       Effect.scoped,
@@ -268,6 +272,116 @@ describe("ModelManifest service", () => {
           prefix: "model-manifest-optout-test",
           response: () => Response.json(REMOTE_MANIFEST),
           settings: { enableProviderUpdateChecks: false },
+        }),
+      ),
+    ),
+  );
+
+  it.effect(
+    "fails closed with zero HTTP requests and logs a warning when reading server settings fails",
+    () =>
+      Effect.gen(function* () {
+        let fetchCount = 0;
+        const warnings: Array<unknown> = [];
+        const warningLogger = Logger.make(({ logLevel, message }) => {
+          if (logLevel === "Warn") warnings.push(message);
+        });
+        for (const getSettings of [
+          Effect.fail(
+            new ServerSettingsError({
+              settingsPath: "<test>",
+              operation: "normalize",
+              cause: new Error("corrupt settings.json"),
+            }),
+          ),
+          Effect.die(new Error("unexpected settings defect")),
+        ]) {
+          const failingSettings = Layer.succeed(
+            ServerSettings.ServerSettingsService,
+            ServerSettings.ServerSettingsService.of({
+              start: Effect.void,
+              ready: Effect.void,
+              getSettings,
+              updateSettings: () => Effect.die("unused"),
+              streamChanges: undefined as never,
+              subscribeChanges: Effect.die("unused"),
+              setManagedPolicySummary: () => Effect.void,
+            } as unknown as ServerSettings.ServerSettingsService["Service"]),
+          );
+          const service = yield* ModelManifest.make.pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                failingSettings,
+                layerHttpClient(() => {
+                  fetchCount += 1;
+                  return Response.json(REMOTE_MANIFEST);
+                }),
+              ),
+            ),
+          );
+          assert.deepStrictEqual(
+            yield* service.refresh.pipe(
+              Effect.provide(Logger.layer([warningLogger], { mergeWithExisting: false })),
+            ),
+            ModelManifest.BUNDLED_MODEL_MANIFEST,
+          );
+          assert.deepStrictEqual(
+            yield* service.forceRefresh.pipe(
+              Effect.provide(Logger.layer([warningLogger], { mergeWithExisting: false })),
+            ),
+            ModelManifest.BUNDLED_MODEL_MANIFEST,
+          );
+          assert.deepStrictEqual(
+            yield* service.refreshOnDemand.pipe(
+              Effect.provide(Logger.layer([warningLogger], { mergeWithExisting: false })),
+            ),
+            ModelManifest.BUNDLED_MODEL_MANIFEST,
+          );
+        }
+        assert.strictEqual(fetchCount, 0);
+        assert.strictEqual(warnings.length, 6);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "model-manifest-settings-error-test",
+            response: () => Response.json(REMOTE_MANIFEST),
+          }),
+        ),
+      ),
+  );
+
+  it.effect("serves bundled manifest offline and backs off without repeated HTTP requests", () =>
+    Effect.gen(function* () {
+      let fetchCount = 0;
+      const offlineHttpClient = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make(() =>
+          Effect.suspend(() => {
+            fetchCount += 1;
+            return Effect.fail(new Error("ECONNREFUSED") as never);
+          }),
+        ),
+      );
+      const service = yield* ModelManifest.make.pipe(Effect.provide(offlineHttpClient));
+      assert.deepStrictEqual(yield* service.current, ModelManifest.BUNDLED_MODEL_MANIFEST);
+      assert.strictEqual(fetchCount, 0);
+
+      // Initial online attempt fails offline and falls back cleanly to bundled manifest.
+      assert.deepStrictEqual(yield* service.refresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
+      assert.strictEqual(fetchCount, 1);
+
+      // Subsequent refreshes within the 5-minute retry window issue 0 additional requests.
+      yield* TestClock.adjust("1 minute");
+      assert.deepStrictEqual(yield* service.refresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
+      assert.deepStrictEqual(yield* service.refreshOnDemand, ModelManifest.BUNDLED_MODEL_MANIFEST);
+      assert.strictEqual(fetchCount, 1);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerService({
+          prefix: "model-manifest-offline-test",
+          response: () => Response.json(REMOTE_MANIFEST),
         }),
       ),
     ),

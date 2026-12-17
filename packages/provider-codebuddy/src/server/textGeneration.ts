@@ -79,7 +79,6 @@ export const makeCodebuddyTextGeneration = Effect.fn("makeCodebuddyTextGeneratio
 
     const args = [
       "-p",
-      fullPrompt,
       "--output-format",
       "text",
       "--no-session-persistence",
@@ -87,10 +86,13 @@ export const makeCodebuddyTextGeneration = Effect.fn("makeCodebuddyTextGeneratio
       jsonSchema,
       ...(model !== CODEBUDDY_DEFAULT_MODEL ? ["--model", model] : []),
       ...(effort ? ["--effort", effort] : []),
+      "--",
+      fullPrompt,
     ];
 
     const spawnCommand = yield* resolveSpawnCommand(target.binaryPath, args, {
       env: spawnEnv,
+      bypassNpmShim: true,
     }).pipe(
       Effect.mapError(
         (cause) =>

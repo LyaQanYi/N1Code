@@ -15,6 +15,7 @@ import type { AcpRegistryDistributionPreference } from "../settings.ts";
 import type { AcpRegistrySettings } from "../settings.ts";
 import { cliArchiveTarCommand } from "@n1code/shared/cliRelease";
 import * as HostProcess from "@n1code/shared/HostProcess";
+import * as KeyedLock from "@n1code/shared/KeyedLock";
 import {
   mergePathEntries,
   resolveSpawnCommand,
@@ -578,6 +579,13 @@ export interface AcpRegistryCatalogOptions {
   /** Owns the temp files of agents whose unpacker cannot clean up after a kill. */
   readonly runtimeTempDir?: string;
   readonly registryUrl?: string;
+  readonly testHooks?: {
+    readonly onInstallPermit?: (event: {
+      readonly phase: "acquire" | "release";
+      readonly agentId: string;
+      readonly activeKeys: ReadonlyArray<string>;
+    }) => void;
+  };
 }
 
 // Unpacks about 140 MB into TEMP on every launch and cannot remove it when the process is killed.
@@ -631,12 +639,128 @@ function normalizeRegistryCommandPath(command: string): ReadonlyArray<string> | 
   return segments;
 }
 
-function validateArchiveEntries(output: string): boolean {
+function parseArchiveEntryLines(output: string): ReadonlyArray<string> {
   return output
     .split(/\r?\n/u)
     .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0)
-    .every((entry) => entry === "./" || normalizeRegistryCommandPath(entry) !== undefined);
+    .filter((entry) => entry.length > 0);
+}
+
+function validateArchiveEntries(output: string): boolean {
+  return parseArchiveEntryLines(output).every(
+    (entry) => entry === "./" || normalizeRegistryCommandPath(entry) !== undefined,
+  );
+}
+
+function isSafeArchiveSymlinkTarget(entryPath: string, linkTarget: string): boolean {
+  const normalizedTarget = linkTarget.replaceAll("\\", "/");
+  if (
+    normalizedTarget.length === 0 ||
+    normalizedTarget.startsWith("/") ||
+    /^[a-zA-Z]:/u.test(normalizedTarget)
+  ) {
+    return false;
+  }
+  const entrySegments = normalizeRegistryCommandPath(entryPath);
+  if (entrySegments === undefined) return false;
+  const stack = entrySegments.slice(0, -1);
+  for (const segment of normalizedTarget.split("/")) {
+    if (segment.length === 0 || segment === ".") continue;
+    if (segment === "..") {
+      if (stack.length === 0) return false;
+      stack.pop();
+    } else {
+      stack.push(segment);
+    }
+  }
+  return true;
+}
+
+function hasSymlinkAncestorConflict(
+  entryPaths: ReadonlyArray<string>,
+  symlinkPaths: ReadonlySet<string>,
+): boolean {
+  if (symlinkPaths.size === 0) return false;
+  for (const entry of entryPaths) {
+    if (entry === "./") continue;
+    const segments = normalizeRegistryCommandPath(entry);
+    if (segments === undefined) return true;
+    for (let depth = 1; depth < segments.length; depth += 1) {
+      if (symlinkPaths.has(segments.slice(0, depth).join("/"))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function validateTarVerboseEntries(
+  entryLines: ReadonlyArray<string>,
+  verboseOutput: string,
+): boolean {
+  const verboseLines = verboseOutput
+    .split(/\r?\n/u)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0);
+  if (verboseLines.length !== entryLines.length) {
+    return false;
+  }
+  const symlinkPaths = new Set<string>();
+  for (let index = 0; index < entryLines.length; index += 1) {
+    const rawEntry = entryLines[index]!;
+    const verboseLine = verboseLines[index]!;
+    const entryType = verboseLine[0];
+    if (entryType === "-" || entryType === "d") {
+      continue;
+    }
+    if (entryType === "l") {
+      const normalized = normalizeRegistryCommandPath(rawEntry);
+      if (normalized === undefined) return false;
+      const entryMarker = `${rawEntry.replace(/\/+$/u, "")} -> `;
+      const markerIndex = verboseLine.indexOf(entryMarker);
+      if (markerIndex === -1) return false;
+      const linkTarget = verboseLine.slice(markerIndex + entryMarker.length);
+      if (!isSafeArchiveSymlinkTarget(rawEntry, linkTarget)) {
+        return false;
+      }
+      symlinkPaths.add(normalized.join("/"));
+      continue;
+    }
+    if (entryType === "h") {
+      const entryMarker = `${rawEntry.replace(/\/+$/u, "")} link to `;
+      const markerIndex = verboseLine.indexOf(entryMarker);
+      if (markerIndex === -1) return false;
+      const linkTarget = verboseLine.slice(markerIndex + entryMarker.length);
+      if (normalizeRegistryCommandPath(linkTarget) === undefined) {
+        return false;
+      }
+      continue;
+    }
+    return false;
+  }
+  return !hasSymlinkAncestorConflict(entryLines, symlinkPaths);
+}
+
+function findZipSymlinkEntries(
+  entryLines: ReadonlyArray<string>,
+  zipInfoOutput: string,
+): ReadonlyArray<string> | undefined {
+  const entryModeLines = zipInfoOutput
+    .split(/\r?\n/u)
+    .filter((line) => /^[bcdhlps-][rwxstST-]{9}\s/u.test(line));
+  if (entryModeLines.length !== entryLines.length) {
+    return undefined;
+  }
+  const symlinks: Array<string> = [];
+  for (let index = 0; index < entryLines.length; index += 1) {
+    const mode = entryModeLines[index]![0];
+    if (mode === "l") {
+      symlinks.push(entryLines[index]!);
+    } else if (mode !== "-" && mode !== "d") {
+      return undefined;
+    }
+  }
+  return symlinks;
 }
 
 type ArchiveKind = "raw" | "tar_bz2" | "tar_gz" | "zip";
@@ -768,13 +892,40 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     invalidationGeneration: 0,
   });
   const registrySemaphore = yield* Semaphore.make(1);
-  // Long installs must only block operations on the same agent.
-  const installPermits = new Map<string, Semaphore.Semaphore>();
-  const withInstallPermit = (agentId: string) => {
-    const permit = installPermits.get(agentId) ?? Semaphore.makeUnsafe(1);
-    installPermits.set(agentId, permit);
-    return permit.withPermits(1);
-  };
+  // Long installs must only block operations on the same agent; KeyedLock removes idle keys on release.
+  const installPermits = yield* KeyedLock.make<string>();
+  const withInstallPermit =
+    (agentId: string) =>
+    <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+      installPermits
+        .withLock(
+          agentId,
+          Effect.gen(function* () {
+            if (input.testHooks?.onInstallPermit !== undefined) {
+              const activeKeys = yield* installPermits.activeKeys;
+              input.testHooks.onInstallPermit({ phase: "acquire", agentId, activeKeys });
+            }
+            return yield* effect;
+          }),
+        )
+        .pipe(
+          Effect.ensuring(
+            input.testHooks?.onInstallPermit === undefined
+              ? Effect.void
+              : installPermits.activeKeys.pipe(
+                  Effect.tap((activeKeys) =>
+                    Effect.sync(() => {
+                      input.testHooks?.onInstallPermit?.({
+                        phase: "release",
+                        agentId,
+                        activeKeys,
+                      });
+                    }),
+                  ),
+                  Effect.asVoid,
+                ),
+          ),
+        );
   const preparedBinaryReservations = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
 
   const runtimeTempDir = input.runtimeTempDir;
@@ -1734,6 +1885,51 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
+  const assertExtractedTreeInRoot = Effect.fn("AcpRegistryCatalog.assertExtractedTreeInRoot")(
+    function* (root: string, agentId: string) {
+      const rootRealPath = yield* fileSystem.realPath(root);
+      const pending: Array<{ readonly dirPath: string; readonly relPrefix: string }> = [
+        { dirPath: rootRealPath, relPrefix: "" },
+      ];
+      while (pending.length > 0) {
+        const current = pending.pop()!;
+        const entries = yield* fileSystem.readDirectory(current.dirPath);
+        for (const entry of entries) {
+          const fullPath = path.join(current.dirPath, entry);
+          const relPath = current.relPrefix.length > 0 ? `${current.relPrefix}/${entry}` : entry;
+          const linkTarget = yield* fileSystem.readLink(fullPath).pipe(Effect.option);
+          if (Option.isSome(linkTarget)) {
+            if (!isSafeArchiveSymlinkTarget(relPath, linkTarget.value)) {
+              return yield* new AcpRegistryError({
+                reason: "archive_invalid",
+                detail: `ACP Registry agent ${agentId} archive contains a symlink escaping its installation directory.`,
+              });
+            }
+            const resolved = yield* fileSystem.realPath(fullPath).pipe(Effect.option);
+            if (Option.isSome(resolved)) {
+              const relative = path.relative(rootRealPath, resolved.value);
+              if (
+                relative === ".." ||
+                relative.startsWith(`..${path.sep}`) ||
+                path.isAbsolute(relative)
+              ) {
+                return yield* new AcpRegistryError({
+                  reason: "archive_invalid",
+                  detail: `ACP Registry agent ${agentId} archive contains a symlink resolving outside its installation directory.`,
+                });
+              }
+            }
+            continue;
+          }
+          const info = yield* fileSystem.stat(fullPath);
+          if (info.type === "Directory") {
+            pending.push({ dirPath: fullPath, relPrefix: relPath });
+          }
+        }
+      }
+    },
+  );
+
   const installBinary = Effect.fn("AcpRegistryCatalog.installBinary")(function* (
     agent: AcpRegistryAgent,
     target: typeof AcpRegistryBinaryTarget.Type,
@@ -1765,6 +1961,13 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         ),
       );
     }
+    if (target.sha256 === undefined) {
+      return yield* new AcpRegistryError({
+        reason: "checksum_mismatch",
+        detail: `ACP Registry agent ${agent.id} binary target is missing a required SHA-256 checksum.`,
+      });
+    }
+    const expectedSha256 = target.sha256.toLowerCase();
 
     yield* fileSystem.makeDirectory(path.dirname(installRoot), { recursive: true }).pipe(
       Effect.mapError(
@@ -1860,14 +2063,12 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             ),
         }),
       );
-      if (target.sha256 !== undefined) {
-        const actual = Hex.encode(hash.digest());
-        if (actual !== target.sha256.toLowerCase()) {
-          return yield* new AcpRegistryError({
-            reason: "checksum_mismatch",
-            detail: `ACP Registry agent ${agent.id} download did not match its declared SHA-256.`,
-          });
-        }
+      const actual = Hex.encode(hash.digest());
+      if (actual !== expectedSha256) {
+        return yield* new AcpRegistryError({
+          reason: "checksum_mismatch",
+          detail: `ACP Registry agent ${agent.id} download did not match its declared SHA-256.`,
+        });
       }
 
       if (kind === "raw") {
@@ -1900,12 +2101,60 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             detail: `ACP Registry agent ${agent.id} archive contains an unsafe path.`,
           });
         }
-        if (kind === "zip" && platform !== "win32") {
+        const entryLines = parseArchiveEntryLines(entries);
+        if (listArgs === undefined) {
+          const zipInfo = yield* runCommand("unzip", ["-Z", archivePath], listingOptions);
+          const zipSymlinks = findZipSymlinkEntries(entryLines, zipInfo);
+          if (zipSymlinks === undefined) {
+            return yield* new AcpRegistryError({
+              reason: "archive_invalid",
+              detail: `ACP Registry agent ${agent.id} zip archive contains an unsupported entry.`,
+            });
+          }
+          const symlinkPaths = new Set<string>();
+          for (const symlinkEntry of zipSymlinks) {
+            const normalized = normalizeRegistryCommandPath(symlinkEntry);
+            if (normalized === undefined) {
+              return yield* new AcpRegistryError({
+                reason: "archive_invalid",
+                detail: `ACP Registry agent ${agent.id} archive contains an unsafe symlink path.`,
+              });
+            }
+            const linkTarget = yield* runCommand("unzip", ["-p", archivePath, symlinkEntry], {
+              maxStdoutBytes: 8_192,
+            });
+            if (!isSafeArchiveSymlinkTarget(symlinkEntry, linkTarget)) {
+              return yield* new AcpRegistryError({
+                reason: "archive_invalid",
+                detail: `ACP Registry agent ${agent.id} archive contains a symlink escaping its installation directory.`,
+              });
+            }
+            symlinkPaths.add(normalized.join("/"));
+          }
+          if (hasSymlinkAncestorConflict(entryLines, symlinkPaths)) {
+            return yield* new AcpRegistryError({
+              reason: "archive_invalid",
+              detail: `ACP Registry agent ${agent.id} archive extracts through a symlink directory.`,
+            });
+          }
           yield* runCommand("unzip", ["-q", archivePath, "-d", extractionRoot]);
         } else {
+          const verboseFlag = kind === "tar_gz" ? "-tvzf" : kind === "tar_bz2" ? "-tvjf" : "-tvf";
+          const verboseListing = yield* runCommand(
+            tarCommand,
+            [verboseFlag, archivePath],
+            listingOptions,
+          );
+          if (!validateTarVerboseEntries(entryLines, verboseListing)) {
+            return yield* new AcpRegistryError({
+              reason: "archive_invalid",
+              detail: `ACP Registry agent ${agent.id} archive contains an unsafe symlink or special entry.`,
+            });
+          }
           const extractFlag = kind === "tar_gz" ? "-xzf" : kind === "tar_bz2" ? "-xjf" : "-xf";
           yield* runCommand(tarCommand, [extractFlag, archivePath, "-C", extractionRoot]);
         }
+        yield* assertExtractedTreeInRoot(extractionRoot, agent.id);
       }
 
       const stagedExecutable = path.join(extractionRoot, ...commandSegments);
@@ -2328,96 +2577,95 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   );
 
   const uninstallManagedBinary: AcpRegistryCatalog["Service"]["uninstallManagedBinary"] = (input) =>
-    hostSettings
-      .withSnapshot((settings) =>
-        withInstallPermit(input.agentId)(
-          Effect.gen(function* () {
-            const safeAgentId = yield* decodeBoundedAgentId(input.agentId).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new AcpRegistryError({
-                    reason: "install_failed",
-                    detail: "ACP Registry managed binary uninstall received an invalid agent ID.",
-                    cause,
-                  }),
-              ),
-            );
-            const isReferenced = Object.values(settings.providerInstances).some((instance) => {
-              if (
-                instance.driver !== "acpRegistry" ||
-                instance.config === null ||
-                typeof instance.config !== "object"
-              )
-                return false;
-              const config = instance.config as Record<string, unknown>;
-              return (
-                config.source !== "local" &&
-                typeof config.agentId === "string" &&
-                config.agentId.trim() === safeAgentId
-              );
-            });
-            if (isReferenced) {
-              yield* consumePreparedBinaryReservation(safeAgentId);
-              return { agentId: safeAgentId, removed: false };
-            }
-            if (yield* hasPreparedBinaryReservation(safeAgentId)) {
-              return { agentId: safeAgentId, removed: false };
-            }
-            const agentRoot = path.join(installsDirectory, safeAgentId);
-            const existed = yield* fileSystem.exists(agentRoot).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new AcpRegistryError({
-                    reason: "install_failed",
-                    detail: `Could not inspect the managed binary cache for ACP Registry agent ${safeAgentId}.`,
-                    cause,
-                  }),
-              ),
-            );
-            if (!existed) return { agentId: safeAgentId, removed: false };
-
-            let removed = false;
-            yield* Effect.gen(function* () {
-              for (const version of yield* fileSystem.readDirectory(agentRoot)) {
-                const versionRoot = path.join(agentRoot, version);
-                for (const entry of yield* fileSystem.readDirectory(versionRoot)) {
-                  if (!/^(darwin|linux|windows)-(aarch64|x86_64)(-musl)?$/u.test(entry)) continue;
-                  yield* fileSystem.remove(path.join(versionRoot, entry), {
-                    recursive: true,
-                    force: true,
-                  });
-                  removed = true;
-                }
-                if ((yield* fileSystem.readDirectory(versionRoot)).length === 0)
-                  yield* fileSystem.remove(versionRoot, { recursive: true });
-              }
-              if ((yield* fileSystem.readDirectory(agentRoot)).length === 0)
-                yield* fileSystem.remove(agentRoot, { recursive: true });
-            }).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new AcpRegistryError({
-                    reason: "install_failed",
-                    detail: `Could not remove managed binaries for ACP Registry agent ${safeAgentId}.`,
-                    cause,
-                  }),
-              ),
-            );
-            return { agentId: safeAgentId, removed };
+    decodeBoundedAgentId(input.agentId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new AcpRegistryError({
+            reason: "install_failed",
+            detail: "ACP Registry managed binary uninstall received an invalid agent ID.",
+            cause,
           }),
-        ),
-      )
-      .pipe(
-        Effect.catchTags({
-          ServerSettingsError: (cause) =>
-            new AcpRegistryError({
-              reason: "install_failed",
-              detail:
-                "Could not read provider settings while checking managed ACP binary references.",
-              cause,
+      ),
+      Effect.flatMap((safeAgentId) =>
+        hostSettings.withSnapshot((settings) =>
+          withInstallPermit(safeAgentId)(
+            Effect.gen(function* () {
+              const isReferenced = Object.values(settings.providerInstances).some((instance) => {
+                if (
+                  instance.driver !== "acpRegistry" ||
+                  instance.config === null ||
+                  typeof instance.config !== "object"
+                )
+                  return false;
+                const config = instance.config as Record<string, unknown>;
+                return (
+                  config.source !== "local" &&
+                  typeof config.agentId === "string" &&
+                  config.agentId.trim() === safeAgentId
+                );
+              });
+              if (isReferenced) {
+                yield* consumePreparedBinaryReservation(safeAgentId);
+                return { agentId: safeAgentId, removed: false };
+              }
+              if (yield* hasPreparedBinaryReservation(safeAgentId)) {
+                return { agentId: safeAgentId, removed: false };
+              }
+              const agentRoot = path.join(installsDirectory, safeAgentId);
+              const existed = yield* fileSystem.exists(agentRoot).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new AcpRegistryError({
+                      reason: "install_failed",
+                      detail: `Could not inspect the managed binary cache for ACP Registry agent ${safeAgentId}.`,
+                      cause,
+                    }),
+                ),
+              );
+              if (!existed) return { agentId: safeAgentId, removed: false };
+
+              let removed = false;
+              yield* Effect.gen(function* () {
+                for (const version of yield* fileSystem.readDirectory(agentRoot)) {
+                  const versionRoot = path.join(agentRoot, version);
+                  for (const entry of yield* fileSystem.readDirectory(versionRoot)) {
+                    if (!/^(darwin|linux|windows)-(aarch64|x86_64)(-musl)?$/u.test(entry)) continue;
+                    yield* fileSystem.remove(path.join(versionRoot, entry), {
+                      recursive: true,
+                      force: true,
+                    });
+                    removed = true;
+                  }
+                  if ((yield* fileSystem.readDirectory(versionRoot)).length === 0)
+                    yield* fileSystem.remove(versionRoot, { recursive: true });
+                }
+                if ((yield* fileSystem.readDirectory(agentRoot)).length === 0)
+                  yield* fileSystem.remove(agentRoot, { recursive: true });
+              }).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new AcpRegistryError({
+                      reason: "install_failed",
+                      detail: `Could not remove managed binaries for ACP Registry agent ${safeAgentId}.`,
+                      cause,
+                    }),
+                ),
+              );
+              return { agentId: safeAgentId, removed };
             }),
-        }),
-      );
+          ),
+        ),
+      ),
+      Effect.catchTags({
+        ServerSettingsError: (cause) =>
+          new AcpRegistryError({
+            reason: "install_failed",
+            detail:
+              "Could not read provider settings while checking managed ACP binary references.",
+            cause,
+          }),
+      }),
+    );
 
   return AcpRegistryCatalog.of({
     search,

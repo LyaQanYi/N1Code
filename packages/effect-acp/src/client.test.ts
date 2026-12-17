@@ -1423,3 +1423,77 @@ it.effect.each(["accept", "decline"] as const)(
       }
     }),
 );
+
+it.effect(
+  "bounds pending unread sessionUpdate and elicitationComplete notifications to keep the newest entries",
+  () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const acp = yield* AcpClient.make(stdio, { maxPendingNotifications: 4 });
+
+      const encoder = new TextEncoder();
+      for (let index = 0; index < 10; index += 1) {
+        yield* Queue.offer(
+          input,
+          encoder.encode(
+            `${JSON.stringify({
+              jsonrpc: "2.0",
+              method: "session/update",
+              params: {
+                sessionId: `session-${index}`,
+                update: {
+                  sessionUpdate: "plan",
+                  entries: [],
+                },
+              },
+            })}\n`,
+          ),
+        );
+        yield* Queue.offer(
+          input,
+          encoder.encode(
+            `${JSON.stringify({
+              jsonrpc: "2.0",
+              method: "elicitation/complete",
+              params: {
+                elicitationId: `elicitation-${index}`,
+              },
+            })}\n`,
+          ),
+        );
+      }
+
+      // Synchronize with the reader loop via an extension request/response roundtrip.
+      const pingFiber = yield* acp.raw.request("x/ping", {}).pipe(Effect.forkScoped);
+      const pingRaw = yield* Queue.take(output);
+      const ping = JSON.parse(pingRaw) as { readonly id: number };
+      yield* Queue.offer(
+        input,
+        encoder.encode(
+          `${JSON.stringify({ jsonrpc: "2.0", id: ping.id, result: { ok: true } })}\n`,
+        ),
+      );
+      yield* Fiber.join(pingFiber);
+
+      const seenUpdates: Array<string> = [];
+      const seenElicitations: Array<string> = [];
+      yield* acp.handleSessionUpdate((notification) =>
+        Effect.sync(() => {
+          seenUpdates.push(notification.sessionId);
+        }),
+      );
+      yield* acp.handleElicitationComplete((notification) =>
+        Effect.sync(() => {
+          seenElicitations.push(notification.elicitationId);
+        }),
+      );
+
+      assert.deepEqual(seenUpdates, ["session-6", "session-7", "session-8", "session-9"]);
+      assert.deepEqual(seenElicitations, [
+        "elicitation-6",
+        "elicitation-7",
+        "elicitation-8",
+        "elicitation-9",
+      ]);
+    }),
+);

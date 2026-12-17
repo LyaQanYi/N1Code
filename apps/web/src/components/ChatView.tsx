@@ -241,6 +241,11 @@ import {
 import { useDeviceState } from "~/state/device";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
+import {
+  ComposerFirstTurnSummary,
+  orchestrationDegradedBannerItem,
+} from "./chat/ComposerFirstTurnSummary";
+import { resolveWebOrchestrationState } from "./chat/orchestrationCapability";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@n1code/shared/keybindings";
@@ -2998,8 +3003,27 @@ export default function ChatView(props: ChatViewProps) {
     messages,
   );
   const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
+  const activeOrchestrationMode: OrchestrationMode = serverThread
+    ? resolveOrchestrationMode(serverThread.orchestrationMode)
+    : (composerDraftOrchestrationMode ?? orchestrationPreferences.defaultMode);
+  const showOrchestrationModeToggle =
+    activeThread?.lineage.relationshipToParent !== "subagent" &&
+    activeThread?.lineage.sideChat !== true;
+  const activeOrchestrationState = resolveWebOrchestrationState({
+    preferredMode: activeOrchestrationMode,
+    isSubagentThread: activeThread?.lineage.relationshipToParent === "subagent",
+    isSideChatThread: activeThread?.lineage.sideChat === true,
+    providerInstanceId: activeProviderInstanceId,
+    providerStatus: activeProviderStatus,
+    projection: serverProjection,
+  });
   const composerBannerItems = (() => {
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
+    const orchestrationDegradedBanner = showOrchestrationModeToggle
+      ? orchestrationDegradedBannerItem(activeOrchestrationState, messages)
+      : null;
+    const orchestrationDegradedItems =
+      orchestrationDegradedBanner === null ? [] : [orchestrationDegradedBanner];
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
       draftDefaultModelSelection ??
@@ -3072,6 +3096,7 @@ export default function ChatView(props: ChatViewProps) {
       return [
         ...feedbackBannerItems,
         ...fallbackItems,
+        ...orchestrationDegradedItems,
         ...limitRecoveryItems,
         ...extensionStatusItems,
         ...usageLimitsItems,
@@ -3085,6 +3110,7 @@ export default function ChatView(props: ChatViewProps) {
     return [
       ...feedbackBannerItems,
       ...fallbackItems,
+      ...orchestrationDegradedItems,
       ...limitRecoveryItems,
       ...extensionStatusItems,
       ...usageLimitsItems,
@@ -3362,10 +3388,6 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
-  const activeOrchestrationMode: OrchestrationMode = serverThread
-    ? resolveOrchestrationMode(serverThread.orchestrationMode)
-    : (composerDraftOrchestrationMode ?? orchestrationPreferences.defaultMode);
-  const showOrchestrationModeToggle = activeThread?.lineage.relationshipToParent !== "subagent";
   const handleOrchestrationModeChangeStable = useStableCallback((mode: OrchestrationMode) => {
     // One pane's toggle must not move the global default another pane's drafts fall back to:
     // a draft keeps its own mode, and a server thread's mode lives on the server.
@@ -4396,6 +4418,7 @@ export default function ChatView(props: ChatViewProps) {
                                 getModelDisabledReason={getModelDisabledReason}
                                 handleRuntimeModeChange={handleRuntimeModeChangeStable}
                                 orchestrationMode={activeOrchestrationMode}
+                                orchestrationState={activeOrchestrationState}
                                 showOrchestrationModeToggle={showOrchestrationModeToggle}
                                 handleOrchestrationModeChange={handleOrchestrationModeChangeStable}
                                 focusComposer={focusComposerStable}
@@ -4492,6 +4515,23 @@ export default function ChatView(props: ChatViewProps) {
                                 />
                               </div>
                             )}
+                            {!embedded &&
+                            !showProviderSubagentBar &&
+                            activeProject !== null &&
+                            (!isServerThread || activeMessageCount === 0) ? (
+                              <div className="pointer-events-auto">
+                                <ComposerFirstTurnSummary
+                                  workspaceCwd={
+                                    activeThread?.worktreePath ??
+                                    gitCwd ??
+                                    activeProject.workspaceRoot
+                                  }
+                                  envMode={sendEnvMode}
+                                  runtimeMode={runtimeMode}
+                                  orchestrationState={activeOrchestrationState}
+                                />
+                              </div>
+                            ) : null}
                           </div>
                         </div>
                       </ComposerSurface.Shell>

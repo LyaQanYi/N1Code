@@ -1,7 +1,9 @@
 import type { EnvironmentProject } from "@n1code/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@n1code/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@n1code/client-runtime/operations";
+import { executeAtomQuery } from "@n1code/client-runtime/state/runtime";
 import {
+  AuthFilesystemReadScope,
   CommandId,
   DEFAULT_ORCHESTRATION_MODE,
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -11,13 +13,14 @@ import {
   type ModelSelection,
   type OrchestrationMessageContext,
   ProjectId,
+  type ProjectResolveConfigResult,
   type RuntimeMode,
   type ServerConfig,
   ThreadId,
 } from "@n1code/contracts";
-import { resolveProjectSettings } from "@n1code/shared/projectSettings";
+import { resolveNewThreadEnvMode, resolveProjectSettings } from "@n1code/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@n1code/shared/usageLimits";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { buildModelOptions } from "../features/modelPicker/modelOptions.ts";
@@ -27,8 +30,9 @@ import { randomUUID } from "../platform/native.ts";
 import type { DraftAttachment } from "./composerAttachments.ts";
 import { isScratchProject } from "@n1code/client-runtime/state/projects";
 import { readPreferences, savePreferences } from "./preferences.ts";
+import { projectEnvironment } from "./projects.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { serverEnvironment } from "./server.ts";
+import { readEnvironmentScope, serverEnvironment } from "./server.ts";
 import { takeReviewComments } from "./reviewComments.ts";
 import { enqueueNewChat } from "./threadOutbox.ts";
 import { composerSettingsAtom, environmentProjects } from "./threads.ts";
@@ -121,18 +125,34 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
   if (current !== null) appAtomRegistry.set(newChatDraftAtom, { ...current, ...patch });
 }
 
-export function projectSettingsOf(config: ServerConfig | null, project: EnvironmentProject | null) {
+export function resolvedProjectSettingsOf(
+  config: ServerConfig | null,
+  project: EnvironmentProject | null,
+  resolvedConfig?: ProjectResolveConfigResult | null,
+) {
+  const projectFile = resolvedConfig?.status === "valid" ? resolvedConfig.file : null;
+  const projectFileSource = resolvedConfig?.status === "valid" ? resolvedConfig.fileName : null;
   return resolveProjectSettings(
     config?.settings ?? DEFAULT_SERVER_SETTINGS,
     project?.id ?? null,
     project,
-  ).settings;
+    projectFile,
+    projectFileSource,
+  );
+}
+
+export function projectSettingsOf(
+  config: ServerConfig | null,
+  project: EnvironmentProject | null,
+  resolvedConfig?: ProjectResolveConfigResult | null,
+) {
+  return resolvedProjectSettingsOf(config, project, resolvedConfig).settings;
 }
 
 /**
  * The model a new thread starts on when the composer has no pick, as apps/mobile resolves it:
  * the project's default, else the provider default, swapped for the fallback while its limit is
- * spent. The t3.json project file's overrides are not read.
+ * spent.
  */
 export function defaultNewThreadModel(
   config: ServerConfig | null,
@@ -175,10 +195,51 @@ export function defaultNewThreadRuntimeMode(
 export function defaultWorkspaceMode(
   config: ServerConfig | null,
   project: EnvironmentProject | null,
+  resolvedConfig?: ProjectResolveConfigResult | null,
+  options?: { readonly projectHasThreads?: boolean },
 ): "local" | "worktree" {
-  return projectSettingsOf(config, project).defaultThreadEnvMode === "worktree"
-    ? "worktree"
-    : "local";
+  if (project !== null && isScratchProject(project, config?.scratchWorkspaceRoot)) {
+    return "local";
+  }
+  const resolved = resolvedProjectSettingsOf(config, project, resolvedConfig);
+  if (options?.projectHasThreads !== undefined) {
+    return resolveNewThreadEnvMode({
+      projectSettings: resolved,
+      workspaceRoot: project?.workspaceRoot ?? null,
+      newProjectsRoot: config?.newProjectsRoot,
+      projectHasThreads: options.projectHasThreads,
+    });
+  }
+  return resolved.settings.defaultThreadEnvMode === "worktree" ? "worktree" : "local";
+}
+
+const RESOLVE_PROJECT_CONFIG_TIMEOUT_MS = 3_000;
+
+async function readNitroProjectConfig(
+  environmentId: EnvironmentId,
+  project: EnvironmentProject,
+  config: ServerConfig | null,
+): Promise<ProjectResolveConfigResult | null> {
+  if (
+    project.workspaceRoot === "" ||
+    isScratchProject(project, config?.scratchWorkspaceRoot) ||
+    !readEnvironmentScope(environmentId, AuthFilesystemReadScope)
+  ) {
+    return null;
+  }
+  const queryAtom = projectEnvironment.resolveConfig({
+    environmentId,
+    input: { cwd: project.workspaceRoot, projectId: project.id },
+  });
+  const current = appAtomRegistry.get(queryAtom);
+  if (AsyncResult.isSuccess(current) && !current.waiting) return current.value;
+  const lastRead = AsyncResult.getOrElse(current, () => null);
+  const result = await executeAtomQuery(appAtomRegistry, queryAtom, {
+    reportDefect: false,
+    reportFailure: false,
+    signal: AbortSignal.timeout(RESOLVE_PROJECT_CONFIG_TIMEOUT_MS),
+  });
+  return result._tag === "Success" ? result.value : lastRead;
 }
 
 /**
@@ -197,6 +258,10 @@ export async function startNewChat(input: {
   readonly isGitRepo: boolean | null;
   /** A non-Git project folder whose tracked Git repositories can still get a worktree. */
   readonly tracksGitRepositories: boolean;
+  /** Pre-resolved project config from the screen, avoiding an extra round-trip on send. */
+  readonly resolvedConfig?: ProjectResolveConfigResult | null | undefined;
+  /** Whether the project already has threads, matching `resolveNewThreadEnvMode` parity. */
+  readonly projectHasThreads?: boolean | undefined;
 }): Promise<{ readonly failure: string } | { readonly failure: null; readonly queued: boolean }> {
   const { draft, text } = input;
   if (draft.environmentId === null || draft.projectId === null) {
@@ -221,14 +286,34 @@ export async function startNewChat(input: {
       ? settings.runtimeMode
       : defaultNewThreadRuntimeMode(config, project);
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
+  const needsProjectConfig =
+    canWorktree &&
+    draft.workspaceMode === null &&
+    resolveProjectSettings(config?.settings ?? DEFAULT_SERVER_SETTINGS, project.id, project)
+      .settings.defaultThreadEnvMode === null;
+  const resolvedConfig =
+    input.resolvedConfig !== undefined
+      ? input.resolvedConfig
+      : needsProjectConfig
+        ? await readNitroProjectConfig(environmentId, project, config)
+        : null;
   const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
+    ? (draft.workspaceMode ??
+      defaultWorkspaceMode(
+        config,
+        project,
+        resolvedConfig,
+        input.projectHasThreads === undefined
+          ? undefined
+          : { projectHasThreads: input.projectHasThreads },
+      ))
     : "local";
   const branch =
     workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;
   const startFromOrigin =
     input.isGitRepo !== false &&
-    (draft.startFromOrigin ?? projectSettingsOf(config, project).newWorktreesStartFromOrigin);
+    (draft.startFromOrigin ??
+      projectSettingsOf(config, project, resolvedConfig).newWorktreesStartFromOrigin);
   // Context chips added to the draft, such as the pull request it starts from.
   const chips = takeReviewComments({ environmentId, threadId: draft.threadId }, text);
   const records = [...(input.mentions?.records ?? []), ...(chips.context?.records ?? [])];

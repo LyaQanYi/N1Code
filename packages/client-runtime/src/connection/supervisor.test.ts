@@ -1380,7 +1380,8 @@ describe("EnvironmentSupervisor", () => {
             label: TARGET.label,
             endpoint,
             accessToken: "access-token-1",
-            expiresAtEpochMs: 3_600_000,
+            // Keep TTL just above DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS (60s) so TestClock does not spin 14,400 1s heartbeat ticks.
+            expiresAtEpochMs: 65_000,
             dpopThumbprint: "test-thumbprint",
           }),
         ),
@@ -1410,7 +1411,7 @@ describe("EnvironmentSupervisor", () => {
                 access_token: "access-token-2",
                 issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
                 token_type: "DPoP",
-                expires_in: 3_600,
+                expires_in: 65,
                 scope: AuthStandardClientScopes.join(" "),
               }),
             );
@@ -1523,7 +1524,7 @@ describe("EnvironmentSupervisor", () => {
         remoteAuthorization: Option.some(remoteAuthorization),
       }).pipe(Effect.provide(layerHttp));
 
-      yield* TestClock.adjust("2 hours");
+      yield* TestClock.adjust("70 seconds");
       expect((yield* readSession).authenticated).toBe(true);
       expect(sessionAuthorizations).toEqual(["DPoP access-token-2"]);
       expect(yield* Ref.get(bootstrapCalls)).toBe(1);
@@ -1534,7 +1535,7 @@ describe("EnvironmentSupervisor", () => {
         generation: 1,
       });
 
-      yield* TestClock.adjust("2 hours");
+      yield* TestClock.adjust("70 seconds");
       yield* Ref.set(bootstrapFails, true);
       const failure = yield* readSession.pipe(Effect.flip);
       expect(failure._tag).toBe("RemoteEnvironmentAuthFetchError");

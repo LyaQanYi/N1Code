@@ -5,15 +5,18 @@ import * as Option from "effect/Option";
 import type { VcsListRefsInput, VcsRef } from "@n1code/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import type { EnvironmentPresentation } from "../../state/environments";
-import type { ProjectReadFileResult, ServerProvider } from "@n1code/contracts";
+import type { ProjectResolveConfigResult, ServerProvider } from "@n1code/contracts";
 import {
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
 } from "@n1code/client-runtime/environment";
 import { createModelSelection } from "@n1code/shared/model";
+import { parseT3ProjectFile } from "@n1code/shared/t3ProjectFile";
+import { resolveProjectSettings } from "@n1code/shared/projectSettings";
 import { DEFAULT_UNIFIED_SETTINGS } from "@n1code/contracts/settings";
 import {
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
   ProviderDriverKind,
@@ -33,12 +36,12 @@ const resources = vi.hoisted(() => ({
   refsEnvironment: "machine-b",
   beforeRefs: vi.fn<() => Promise<void>>(),
   projectListeners: new Set<(projects: readonly EnvironmentProject[]) => void>(),
-  getProjectFileQueryAtom:
+  getProjectConfigQueryAtom:
     vi.fn<
       (
         environmentId: EnvironmentId,
         root: string,
-      ) => Atom.Atom<AsyncResult.AsyncResult<ProjectReadFileResult, never>>
+      ) => Atom.Atom<AsyncResult.AsyncResult<ProjectResolveConfigResult, never>>
     >(),
   pickedEnvironmentId: null as EnvironmentId | null,
   refreshSelection: vi.fn<(ids: readonly EnvironmentId[]) => Promise<EnvironmentId | null>>(),
@@ -115,15 +118,46 @@ vi.mock(import("../../state/vcs"), async (original) => {
 });
 vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
   ...(await original()),
-  getProjectFileQueryAtom: resources.getProjectFileQueryAtom,
+  getProjectConfigQueryAtom: resources.getProjectConfigQueryAtom,
 }));
 
 function projectFileResult(contents: string) {
-  return AsyncResult.success<ProjectReadFileResult>({
-    relativePath: "t3.json",
-    byteLength: new TextEncoder().encode(contents).byteLength,
-    contents,
-    truncated: false,
+  const file = parseT3ProjectFile(contents);
+  const resolved = resolveProjectSettings(
+    DEFAULT_SERVER_SETTINGS,
+    null,
+    null,
+    file,
+    file ? "n1.json" : null,
+  );
+  return AsyncResult.success<ProjectResolveConfigResult>({
+    status: file ? "valid" : "invalid",
+    fileName: "n1.json",
+    filePath: "/repo/n1.json",
+    file,
+    scripts: file?.scripts ?? [],
+    effectiveSettings: {
+      defaultThreadEnvMode: resolved.settings.defaultThreadEnvMode,
+      worktreeSubmodules: resolved.settings.worktreeSubmodules,
+      newWorktreesStartFromOrigin: resolved.settings.newWorktreesStartFromOrigin,
+      defaultRuntimeMode: resolved.settings.defaultRuntimeMode,
+      defaultModelSelection: resolved.settings.defaultModelSelection,
+    },
+    sources: {
+      defaultThreadEnvMode: resolved.sources.defaultThreadEnvMode,
+      worktreeSubmodules: resolved.sources.worktreeSubmodules,
+      newWorktreesStartFromOrigin: resolved.sources.newWorktreesStartFromOrigin,
+      defaultRuntimeMode: resolved.sources.defaultRuntimeMode,
+      defaultModelSelection: resolved.sources.defaultModelSelection,
+    },
+    error: file
+      ? null
+      : {
+          operation: "decode",
+          fileName: "n1.json",
+          filePath: "/repo/n1.json",
+          message: "Failed to decode project config at /repo/n1.json.",
+        },
   });
 }
 
@@ -132,16 +166,16 @@ function projectFileAtom(contents: string) {
 }
 
 function holdProjectFile() {
-  const pending = Atom.make<AsyncResult.AsyncResult<ProjectReadFileResult, never>>(
+  const pending = Atom.make<AsyncResult.AsyncResult<ProjectResolveConfigResult, never>>(
     AsyncResult.initial(),
   );
-  resources.getProjectFileQueryAtom.mockReturnValue(pending);
+  resources.getProjectConfigQueryAtom.mockReturnValue(pending);
   return (contents: string) => appAtomRegistry.set(pending, projectFileResult(contents));
 }
 
 function setup() {
   resources.refreshSelection.mockReset();
-  resources.getProjectFileQueryAtom.mockReset().mockReturnValue(projectFileAtom("{}"));
+  resources.getProjectConfigQueryAtom.mockReset().mockReturnValue(projectFileAtom("{}"));
   resources.refs = [];
   resources.refsEnvironment = "machine-b";
   resources.beforeRefs.mockReset().mockResolvedValue(undefined);
@@ -397,7 +431,7 @@ it.each([
   );
 
   await screen.getByRole("button", { name: "Send" }).click();
-  await vi.waitFor(() => expect(resources.getProjectFileQueryAtom).toHaveBeenCalled());
+  await vi.waitFor(() => expect(resources.getProjectConfigQueryAtom).toHaveBeenCalled());
   expect(onPrepared).not.toHaveBeenCalled();
   await act(async () => resolveFile('{"defaultThreadEnvMode":"worktree"}'));
   await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(true));

@@ -91,6 +91,7 @@ export const makeQoderTextGeneration = Effect.fn("makeQoderTextGeneration")(func
 
       const spawnCommand = yield* resolveSpawnCommand(binaryPath, args, {
         env: environment,
+        bypassNpmShim: true,
       }).pipe(
         Effect.mapError(
           (cause) =>

@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous SHA-256 credential digest for discovery cache key.
+import * as NodeCrypto from "node:crypto";
+
 import {
   ProviderDriverKind,
   type ModelCapabilities,
@@ -17,6 +20,7 @@ import {
   enrichProviderSnapshotWithVersionAdvisory,
   type ProviderMaintenanceCapabilities,
 } from "@n1code/provider-core/server/maintenanceResolver";
+import { DeferringFailedCheck } from "@n1code/provider-core/server/managedProvider";
 import * as ProviderLatestVersions from "@n1code/provider-core/server/ProviderLatestVersions";
 import {
   AUTH_PROBE_TIMEOUT_MS,
@@ -37,6 +41,7 @@ import { createModelCapabilities } from "@n1code/shared/model";
 import { causeErrorTag } from "@n1code/shared/observability";
 import { resolveSpawnCommand } from "@n1code/shared/shell";
 import type * as EffectAcpSchema from "effect-acp/compat";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -57,6 +62,7 @@ import {
   MINIMAX_DEFAULT_BINARY,
   MINIMAX_DEFAULT_MODEL,
   MINIMAX_NPM_PACKAGE_NAME,
+  resolveMinimaxDataDir,
   resolveMinimaxLaunchArgs,
   type MinimaxSettings,
 } from "../settings.ts";
@@ -67,12 +73,14 @@ import {
   makeMinimaxAcpRuntime,
   resolveMinimaxBinaryPath,
 } from "./acpSupport.ts";
-import { probeMinimaxUsageLimits } from "./usageLimits.ts";
+import { probeMinimaxUsageLimits, readMinimaxStoredOAuthCredential } from "./usageLimits.ts";
 
 const MINIMAX_DRIVER_KIND = ProviderDriverKind.make("minimax");
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
 const ACP_DISCOVERY_TIMEOUT_MS = 15_000;
 const COMMANDS_SETTLE_DELAY_MS = 200;
+const MAX_CACHED_ACP_DISCOVERIES = 32;
+const ACP_DISCOVERY_CACHE_TTL_MS = 30 * 60 * 1_000;
 
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({ optionDescriptors: [] });
 
@@ -298,6 +306,20 @@ export interface MinimaxProviderListEntry {
   readonly detail: string;
 }
 
+function hashMinimaxDiscoveryCredentials(
+  environment: NodeJS.ProcessEnv,
+  storedCredential: { readonly region: string; readonly accessToken: string } | undefined,
+): string {
+  const apiKey = environment[MINIMAX_API_KEY_ENV_VAR]?.trim() ?? "";
+  const region = storedCredential?.region ?? "";
+  const accessToken = storedCredential?.accessToken ?? "";
+  return NodeCrypto.createHash("sha256")
+    .update(
+      `${apiKey.length}:${apiKey}\0${region.length}:${region}\0${accessToken.length}:${accessToken}`,
+    )
+    .digest("hex");
+}
+
 /** Parses `mcode provider list` output (`* minimax_oauth  active  managed login`). */
 export function parseMinimaxProviderList(
   stdout: string,
@@ -376,6 +398,58 @@ const runMinimaxCli = Effect.fn("MinimaxProviderStatus.runCli")(function* (
       ...(cwd === undefined ? {} : { cwd }),
     }),
   );
+});
+
+interface CachedMinimaxAcpDiscovery {
+  readonly models: ReadonlyArray<ServerProviderModel>;
+  readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
+  readonly skills: ReadonlyArray<ServerProviderSkill>;
+  readonly version: string | null;
+  readonly cachedAtMs: number;
+}
+
+const minimaxAcpDiscoveryCache = new Map<string, CachedMinimaxAcpDiscovery>();
+
+function readCachedMinimaxAcpDiscovery(
+  key: string,
+  nowMs: number,
+): CachedMinimaxAcpDiscovery | undefined {
+  const entry = minimaxAcpDiscoveryCache.get(key);
+  if (entry === undefined) return undefined;
+  if (nowMs - entry.cachedAtMs > ACP_DISCOVERY_CACHE_TTL_MS) {
+    minimaxAcpDiscoveryCache.delete(key);
+    return undefined;
+  }
+  return entry;
+}
+
+function writeCachedMinimaxAcpDiscovery(key: string, entry: CachedMinimaxAcpDiscovery): void {
+  if (minimaxAcpDiscoveryCache.has(key)) {
+    minimaxAcpDiscoveryCache.delete(key);
+  } else if (minimaxAcpDiscoveryCache.size >= MAX_CACHED_ACP_DISCOVERIES) {
+    const oldestKey = minimaxAcpDiscoveryCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      minimaxAcpDiscoveryCache.delete(oldestKey);
+    }
+  }
+  minimaxAcpDiscoveryCache.set(key, entry);
+}
+
+const shouldRunMinimaxDeepProbe = Effect.fnUntraced(function* (
+  mode: "auto" | "lightweight" | "deep",
+) {
+  if (mode === "deep") return true;
+  if (mode === "lightweight") return false;
+  if (yield* DeferringFailedCheck) return false;
+  // Startup and periodic background refreshes run outside `refreshSnapshot`; keep them passive.
+  let span = yield* Effect.currentParentSpan.pipe(Effect.option);
+  while (Option.isSome(span)) {
+    if (span.value._tag !== "Span") break;
+    if (span.value.name === "ManagedServerProvider.refreshOnInterval") return false;
+    if (span.value.name === "refreshSnapshot") return true;
+    span = span.value.parent;
+  }
+  return false;
 });
 
 const probeMinimaxViaAcp = Effect.fn("MinimaxProviderStatus.probeViaAcp")(function* (input: {
@@ -462,6 +536,7 @@ export const checkMinimaxProviderStatus = Effect.fn("MinimaxProviderStatus.check
   environment: NodeJS.ProcessEnv = process.env,
   cwd?: string,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
+  options?: { readonly mode?: "auto" | "lightweight" | "deep" },
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -472,6 +547,7 @@ export const checkMinimaxProviderStatus = Effect.fn("MinimaxProviderStatus.check
   | HttpClient.HttpClient
 > {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const nowMs = yield* Clock.currentTimeMillis;
   const fallbackModels = minimaxModelsFromSettings(settings.customModels);
 
   if (!settings.enabled) {
@@ -496,6 +572,7 @@ export const checkMinimaxProviderStatus = Effect.fn("MinimaxProviderStatus.check
     environment.HOME?.trim() ||
     environment.USERPROFILE?.trim() ||
     (yield* HostProcess.HomeDirectory);
+  const pathService = yield* Path.Path;
   const binaryPath = yield* resolveMinimaxBinaryPath(settings, probeEnv, homeDirectory);
 
   const versionResult = yield* runMinimaxCli(binaryPath, ["--version"], probeEnv, cwd).pipe(
@@ -605,6 +682,8 @@ export const checkMinimaxProviderStatus = Effect.fn("MinimaxProviderStatus.check
     });
   }
 
+  const dataDir = resolveMinimaxDataDir(probeEnv) ?? pathService.join(homeDirectory, ".minimax");
+
   // Probe auth (`mcode provider list`) and Token Plan quota in parallel.
   const [providerListResult, usageLimits] = yield* Effect.all(
     [
@@ -619,7 +698,7 @@ export const checkMinimaxProviderStatus = Effect.fn("MinimaxProviderStatus.check
     { concurrency: "unbounded" },
   );
 
-  const auth: ServerProviderAuth =
+  let auth: ServerProviderAuth =
     Result.isSuccess(providerListResult) &&
     Option.isSome(providerListResult.success) &&
     providerListResult.success.value.code === 0
@@ -628,7 +707,17 @@ export const checkMinimaxProviderStatus = Effect.fn("MinimaxProviderStatus.check
         ? { status: "authenticated", type: "apiKey", label: "MiniMax API key" }
         : { status: "unknown" };
 
+  const storedCredential = yield* readMinimaxStoredOAuthCredential(dataDir);
+  if (auth.status === "unknown" && storedCredential !== undefined) {
+    auth = { status: "authenticated", type: "oauth", label: "MiniMax account" };
+  }
+
+  const effectiveCwd = cwd ?? (yield* HostProcess.WorkingDirectory);
+  const credentialDigest = hashMinimaxDiscoveryCredentials(probeEnv, storedCredential);
+  const cacheKey = `${binaryPath}\0${version ?? ""}\0${dataDir}\0${effectiveCwd}\0${settings.launchArgs}\0${credentialDigest}`;
+
   if (auth.status === "unauthenticated") {
+    minimaxAcpDiscoveryCache.delete(cacheKey);
     return buildServerProvider({
       driver: MINIMAX_DRIVER_KIND,
       presentation: MINIMAX_PRESENTATION,
@@ -647,7 +736,50 @@ export const checkMinimaxProviderStatus = Effect.fn("MinimaxProviderStatus.check
     });
   }
 
-  const effectiveCwd = cwd ?? (yield* HostProcess.WorkingDirectory);
+  const deepProbe = yield* shouldRunMinimaxDeepProbe(options?.mode ?? "auto");
+  const cachedDiscovery = readCachedMinimaxAcpDiscovery(cacheKey, nowMs);
+
+  if (!deepProbe) {
+    const models = minimaxModelsFromSettings(settings.customModels, cachedDiscovery?.models ?? []);
+    const slashCommands = cachedDiscovery?.slashCommands ?? [COMPACT_SLASH_COMMAND];
+    const skills = cachedDiscovery?.skills;
+    if (auth.status === "authenticated") {
+      return buildServerProvider({
+        driver: MINIMAX_DRIVER_KIND,
+        presentation: MINIMAX_PRESENTATION,
+        enabled: true,
+        checkedAt,
+        models,
+        slashCommands,
+        ...(skills && skills.length > 0 ? { skills } : {}),
+        probe: {
+          installed: true,
+          version: version ?? cachedDiscovery?.version ?? null,
+          status: "ready",
+          auth,
+          ...(usageLimits !== undefined ? { usageLimits } : {}),
+        },
+      });
+    }
+    return buildServerProvider({
+      driver: MINIMAX_DRIVER_KIND,
+      presentation: MINIMAX_PRESENTATION,
+      enabled: true,
+      checkedAt,
+      models,
+      slashCommands,
+      ...(skills && skills.length > 0 ? { skills } : {}),
+      probe: {
+        installed: true,
+        version: version ?? cachedDiscovery?.version ?? null,
+        status: "warning",
+        auth,
+        message: `N1 Code could not verify MiniMax Code sign-in. Run \`${MINIMAX_DEFAULT_BINARY} login\` and refresh status.`,
+        ...(usageLimits !== undefined ? { usageLimits } : {}),
+      },
+    });
+  }
+
   const acpTimeoutMs = resolveProviderProbeTimeoutMs(
     "minimax",
     ACP_DISCOVERY_TIMEOUT_MS,
@@ -662,6 +794,7 @@ export const checkMinimaxProviderStatus = Effect.fn("MinimaxProviderStatus.check
 
   if (Exit.isSuccess(acpExit) && Option.isSome(acpExit.value)) {
     const discovered = acpExit.value.value;
+    writeCachedMinimaxAcpDiscovery(cacheKey, { ...discovered, cachedAtMs: nowMs });
     const models = minimaxModelsFromSettings(settings.customModels, discovered.models);
     const resolvedAuth: ServerProviderAuth =
       auth.status === "unknown" && discovered.models.length > 0
@@ -698,8 +831,11 @@ export const checkMinimaxProviderStatus = Effect.fn("MinimaxProviderStatus.check
       presentation: MINIMAX_PRESENTATION,
       enabled: true,
       checkedAt,
-      models: fallbackModels,
-      slashCommands: [COMPACT_SLASH_COMMAND],
+      models: minimaxModelsFromSettings(settings.customModels, cachedDiscovery?.models ?? []),
+      slashCommands: cachedDiscovery?.slashCommands ?? [COMPACT_SLASH_COMMAND],
+      ...(cachedDiscovery?.skills && cachedDiscovery.skills.length > 0
+        ? { skills: cachedDiscovery.skills }
+        : {}),
       probe: {
         installed: true,
         version,

@@ -15,6 +15,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
 import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
+import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { workspaceConnections } from "../../state/threadList.ts";
@@ -149,6 +150,32 @@ export function useNewChatContext(draft: NewChatDraft) {
   const scratchOffered = (config?.scratchWorkspaceRoot ?? null) !== null;
   const scratchReady = scratchOffered && target?.connected === true;
 
+  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const projectConfigActive =
+    environmentId !== null &&
+    project !== null &&
+    !isScratchDraft &&
+    project.workspaceRoot !== "" &&
+    canReadFiles;
+  const projectConfigResult = useAtomValue(
+    projectConfigActive
+      ? projectEnvironment.resolveConfig({
+          environmentId,
+          input: { cwd: project.workspaceRoot, projectId: project.id },
+        })
+      : NO_RESULT,
+  );
+  const projectConfigSettled =
+    !projectConfigActive ||
+    (projectConfigResult._tag !== "Initial" && !projectConfigResult.waiting);
+  const projectConfig = AsyncResult.getOrElse(projectConfigResult, () => null);
+  const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
+  const projectHasThreads =
+    project !== null &&
+    threads.some(
+      (thread) => thread.environmentId === project.environmentId && thread.projectId === project.id,
+    );
+
   const branchesResult = useAtomValue(
     environmentId !== null && project !== null && !isScratchDraft && project.workspaceRoot !== ""
       ? vcsEnvironment.listRefs({
@@ -167,13 +194,15 @@ export function useNewChatContext(draft: NewChatDraft) {
   // A non-Git project folder can still start a worktree of each tracked repository.
   const canWorktree = !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
   const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
+    ? (draft.workspaceMode ??
+      defaultWorkspaceMode(config, project, projectConfig, { projectHasThreads }))
     : "local";
   // A new worktree starts from the default branch, as apps/mobile's fillNewTaskWorkspaceBranch.
   const baseBranch = draft.baseBranch ?? defaultBranch ?? currentBranch;
   const startFromOrigin =
     isGitRepo &&
-    (draft.startFromOrigin ?? projectSettingsOf(config, project).newWorktreesStartFromOrigin);
+    (draft.startFromOrigin ??
+      projectSettingsOf(config, project, projectConfig).newWorktreesStartFromOrigin);
   const repositorySelection = resolveWorktreeRepositorySelection(
     { choices: repositories.choices, chosen: draft.repositories ?? undefined },
     m,
@@ -193,6 +222,9 @@ export function useNewChatContext(draft: NewChatDraft) {
     fallbackProject,
     project,
     projectLabel,
+    projectConfig,
+    projectConfigSettled,
+    projectHasThreads,
     branchesResult,
     branchList,
     isGitRepo,

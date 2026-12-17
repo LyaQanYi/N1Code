@@ -117,4 +117,95 @@ describe("PublishClientConfig", () => {
       expect(yield* fs.exists(target)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  test.provider("blocks overwriting the repository root .env without explicit opt-in", (stack) =>
+    Effect.gen(function* () {
+      let writes = 0;
+      const mockFs = FileSystem.layerNoop({
+        exists: () => Effect.succeed(false),
+        readFileString: () => Effect.succeed(""),
+        writeFileString: () =>
+          Effect.sync(() => {
+            writes += 1;
+          }),
+      });
+      const exit = yield* stack
+        .deploy(PublishClientConfig(clientConfig("v1")))
+        .pipe(
+          Effect.provide(Layer.merge(ConfigProvider.layer(ConfigProvider.fromUnknown({})), mockFs)),
+          Effect.exit,
+        );
+      expect(exit._tag).toBe("Failure");
+      expect(String(exit)).toContain("RootEnvOverwriteBlockedError");
+      expect(writes).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  test.provider(
+    "blocks explicit T3CODE_RELAY_CLIENT_CONFIG_ENV targeting repo root .env without opt-in",
+    (stack) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const repoRootEnv = path.resolve(
+          yield* path.fromFileUrl(new URL("../../../.env", import.meta.url)),
+        );
+        let writes = 0;
+        const mockFs = FileSystem.layerNoop({
+          exists: () => Effect.succeed(false),
+          readFileString: () => Effect.succeed(""),
+          writeFileString: () =>
+            Effect.sync(() => {
+              writes += 1;
+            }),
+        });
+        const exit = yield* stack
+          .deploy(PublishClientConfig(clientConfig("v1")))
+          .pipe(
+            Effect.provide(
+              Layer.merge(
+                ConfigProvider.layer(
+                  ConfigProvider.fromUnknown({ T3CODE_RELAY_CLIENT_CONFIG_ENV: repoRootEnv }),
+                ),
+                mockFs,
+              ),
+            ),
+            Effect.exit,
+          );
+        expect(exit._tag).toBe("Failure");
+        expect(String(exit)).toContain("RootEnvOverwriteBlockedError");
+        expect(writes).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  test.provider(
+    "allows writing repository root .env when N1_ALLOW_PUBLISH_CLIENT_CONFIG_ENV=1 is set",
+    (stack) =>
+      Effect.gen(function* () {
+        const written: Array<{ readonly path: string; readonly content: string }> = [];
+        const mockFs = FileSystem.layerNoop({
+          exists: () => Effect.succeed(true),
+          readFileString: () => Effect.succeed("KEEP=yes\n"),
+          writeFileString: (filePath, content) =>
+            Effect.sync(() => {
+              written.push({ path: filePath, content });
+            }),
+        });
+        yield* stack
+          .deploy(PublishClientConfig(clientConfig("v1")))
+          .pipe(
+            Effect.provide(
+              Layer.merge(
+                ConfigProvider.layer(
+                  ConfigProvider.fromUnknown({ N1_ALLOW_PUBLISH_CLIENT_CONFIG_ENV: "1" }),
+                ),
+                mockFs,
+              ),
+            ),
+          );
+        expect(written).toHaveLength(1);
+        expect(written[0]?.path.endsWith(".env")).toBe(true);
+        expect(written[0]?.content).toContain("KEEP=yes\n");
+        expect(written[0]?.content).toContain("T3CODE_RELAY_URL=https://relay.example.com\n");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

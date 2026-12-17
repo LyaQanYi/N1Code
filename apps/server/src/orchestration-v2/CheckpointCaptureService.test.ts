@@ -1402,7 +1402,14 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             run: (input) =>
               Effect.suspend(() => {
                 gitCommands.push(input.args);
-                return inner.run(input);
+                return inner.run({
+                  ...input,
+                  env: {
+                    GIT_CONFIG_GLOBAL: "",
+                    GIT_CONFIG_NOSYSTEM: "1",
+                    ...input.env,
+                  },
+                });
               }),
           }),
         ),

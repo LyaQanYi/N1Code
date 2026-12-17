@@ -59,6 +59,7 @@ import {
   type ProviderOptionSelection,
   ProviderRequestKind,
   resolveOrchestrationMode,
+  resolveProviderOrchestrationCapabilities,
   type RuntimeMode,
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
@@ -123,7 +124,7 @@ import { firstLineTitle } from "./firstLineTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
-import { collectAndMergeWorktree } from "../git/WorktreeCollectMergeService.ts";
+import { collectAndMergeChildWorktree } from "../git/WorktreeMergeCoordination.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -136,6 +137,7 @@ import {
   type McpThreadInvocationScope,
   requireThreadScope,
   threadLinkFor,
+  threadOrchestrationMode,
 } from "./McpInvocationContext.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import {
@@ -3039,6 +3041,9 @@ const make = Effect.gen(function* () {
               (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
               isFavorite(model),
           });
+          const orchestrationCaps = resolveProviderOrchestrationCapabilities({
+            orchestration: provider.orchestrationCapabilities,
+          });
           return {
             providerInstanceId: provider.instanceId,
             driverKind: provider.driver,
@@ -3061,6 +3066,9 @@ const make = Effect.gen(function* () {
               : { runtimeModes: [...provider.supportedRuntimeModes] }),
             canRunChildTask: constraints.length === 0,
             canRunCrossProviderChildTask: constraints.length === 0,
+            canRunAsWorker: constraints.length === 0 && orchestrationCaps.canRunAsWorker,
+            canLeadOrchestration:
+              constraints.length === 0 && orchestrationCaps.canLeadOrchestration,
             constraints: [...constraints],
           };
         }),
@@ -3102,7 +3110,7 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-      if (resolveOrchestrationMode(parent.thread.orchestrationMode) === "solo") {
+      if (threadOrchestrationMode(parent.thread) === "solo") {
         return yield* failure(
           "invalid_request",
           "Multi-CLI delegation is disabled while this thread is in Solo mode. Switch the thread to Orchestrate mode to delegate tasks.",
@@ -3530,7 +3538,7 @@ const make = Effect.gen(function* () {
           );
         }
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
-        if (resolveOrchestrationMode(parent.thread.orchestrationMode) === "solo") {
+        if (threadOrchestrationMode(parent.thread) === "solo") {
           return yield* failure(
             "invalid_request",
             "Thread orchestration is disabled while this thread is in Solo mode. Switch the thread to Orchestrate mode to spawn threads.",
@@ -4208,7 +4216,7 @@ const make = Effect.gen(function* () {
           );
         }
         const { parent } = yield* loadThreadCaller(callerScope, "collect_and_merge");
-        if (resolveOrchestrationMode(parent.thread.orchestrationMode) === "solo") {
+        if (threadOrchestrationMode(parent.thread) === "solo") {
           return yield* failure(
             "invalid_request",
             "Worktree collection and merge is disabled while this thread is in Solo mode. Switch the thread to Orchestrate mode.",
@@ -4229,66 +4237,49 @@ const make = Effect.gen(function* () {
             "This thread runs in approval-required mode, and merging or cleaning up a worktree would change the parent checkout without an approval. Use the read-only diff_only strategy, or switch the thread to a broader runtime mode.",
           );
         }
-        const childShell = yield* threadManagement
-          .getThreadShell(input.childThreadId)
-          .pipe(
-            Effect.mapError((cause) =>
-              failure("orchestration_error", `Unable to load child thread: ${errorMessage(cause)}`),
-            ),
-          );
-        if (childShell === null || childShell.deletedAt !== null) {
-          return yield* failure(
-            "thread_not_found",
-            `Delegated child thread ${input.childThreadId} was not found.`,
-          );
-        }
-        if (
-          childShell.lineage.parentThreadId !== parent.thread.id &&
-          childShell.lineage.rootThreadId !== parent.thread.id
-        ) {
-          return yield* failure(
-            "invalid_request",
-            `Thread ${input.childThreadId} is not a delegated child of ${parent.thread.id}.`,
-          );
-        }
-        if (childShell.worktreePath === null) {
-          return yield* failure(
-            "invalid_request",
-            `Child thread ${input.childThreadId} does not have an isolated Git worktree.`,
-          );
-        }
-        if (
-          childShell.activeRunId !== null &&
-          (resolvedStrategy !== "diff_only" || input.cleanupWorktree === true)
-        ) {
-          return yield* failure(
-            "invalid_request",
-            `Child thread ${input.childThreadId} still has an active run (${childShell.activeRunId}). Wait for it to finish or interrupt it before merging or cleaning up its worktree.`,
-          );
-        }
-        const parentCwd = yield* parentWorkspaceCwd(parent);
-        if (parentCwd === undefined) {
-          return yield* failure(
-            "invalid_request",
-            `Parent thread ${parent.thread.id} has no resolvable workspace directory.`,
-          );
-        }
-        const result = yield* collectAndMergeWorktree({
-          parentCwd,
-          childWorktreePath: childShell.worktreePath,
-          childBranch: childShell.branch,
-          strategy: resolvedStrategy,
-          ...(input.commitMessage === undefined ? {} : { commitMessage: input.commitMessage }),
-          ...(input.cleanupWorktree === undefined
-            ? {}
-            : { cleanupWorktree: input.cleanupWorktree }),
-          ...(input.maxDiffBytes === undefined ? {} : { maxDiffBytes: input.maxDiffBytes }),
-        });
+        const { target, result } = yield* collectAndMergeChildWorktree(
+          {
+            childThreadId: input.childThreadId,
+            expectedParentThreadId: parent.thread.id,
+            knownParentThread: parent.thread,
+            strategy: resolvedStrategy,
+            ...(input.commitMessage === undefined ? {} : { commitMessage: input.commitMessage }),
+            ...(input.cleanupWorktree === undefined
+              ? {}
+              : { cleanupWorktree: input.cleanupWorktree }),
+            ...(input.maxDiffBytes === undefined ? {} : { maxDiffBytes: input.maxDiffBytes }),
+            ...(input.snapshotId === undefined ? {} : { snapshotId: input.snapshotId }),
+          },
+          { threadManagement, projectService: projects },
+        ).pipe(
+          Effect.mapError((error) => {
+            switch (error.code) {
+              case "child_not_found":
+                return failure("thread_not_found", error.detail);
+              case "child_lookup_failed":
+              case "child_runs_lookup_failed":
+              case "parent_lookup_failed":
+              case "project_lookup_failed":
+                return failure("orchestration_error", error.detail);
+              case "not_delegated_child":
+              case "child_missing_worktree":
+              case "child_snapshot_stale":
+              case "child_runs_active":
+              case "parent_not_found":
+              case "parent_workspace_unresolvable":
+              case "intermediate_parent_busy":
+              case "invalid_strategy_options":
+                return failure("invalid_request", error.detail);
+              case "intermediate_parent_restricted":
+                return failure("capability_denied", error.detail);
+            }
+          }),
+        );
         // Mirrors the WS method: refresh parent (and remaining child) Git status after any mutating attempt.
-        if (resolvedStrategy !== "diff_only" || input.cleanupWorktree === true) {
-          yield* refreshGitStatus(parentCwd).pipe(Effect.ignore({ log: true }));
+        if (mutating) {
+          yield* refreshGitStatus(target.parentCwd).pipe(Effect.ignore({ log: true }));
           if (!result.worktreeCleaned) {
-            yield* refreshGitStatus(childShell.worktreePath).pipe(Effect.ignore({ log: true }));
+            yield* refreshGitStatus(target.childWorktreePath).pipe(Effect.ignore({ log: true }));
           }
         }
         return result;

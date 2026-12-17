@@ -684,6 +684,8 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
   runtimeModes: Schema.optional(Schema.Array(RuntimeMode)),
   canRunChildTask: Schema.Boolean,
   canRunCrossProviderChildTask: Schema.Boolean,
+  canRunAsWorker: Schema.optional(Schema.Boolean),
+  canLeadOrchestration: Schema.optional(Schema.Boolean),
   constraints: Schema.Array(Schema.String),
 });
 export type OrchestratorMcpProviderCapability = typeof OrchestratorMcpProviderCapability.Type;
@@ -1097,6 +1099,12 @@ export const OrchestratorMcpCollectAndMergeInput = Schema.Struct({
   maxDiffBytes: Schema.optional(
     PositiveInt.annotate({
       description: "Maximum UTF-8 bytes of unified diff to return (default 65536).",
+    }),
+  ),
+  snapshotId: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description:
+        "Optional snapshotId returned by a prior 'diff_only' preview; when supplied, mutating merges refuse with SNAPSHOT_STALE if parent or child state drifted.",
     }),
   ),
 });

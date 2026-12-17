@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ManagedUpdatesPolicy } from "@n1code/contracts";
 import * as HostProcess from "@n1code/shared/HostProcess";
+import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -9,6 +10,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Terminal from "effect/Terminal";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -17,21 +20,54 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { afterEach, vi } from "vite-plus/test";
 import * as BootService from "../cloud/bootService.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "../cloud/serviceProtocol.ts";
+import { pinnedRuntimePaths, prunePinnedRuntimes } from "../cloud/pinnedRuntime.ts";
 import {
-  pinnedRuntimePaths,
   posixLauncherScript,
-  prunePinnedRuntimes,
   readPosixLauncherTarget,
   resolveLauncherPath,
-} from "../cloud/pinnedRuntime.ts";
+} from "../cloud/pinnedRuntimeLaunchers.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
   repointLauncher,
   resolveMirrorVersion,
-  resolveNewestVersion,
+  resolveNewestRelease,
   runUpdate,
 } from "./update.ts";
+
+const asTerminal = Effect.acquireRelease(
+  Effect.sync(() =>
+    [process.stdin, process.stdout].map((stream) => {
+      const descriptor = Object.getOwnPropertyDescriptor(stream, "isTTY");
+      Object.defineProperty(stream, "isTTY", { configurable: true, value: true });
+      return { stream, descriptor };
+    }),
+  ),
+  (saved) =>
+    Effect.sync(() => {
+      for (const { stream, descriptor } of saved) {
+        if (descriptor === undefined) Reflect.deleteProperty(stream, "isTTY");
+        else Object.defineProperty(stream, "isTTY", descriptor);
+      }
+    }),
+);
+
+const answering = (text: string) =>
+  Terminal.make({
+    columns: Effect.succeed(80),
+    rows: Effect.succeed(24),
+    size: Queue.unbounded<Terminal.Size, Cause.Done>(),
+    readInput: Effect.gen(function* () {
+      const input = yield* Queue.unbounded<Terminal.UserInput, Cause.Done>();
+      yield* Queue.offer(input, {
+        input: Option.some(text),
+        key: { name: text, ctrl: false, meta: false, shift: false },
+      });
+      return input;
+    }),
+    readLine: Effect.succeed(text),
+    display: () => Effect.void,
+  });
 
 // lsof listing one process, so prune sees a process list in which no runtime is running.
 const unrelatedLsof = ProcessRunner.ProcessRunner.of({
@@ -64,11 +100,11 @@ it.effect("authenticates each release page until the requested channel is found"
       const tag_name = page === "1" ? "v1.2.4-preview.20260101.1" : "v1.2.3";
       return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([{ tag_name }])));
     });
-    const version = yield* resolveNewestVersion("stable").pipe(
+    const release = yield* resolveNewestRelease("stable").pipe(
       Effect.provideService(HostProcess.Environment, { GH_TOKEN: "gh-token" }),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
-    assert.equal(version, "1.2.3");
+    assert.deepStrictEqual(release, { version: "1.2.3", channel: "stable" });
     assert.deepStrictEqual(pages, ["1", "2"]);
   }),
 );
@@ -538,7 +574,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       launcherProtocol: 3,
       preflight: preflightOutput("", 1),
       failure:
-        "t3@0.0.8 could not confirm it supports this database (its check exited with code 1), so t3 did not switch to it.",
+        "n1@0.0.8 could not confirm it supports this database (its check exited with code 1), so n1 did not switch to it.",
     },
     {
       // Newer builds keep accepting the current launcher protocol, which may drop 3.
@@ -582,7 +618,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
           }
           // A target's --version always answers, whatever its database support.
           return input.args?.includes("--version") === true
-            ? Effect.succeed(preflightOutput(`t3 v${targetVersion}\n`))
+            ? Effect.succeed(preflightOutput(`n1 v${targetVersion}\n`))
             : unrelatedLsof.run(input);
         },
       });
@@ -628,6 +664,98 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.Environment, { PATH: "" }),
     ),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "rejects a planted fake binary outputting t3 v<ver> and keeps the prior runtime and launcher intact",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const realRunner = yield* ProcessRunner.make();
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "n1-update-identity-" }),
+        );
+        const baseDir = path.join(root, "home");
+        const databasePath = path.join(baseDir, "userdata", "statev2.sqlite");
+        const priorRuntime = pinnedRuntimePaths(path, baseDir, "1.0.0", "linux");
+        const targetRuntime = pinnedRuntimePaths(path, baseDir, "99.0.0", "linux");
+        const launcher = path.join(root, "bin", "n1");
+        const preflightMarker = path.join(root, "preflight-called");
+        yield* fs.makeDirectory(priorRuntime.versionDir, { recursive: true });
+        yield* fs.writeFileString(priorRuntime.entryPath, '#!/bin/sh\nprintf "n1 v1.0.0\\n"\n', {
+          mode: 0o755,
+        });
+        yield* fs.writeFileString(priorRuntime.sentinelPath, "1.0.0\n");
+        yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
+        yield* fs.writeFileString(launcher, posixLauncherScript(priorRuntime.entryPath), {
+          mode: 0o755,
+        });
+        yield* fs.makeDirectory(targetRuntime.versionDir, { recursive: true });
+        yield* fs.writeFileString(
+          targetRuntime.entryPath,
+          [
+            "#!/bin/sh",
+            'if [ "$1" = "--version" ]; then',
+            '  printf "t3 v99.0.0\\n"',
+            "  exit 0",
+            "fi",
+            `touch '${preflightMarker}'`,
+            `printf '{"status":"ready","version":"99.0.0","launcherProtocol":${SERVICE_LAUNCHER_PROTOCOL}}\\n'`,
+            "",
+          ].join("\n"),
+          { mode: 0o755 },
+        );
+        yield* fs.writeFileString(targetRuntime.sentinelPath, "99.0.0\n");
+        const service = Layer.mock(BootService.BootService, {
+          status: Effect.succeed<BootService.BootServiceStatus>({
+            supported: true,
+            installed: true,
+            current: false,
+            installedVersion: "1.0.0",
+            installedBaseDir: baseDir,
+            unitPath: path.join(baseDir, "n1code.service"),
+            logPath: path.join(baseDir, "boot-service.log"),
+          }),
+          install: () => Effect.die("BootService.install must not run for an impostor binary"),
+        });
+
+        const error = yield* runUpdate({
+          baseDir,
+          logsDir: baseDir,
+          databasePath,
+          serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
+          channel: undefined,
+          requestedVersion: "99.0.0",
+          allowDowngrade: false,
+          assumeYes: true,
+        }).pipe(
+          Effect.flip,
+          Effect.provide(
+            Layer.mergeAll(
+              service,
+              Layer.succeed(ProcessRunner.ProcessRunner, realRunner),
+              ManagedPolicy.layerTest(),
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.die("unexpected release lookup")),
+              ),
+              Layer.fresh(TestConsole.layer),
+            ),
+          ),
+          Effect.provideService(HostProcess.InvokedAs, launcher),
+        );
+
+        assert.equal(error._tag, "PinnedRuntimeInstallError");
+        assert.include(error.message, "verifying the pinned n1 runtime");
+        assert.isFalse(yield* fs.exists(preflightMarker));
+        assert.equal(yield* readPosixLauncherTarget(launcher), priorRuntime.entryPath);
+        assert.isTrue(yield* fs.exists(priorRuntime.entryPath));
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.IsExecutable, true),
+        Effect.provideService(HostProcess.Environment, { PATH: "" }),
+      ),
   );
 
   it.effect("does not blame GH_TOKEN when a custom release base URL answers 401", () =>
@@ -688,5 +816,555 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
         T3CODE_RELEASE_BASE_URL: "https://mirror.example.com/t3code",
       }),
     ),
+  );
+
+  it.effect(
+    "filters prerelease flags and SemVer prerelease suffixes from stable across pages while supporting preview, nightly, and explicit pins",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const page1 = [
+          { tag_name: "v0.1.2-preview.20261001.1", draft: true, prerelease: true },
+          { tag_name: "v0.1.1", prerelease: true },
+          { tag_name: "v0.1.1-rc.1", prerelease: false },
+          { tag_name: "v0.1.1-beta.1" },
+          { tag_name: "v0.1.1-nightly.20261001.1", prerelease: true },
+        ];
+        const page2 = [
+          { tag_name: "v0.1.0-preview.20260930.1", prerelease: true },
+          { tag_name: "v0.1.0", prerelease: false },
+        ];
+        const pagesSeen: number[] = [];
+        const pagedClient = HttpClient.make((request) => {
+          const url = new URL(request.url);
+          const page = Number(url.searchParams.get("page") ?? "1");
+          pagesSeen.push(page);
+          const payload = page === 1 ? page1 : page === 2 ? page2 : [];
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response(JSON.stringify(payload))),
+          );
+        });
+
+        // Stable skips v0.1.1 (prerelease: true), -rc.1, -beta.1, nightly, and draft on page 1,
+        // then paginates to page 2 and selects v0.1.0.
+        const stable = yield* resolveNewestRelease("stable").pipe(
+          Effect.provideService(HttpClient.HttpClient, pagedClient),
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+        assert.deepStrictEqual(stable, { version: "0.1.0", channel: "stable" });
+        assert.deepEqual(pagesSeen, [1, 2]);
+
+        // Nightly and preview channels propagate their resolved channels alongside the version.
+        const nightly = yield* resolveNewestRelease("nightly").pipe(
+          Effect.provideService(HttpClient.HttpClient, pagedClient),
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+        assert.deepStrictEqual(nightly, {
+          version: "0.1.1-nightly.20261001.1",
+          channel: "nightly",
+        });
+        const preview = yield* resolveNewestRelease("preview").pipe(
+          Effect.provideService(HttpClient.HttpClient, pagedClient),
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+        assert.deepStrictEqual(preview, { version: "0.1.1", channel: "preview" });
+        const previewWithDraft = yield* resolveNewestRelease("preview", "gh-token").pipe(
+          Effect.provideService(HttpClient.HttpClient, pagedClient),
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+        assert.deepStrictEqual(previewWithDraft, {
+          version: "0.1.2-preview.20261001.1",
+          channel: "preview",
+        });
+
+        // Mirror stable feed rejects SemVer prerelease suffixes like -rc.1.
+        const mirrorError = yield* resolveMirrorVersion(
+          { organization: "Example Corp", feedUrl: "https://mirror.example.com/n1" },
+          "stable",
+        ).pipe(
+          Effect.flip,
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response("version: 0.1.1-rc.1\n")),
+              ),
+            ),
+          ),
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HostProcess.Architecture, "x64"),
+        );
+        assert.include(mirrorError.message, "Could not read latest-linux.yml");
+
+        // Explicit prerelease pin (e.g. `n1 update 99.0.0-rc.1`) requires preview confirmation
+        // from stable and succeeds once confirmed in an interactive terminal.
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n1-update-pin-" });
+        const targetVersion = "99.0.0-rc.1";
+        const runtime = pinnedRuntimePaths(path, baseDir, targetVersion, "linux");
+        yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
+        yield* fs.writeFileString(runtime.entryPath, "#!/bin/sh\n", { mode: 0o755 });
+        yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
+        const runner = ProcessRunner.ProcessRunner.of({
+          run: (input) =>
+            Effect.succeed({
+              stdout:
+                input.args[0] === "--version"
+                  ? `n1 v${targetVersion}\n`
+                  : JSON.stringify({
+                      status: "ready",
+                      version: targetVersion,
+                      launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+                    }),
+              stderr: "",
+              code: ChildProcessSpawner.ExitCode(0),
+              timedOut: false,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            }),
+        });
+        const service = Layer.succeed(
+          BootService.BootService,
+          BootService.BootService.of({
+            status: Effect.succeed({
+              supported: true,
+              installed: false,
+              current: false,
+              unitPath: path.join(baseDir, "unit"),
+              logPath: path.join(baseDir, "boot.log"),
+            }),
+            install: () => Effect.die("unexpected install"),
+            restart: Effect.die("unexpected restart"),
+            withStopped: (operation) => operation,
+            uninstall: Effect.die("unexpected uninstall"),
+          }),
+        );
+        const pinLayers = Layer.mergeAll(
+          service,
+          Layer.succeed(ProcessRunner.ProcessRunner, runner),
+          ManagedPolicy.layerTest(),
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("unexpected network request for cached explicit pin")),
+          ),
+          Layer.fresh(TestConsole.layer),
+        );
+        const pinInput = {
+          baseDir,
+          logsDir: path.join(baseDir, "logs"),
+          databasePath: path.join(baseDir, "userdata", "statev2.sqlite"),
+          serverRuntimeStatePath: path.join(baseDir, "userdata", "server-runtime.json"),
+          channel: undefined,
+          requestedVersion: targetVersion,
+          allowDowngrade: false,
+          assumeYes: true,
+        };
+        const nonInteractiveError = yield* runUpdate(pinInput).pipe(
+          Effect.flip,
+          Effect.provide(pinLayers),
+        );
+        assert.include(
+          nonInteractiveError.message,
+          "Refusing to install a preview build without confirmation",
+        );
+
+        const stderrOutput: string[] = [];
+        const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+          stderrOutput.push(String(chunk));
+          return true;
+        });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* asTerminal;
+            yield* runUpdate(pinInput).pipe(
+              Effect.provideService(Terminal.Terminal, answering("y")),
+              Effect.provide(pinLayers),
+            );
+          }),
+        );
+        stderrSpy.mockRestore();
+        assert.include(stderrOutput.join(""), `${targetVersion} (preview)`);
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Architecture, "x64"),
+        Effect.provideService(HostProcess.Environment, { PATH: "" }),
+      ),
+  );
+
+  it.effect.each([
+    {
+      label: "prerelease-flagged v0.1.1",
+      release: { tag_name: "v0.1.1", prerelease: true },
+      version: "0.1.1",
+    },
+    {
+      label: "SemVer prerelease v1.2.4-rc.1",
+      release: { tag_name: "v1.2.4-rc.1", prerelease: false },
+      version: "1.2.4-rc.1",
+    },
+  ])(
+    "propagates preview channel for $label into confirmation, non-TTY refusal, and progress output",
+    ({ release, version }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n1-update-preview-" });
+        const runtime = pinnedRuntimePaths(path, baseDir, version, "linux");
+        yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
+        yield* fs.writeFileString(runtime.entryPath, "#!/bin/sh\n", { mode: 0o755 });
+        yield* fs.writeFileString(runtime.sentinelPath, `${version}\n`);
+        let runnerCalls = 0;
+        const runner = ProcessRunner.ProcessRunner.of({
+          run: (input) => {
+            runnerCalls += 1;
+            if (input.args?.includes("__service-preflight") === true) {
+              return Effect.succeed({
+                stdout: JSON.stringify({
+                  status: "ready",
+                  version,
+                  launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+                }),
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(0),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              });
+            }
+            if (input.args?.includes("--version") === true) {
+              return Effect.succeed({
+                stdout: `n1 v${version}\n`,
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(0),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              });
+            }
+            return unrelatedLsof.run(input);
+          },
+        });
+        const service = Layer.mock(BootService.BootService, {
+          status: Effect.succeed<BootService.BootServiceStatus>({
+            supported: true,
+            installed: false,
+            current: false,
+            unitPath: path.join(baseDir, "n1code.service"),
+            logPath: path.join(baseDir, "boot-service.log"),
+          }),
+        });
+        const httpClient = HttpClient.make((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([release]))),
+        );
+        const updateInput = {
+          baseDir,
+          logsDir: path.join(baseDir, "logs"),
+          databasePath: path.join(baseDir, "userdata", "statev2.sqlite"),
+          serverRuntimeStatePath: path.join(baseDir, "userdata", "server-runtime.json"),
+          channel: "preview" as const,
+          requestedVersion: undefined,
+          allowDowngrade: false,
+          assumeYes: true,
+        };
+        const makeLayer = () =>
+          Layer.mergeAll(
+            service,
+            Layer.succeed(ProcessRunner.ProcessRunner, runner),
+            ManagedPolicy.layerTest(),
+            Layer.succeed(HttpClient.HttpClient, httpClient),
+            Layer.fresh(TestConsole.layer),
+          );
+
+        const nonInteractive = yield* runUpdate(updateInput).pipe(
+          Effect.exit,
+          Effect.flatMap((exit) =>
+            Effect.map(TestConsole.logLines, (lines) => ({
+              exit,
+              output: lines.map(String).join("\n"),
+            })),
+          ),
+          Effect.provide(makeLayer()),
+        );
+        const nonInteractiveError = Option.getOrUndefined(
+          Exit.findErrorOption(nonInteractive.exit),
+        );
+        assert.include(nonInteractive.output, `n1@${version} is a preview build.`);
+        assert.include(
+          nonInteractiveError?.message ?? "",
+          "Refusing to install a preview build without confirmation",
+        );
+        assert.equal(runnerCalls, 0);
+
+        const declined = yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* asTerminal;
+            return yield* runUpdate(updateInput).pipe(
+              Effect.provideService(Terminal.Terminal, answering("n")),
+              Effect.exit,
+              Effect.flatMap((exit) =>
+                Effect.map(TestConsole.logLines, (lines) => ({
+                  exit,
+                  output: lines.map(String).join("\n"),
+                })),
+              ),
+              Effect.provide(makeLayer()),
+            );
+          }),
+        );
+        assert.isTrue(Exit.isSuccess(declined.exit));
+        assert.include(declined.output, `n1@${version} is a preview build.`);
+        assert.include(declined.output, "Left as is.");
+        assert.equal(runnerCalls, 0);
+
+        const stderrOutput: string[] = [];
+        const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+          stderrOutput.push(String(chunk));
+          return true;
+        });
+        const confirmed = yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* asTerminal;
+            return yield* runUpdate(updateInput).pipe(
+              Effect.provideService(Terminal.Terminal, answering("y")),
+              Effect.exit,
+              Effect.flatMap((exit) =>
+                Effect.map(TestConsole.logLines, (lines) => ({
+                  exit,
+                  output: lines.map(String).join("\n"),
+                })),
+              ),
+              Effect.provide(makeLayer()),
+            );
+          }),
+        );
+        stderrSpy.mockRestore();
+        assert.isTrue(Exit.isSuccess(confirmed.exit));
+        assert.include(confirmed.output, `n1@${version} is a preview build.`);
+        assert.include(stderrOutput.join(""), `${version} (preview)`);
+        assert.isAbove(runnerCalls, 0);
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Architecture, "x64"),
+        Effect.provideService(HostProcess.Environment, { PATH: "" }),
+      ),
+  );
+
+  it.effect(
+    "checks GitHub release metadata for uncached explicit version pins marked prerelease",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n1-update-explicit-meta-" });
+        const service = Layer.mock(BootService.BootService, {
+          status: Effect.succeed<BootService.BootServiceStatus>({
+            supported: true,
+            installed: false,
+            current: false,
+            unitPath: path.join(baseDir, "n1code.service"),
+            logPath: path.join(baseDir, "boot-service.log"),
+          }),
+        });
+        const seenTagUrls: string[] = [];
+        const httpClient = HttpClient.make((request) => {
+          const url = new URL(request.url);
+          if (url.pathname === "/repos/LyaQanYi/N1Code/releases/tags/v0.1.1") {
+            seenTagUrls.push(request.url);
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({ tag_name: "v0.1.1", prerelease: true }),
+              ),
+            );
+          }
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response("Not Found", { status: 404 })),
+          );
+        });
+        const pinInput = {
+          baseDir,
+          logsDir: path.join(baseDir, "logs"),
+          databasePath: path.join(baseDir, "userdata", "statev2.sqlite"),
+          serverRuntimeStatePath: path.join(baseDir, "userdata", "server-runtime.json"),
+          channel: undefined,
+          requestedVersion: "0.1.1",
+          allowDowngrade: false,
+          assumeYes: true,
+        };
+
+        const policyError = yield* runUpdate(pinInput).pipe(
+          Effect.flip,
+          Effect.provide(
+            Layer.mergeAll(
+              service,
+              Layer.succeed(ProcessRunner.ProcessRunner, unrelatedLsof),
+              ManagedPolicy.layerTest({
+                schemaVersion: 1,
+                organization: "Example Corp",
+                limits: { updates: { mode: "auto", allowNightly: false } },
+              }),
+              Layer.succeed(HttpClient.HttpClient, httpClient),
+              Layer.fresh(TestConsole.layer),
+            ),
+          ),
+        );
+        assert.equal(
+          policyError.message,
+          "Example Corp manages N1 Code updates. Only stable releases can be installed.",
+        );
+
+        // A rate-limited tag lookup must not be read as "stable" and slip past the same policy.
+        const rateLimitedError = yield* runUpdate(pinInput).pipe(
+          Effect.flip,
+          Effect.provide(
+            Layer.mergeAll(
+              service,
+              Layer.succeed(ProcessRunner.ProcessRunner, unrelatedLsof),
+              ManagedPolicy.layerTest({
+                schemaVersion: 1,
+                organization: "Example Corp",
+                limits: { updates: { mode: "auto", allowNightly: false } },
+              }),
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) =>
+                  Effect.succeed(
+                    HttpClientResponse.fromWeb(
+                      request,
+                      new Response("rate limited", { status: 403 }),
+                    ),
+                  ),
+                ),
+              ),
+              Layer.fresh(TestConsole.layer),
+            ),
+          ),
+        );
+        assert.include(rateLimitedError.message, "Could not confirm whether n1@0.1.1");
+
+        const nonInteractive = yield* runUpdate(pinInput).pipe(
+          Effect.exit,
+          Effect.flatMap((exit) =>
+            Effect.map(TestConsole.logLines, (lines) => ({
+              exit,
+              output: lines.map(String).join("\n"),
+            })),
+          ),
+          Effect.provide(
+            Layer.mergeAll(
+              service,
+              Layer.succeed(ProcessRunner.ProcessRunner, unrelatedLsof),
+              ManagedPolicy.layerTest(),
+              Layer.succeed(HttpClient.HttpClient, httpClient),
+              Layer.fresh(TestConsole.layer),
+            ),
+          ),
+        );
+        const nonInteractiveError = Option.getOrUndefined(
+          Exit.findErrorOption(nonInteractive.exit),
+        );
+        assert.include(nonInteractive.output, "n1@0.1.1 is a preview build.");
+        assert.include(
+          nonInteractiveError?.message ?? "",
+          "Refusing to install a preview build without confirmation",
+        );
+
+        const stderrOutput: string[] = [];
+        const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+          stderrOutput.push(String(chunk));
+          return true;
+        });
+        const confirmedError = yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* asTerminal;
+            return yield* runUpdate(pinInput).pipe(
+              Effect.provideService(Terminal.Terminal, answering("y")),
+              Effect.flip,
+              Effect.provide(
+                Layer.mergeAll(
+                  service,
+                  Layer.succeed(ProcessRunner.ProcessRunner, unrelatedLsof),
+                  ManagedPolicy.layerTest(),
+                  Layer.succeed(HttpClient.HttpClient, httpClient),
+                  Layer.fresh(TestConsole.layer),
+                ),
+              ),
+            );
+          }),
+        );
+        stderrSpy.mockRestore();
+        assert.include(stderrOutput.join(""), "0.1.1 (preview)");
+        assert.include(confirmedError.message, "No release archive was found for n1@0.1.1");
+        assert.equal(seenTagUrls.length, 3);
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Architecture, "x64"),
+        Effect.provideService(HostProcess.Environment, { PATH: "" }),
+      ),
+  );
+
+  it.effect(
+    "updates all managed N1 launchers belonging to ~/.n1 together while leaving upstream t3 untouched",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "n1-multi-launcher-" }),
+        );
+        const n1Home = path.join(root, ".n1");
+        const t3Home = path.join(root, ".t3");
+        const n1V1 = path.join(n1Home, "runtime/versions/1.0.0/n1");
+        const n1V2 = path.join(n1Home, "runtime/versions/2.0.0/n1");
+        const t3V1 = path.join(t3Home, "runtime/versions/1.0.0/t3");
+        for (const exe of [n1V1, n1V2, t3V1]) {
+          yield* fs.makeDirectory(path.dirname(exe), { recursive: true });
+          yield* fs.writeFileString(exe, "", { mode: 0o755 });
+        }
+
+        const primaryBin = path.join(root, ".local/bin");
+        const extraPathBin = path.join(root, "extra-bin");
+        const recordedCustomBin = path.join(root, "custom-bin");
+        for (const dir of [primaryBin, extraPathBin, recordedCustomBin]) {
+          yield* fs.makeDirectory(dir, { recursive: true });
+        }
+        const primaryN1 = path.join(primaryBin, "n1");
+        const extraN1 = path.join(extraPathBin, "n1");
+        const recordedN1 = path.join(recordedCustomBin, "n1");
+        const upstreamT3 = path.join(primaryBin, "t3");
+        yield* fs.writeFileString(primaryN1, posixLauncherScript(n1V1), { mode: 0o755 });
+        yield* fs.writeFileString(extraN1, posixLauncherScript(n1V1), { mode: 0o755 });
+        yield* fs.symlink(n1V1, recordedN1);
+        yield* fs.writeFileString(upstreamT3, posixLauncherScript(t3V1), { mode: 0o755 });
+        yield* fs.writeFileString(path.join(n1Home, "runtime/launchers"), `${recordedN1}\n`);
+
+        const repointed = yield* repointLauncher({
+          launchedAs: n1V1,
+          baseDir: n1Home,
+          targetEntryPath: n1V2,
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HostProcess.HomeDirectory, root),
+          Effect.provideService(HostProcess.WorkingDirectory, root),
+          Effect.provideService(HostProcess.Environment, {
+            HOME: root,
+            PATH: `${primaryBin}:${extraPathBin}`,
+          }),
+        );
+
+        assert.isTrue(Option.isSome(repointed));
+        // Every managed N1 launcher for ~/.n1 moved to 2.0.0 together.
+        for (const launcher of [primaryN1, extraN1, recordedN1]) {
+          assert.equal(yield* fs.readFileString(launcher), posixLauncherScript(n1V2));
+        }
+        // Upstream t3 launcher pointing into ~/.t3 is completely untouched.
+        assert.equal(yield* fs.readFileString(upstreamT3), posixLauncherScript(t3V1));
+      }),
   );
 });

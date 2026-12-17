@@ -6,6 +6,7 @@ import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
+import { CLOUD_AUTH_ENABLED } from "../../cloud/config.ts";
 import { useMessages, type MessageResolver } from "../../i18n/messages.ts";
 import {
   NAVIGATION_TAB_SETTINGS_LABELS,
@@ -149,16 +150,18 @@ const OVERFLOW_ROUTE: Readonly<
 };
 
 /** apps/mobile's settings list, in its groups. Terms mirror its settings search keywords. */
-function settingsSections(input: {
+export function settingsSections(input: {
   readonly overflowTabs: ReadonlyArray<NavigationTab>;
   readonly environmentCount: number;
   readonly accountLabel: string;
   readonly accountLoaded: boolean;
   readonly noServerTargets: boolean;
+  readonly cloudAuthEnabled?: boolean;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
   const m = input.m;
   const noServer = input.noServerTargets;
+  const cloudAuthEnabled = input.cloudAuthEnabled ?? CLOUD_AUTH_ENABLED;
   const overflowSection: ReadonlyArray<SettingsListSection> =
     input.overflowTabs.length === 0
       ? []
@@ -177,21 +180,25 @@ function settingsSections(input: {
     {
       title: m(msg("Connections")),
       rows: [
-        {
-          id: "account",
-          icon: "person.crop.circle",
-          title: m(msg("N1 Account")),
-          detail: input.accountLabel,
-          disabled: !input.accountLoaded,
-          terms: [
-            msg({ context: "settings search keyword" })`sign in`,
-            msg({ context: "settings search keyword" })`sign out`,
-            msg({ context: "settings search keyword" })`login`,
-            "clerk",
-            msg({ context: "settings search keyword" })`connect`,
-          ],
-          open: () => openAccount(),
-        },
+        ...(cloudAuthEnabled
+          ? [
+              {
+                id: "account",
+                icon: "person.crop.circle",
+                title: m(msg("N1 Account")),
+                detail: input.accountLabel,
+                disabled: !input.accountLoaded,
+                terms: [
+                  msg({ context: "settings search keyword" })`sign in`,
+                  msg({ context: "settings search keyword" })`sign out`,
+                  msg({ context: "settings search keyword" })`login`,
+                  "clerk",
+                  msg({ context: "settings search keyword" })`connect`,
+                ],
+                open: () => openAccount(),
+              },
+            ]
+          : []),
         {
           id: "environments",
           icon: "desktopcomputer",
@@ -207,18 +214,22 @@ function settingsSections(input: {
           ],
           open: openPage("Environments"),
         },
-        {
-          id: "notifications",
-          icon: "bell.badge",
-          title: m(msg("Notifications")),
-          terms: [
-            msg({ context: "settings search keyword" })`push`,
-            msg({ context: "settings search keyword" })`alerts`,
-            msg({ context: "settings search keyword" })`live activity`,
-            msg({ context: "settings search keyword" })`agent activity`,
-          ],
-          open: openPage("Notifications"),
-        },
+        ...(cloudAuthEnabled
+          ? [
+              {
+                id: "notifications",
+                icon: "bell.badge",
+                title: m(msg("Notifications")),
+                terms: [
+                  msg({ context: "settings search keyword" })`push`,
+                  msg({ context: "settings search keyword" })`alerts`,
+                  msg({ context: "settings search keyword" })`live activity`,
+                  msg({ context: "settings search keyword" })`agent activity`,
+                ],
+                open: openPage("Notifications"),
+              },
+            ]
+          : []),
       ],
     },
     {

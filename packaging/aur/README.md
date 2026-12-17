@@ -1,20 +1,20 @@
 # AUR packaging
 
-This directory maintains the [`t3code-bin`](https://aur.archlinux.org/packages/t3code-bin) and
-[`t3code-nightly-bin`](https://aur.archlinux.org/packages/t3code-nightly-bin) packages. Both
-repackage the official x86_64 and ARM64 AppImages from GitHub Releases.
+This directory maintains the [`n1code-bin`](https://aur.archlinux.org/packages/n1code-bin) and
+[`n1code-nightly-bin`](https://aur.archlinux.org/packages/n1code-nightly-bin) packages for N1 Code.
+Both repackage the x86_64 `N1-Code-*.AppImage` asset from `LyaQanYi/N1Code` GitHub Releases and
+install cleanly alongside upstream `t3code-bin`.
 
 ## Publishing
 
-The release workflow calls `.github/workflows/publish-aur.yml` after publishing a GitHub release;
-the workflow can also be run manually for a specific tag. It selects the stable or nightly
-package, then updates its version and both architectures' asset names and checksums, builds it
-for the host architecture, regenerates `.SRCINFO`, and pushes it to the AUR.
+Run `packaging/aur/scripts/release.sh` on x86_64 Arch Linux to update the matching stable or nightly
+`PKGBUILD` with the release version, asset name, and SHA-256 checksum, build the package, regenerate
+`.SRCINFO`, and optionally push to the AUR when `AUR_SSH_PRIVATE_KEY` is set.
 
 To validate a release on Arch Linux:
 
 ```bash
 sudo pacman -Syu --needed base-devel github-cli jq namcap
-GH_TOKEN=$(gh auth token) RELEASE_TAG=v0.1.7 \
+GH_TOKEN=$(gh auth token) RELEASE_TAG=v0.1.0 \
   packaging/aur/scripts/release.sh
 ```

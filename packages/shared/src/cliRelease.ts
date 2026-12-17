@@ -7,6 +7,14 @@ const CLI_RELEASE_REPOSITORY = "LyaQanYi/N1Code";
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
+export const CLI_COMMAND_NAME = "n1";
+export const CLI_WINDOWS_SHIM_NAME = "n1.cmd";
+export const CLI_NPM_PACKAGE_NAME = "@n1-code/cli";
+export const CLI_HOME_DISPLAY_PATH = "~/.n1";
+
+export function cliExecutableName(platform: NodeJS.Platform): string {
+  return platform === "win32" ? "n1.exe" : "n1";
+}
 
 /** Verifies `--version` stdout belongs to the N1 Code CLI (`n1 v<version>`), rejecting upstream `t3` runtimes. */
 export function matchesCliRuntimeVersionOutput(stdout: string, expectedVersion: string): boolean {
@@ -91,6 +99,12 @@ export const CLI_RELEASE_CHANNELS: ReadonlyArray<CliReleaseChannel> = [
   "preview",
 ];
 
+/** Whether a SemVer string carries any prerelease suffix (`-<ident>`, e.g. `-rc.1`, `-beta.1`). */
+export function isSemverPrereleaseVersion(version: string): boolean {
+  const withoutBuild = version.split("+", 1)[0] ?? version;
+  return /^\d+\.\d+\.\d+-[0-9A-Za-z.-]+$/.test(withoutBuild);
+}
+
 export function cliReleaseChannelOf(version: string): CliReleaseChannel {
   const channel = /^[^-+]+-(nightly|preview)\.\d{8}\.\d+$/.exec(version)?.[1];
   return channel === "nightly" || channel === "preview" ? channel : "stable";
@@ -133,6 +147,7 @@ export function acceptsTrackSwitchRelease(
 ): boolean {
   return (
     cliReleaseChannelOf(found) === (channel === "nightly" ? "nightly" : "stable") &&
+    (channel === "nightly" || !isSemverPrereleaseVersion(found)) &&
     compareSemverVersions(found, checked) >= 0
   );
 }
@@ -142,22 +157,56 @@ export function cliReleaseIndexPageUrl(page: number): string {
   return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=100&page=${page}`;
 }
 
+export function cliReleaseTagUrl(version: string): string {
+  return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases/tags/v${encodeURIComponent(version)}`;
+}
+
+export interface CliReleaseEntry {
+  readonly tag_name: string;
+  readonly draft?: boolean | undefined;
+  readonly prerelease?: boolean | undefined;
+}
+
+export interface SelectedCliRelease {
+  readonly version: string;
+  readonly channel: CliReleaseChannel;
+}
+
+/** Classifies a release version using SemVer suffixes plus optional GitHub prerelease metadata. */
+export function cliReleaseChannelForVersion(
+  version: string,
+  metadata?: { readonly prerelease?: boolean | undefined },
+): CliReleaseChannel {
+  const explicit = cliReleaseChannelOf(version);
+  if (explicit !== "stable") return explicit;
+  return metadata?.prerelease === true || isSemverPrereleaseVersion(version) ? "preview" : "stable";
+}
+
 /** Draft assets are not publicly downloadable; include them only when authenticated. */
-export function newestCliReleaseVersion(
-  releases: ReadonlyArray<{
-    readonly tag_name: string;
-    readonly draft?: boolean | undefined;
-  }>,
+export function newestCliRelease(
+  releases: ReadonlyArray<CliReleaseEntry>,
   channel: CliReleaseChannel,
   options?: { readonly includeDrafts?: boolean },
-): string | undefined {
+): SelectedCliRelease | undefined {
   for (const release of releases) {
     if (release.draft && options?.includeDrafts !== true) continue;
     const version = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(release.tag_name)?.[1];
     if (version === undefined) continue;
-    if (cliReleaseChannelOf(version) === channel) return version;
+    const resolvedChannel = cliReleaseChannelForVersion(version, release);
+    if (resolvedChannel === channel) {
+      return { version, channel: resolvedChannel };
+    }
   }
   return undefined;
+}
+
+/** Draft assets are not publicly downloadable; include them only when authenticated. */
+export function newestCliReleaseVersion(
+  releases: ReadonlyArray<CliReleaseEntry>,
+  channel: CliReleaseChannel,
+  options?: { readonly includeDrafts?: boolean },
+): string | undefined {
+  return newestCliRelease(releases, channel, options)?.version;
 }
 
 const NpmReleaseMigrationManifest = Schema.Struct({

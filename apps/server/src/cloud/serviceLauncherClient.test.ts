@@ -13,7 +13,7 @@ import {
   type ServiceLauncherChildMessage,
   type ServiceLauncherParentMessage,
 } from "./serviceProtocol.ts";
-import { posixLauncherScript } from "./pinnedRuntime.ts";
+import { posixLauncherScript } from "./pinnedRuntimeLaunchers.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 
 class FakeLauncherProcess {

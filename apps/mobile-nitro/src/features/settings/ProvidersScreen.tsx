@@ -55,8 +55,24 @@ export function ProvidersScreen() {
 
 function canManageProvider(provider: ServerProvider) {
   return Boolean(
-    provider.setup?.canAuthenticate || (provider.driver === "acpRegistry" && provider.installed),
+    provider.setup?.canAuthenticate ||
+    (provider.driver === "acpRegistry" && provider.installed) ||
+    ((provider.driver === "qoder" || provider.driver === "kimi") && provider.enabled),
   );
+}
+
+function providerCredentialsDirectory(provider: ServerProvider): string | undefined {
+  const homePath = provider.runtimePaths?.homePath?.trim();
+  if (!homePath) return undefined;
+  if (provider.driver === "qoder") {
+    const trimmed = homePath.replace(/[\\/]+$/, "");
+    const sep = trimmed.includes("\\") && !trimmed.includes("/") ? "\\" : "/";
+    return `${trimmed}${sep}.auth`;
+  }
+  if (provider.driver === "kimi") {
+    return homePath;
+  }
+  return undefined;
 }
 
 function EnvironmentProviders(props: {
@@ -154,7 +170,12 @@ function ProviderAccount(props: {
     !signedIn &&
     (provider.setup?.canAuthenticate === false ||
       (provider.driver === "acpRegistry" && state?.methods?.length === 0));
-  const canSignIn = !active && !needsExternalSetup && provider.enabled && provider.installed;
+  const canSignIn =
+    !active &&
+    !needsExternalSetup &&
+    provider.setup?.canAuthenticate !== false &&
+    provider.enabled &&
+    provider.installed;
   const canSignOut =
     !active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) === true;
   const disabled = pending || authError !== null || discovering || state === null;
@@ -204,20 +225,32 @@ function ProviderAccount(props: {
       ),
     );
 
+  const isQoderOrKimi = provider.driver === "qoder" || provider.driver === "kimi";
+  const credentialsDir = providerCredentialsDirectory(provider);
+  const signedInLabel =
+    isQoderOrKimi && provider.auth.label?.trim()
+      ? `${m(msg("Signed in"))} · ${provider.auth.label.trim()}`
+      : m(msg("Signed in"));
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
       : !provider.enabled
         ? m(msg("Turned off"))
         : signedIn
-          ? m(msg("Signed in"))
-          : discovering
-            ? m(msg("Discovering sign-in methods…"))
-            : needsExternalSetup
-              ? m(msg("No in-app sign-in advertised. Follow the provider's docs to finish setup."))
-              : !provider.installed
-                ? m(msg("Not installed"))
-                : m(msg("Not signed in"));
+          ? signedInLabel
+          : isQoderOrKimi && provider.status === "warning" && provider.message
+            ? provider.message
+            : discovering
+              ? m(msg("Discovering sign-in methods…"))
+              : needsExternalSetup
+                ? m(
+                    msg(
+                      "No in-app sign-in advertised. Follow the provider's docs to finish setup.",
+                    ),
+                  )
+                : !provider.installed
+                  ? m(msg("Not installed"))
+                  : m(msg("Not signed in"));
   const methods = state?.methods ?? [];
   const name = provider.displayName ?? provider.driver;
   const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
@@ -238,7 +271,13 @@ function ProviderAccount(props: {
 
   return (
     <View>
-      <ProviderAccountSummary key={email} name={name} status={status} email={email} />
+      <ProviderAccountSummary
+        key={email}
+        name={name}
+        status={status}
+        email={email}
+        credentialsDir={credentialsDir}
+      />
       {needsExternalSetup && provider.setup?.documentationUrl ? (
         <View layout={{ marginLeft: 18, marginRight: 18, marginBottom: 10 }}>
           <OpenLink url={provider.setup.documentationUrl} label={m(msg("Docs"))} />
@@ -398,6 +437,7 @@ function ProviderAccountSummary(props: {
   readonly name: string;
   readonly status: string | null | undefined;
   readonly email: string | undefined;
+  readonly credentialsDir: string | undefined;
 }) {
   const theme = useTheme();
   const [revealed, setRevealed] = useState(false);
@@ -411,6 +451,11 @@ function ProviderAccountSummary(props: {
           ? `${props.status} · ${revealed ? props.email : "••••••@••••••"}`
           : (props.status ?? "")}
       </Text>
+      {props.credentialsDir ? (
+        <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+          {props.credentialsDir}
+        </Text>
+      ) : null}
     </View>
   );
   if (!props.email) return content;

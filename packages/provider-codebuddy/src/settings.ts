@@ -3,9 +3,8 @@ import {
   CustomModelSetting,
   makeBinaryPathSetting,
   makeProviderSettingsSchema,
-  trimUnescapedCliArgEdges,
 } from "@n1code/contracts";
-import { tokenizeCliArgs } from "@n1code/shared/cliArgs";
+import { parseLaunchArgs, type LaunchArgsResolution } from "@n1code/provider-core/launchArgs";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -85,28 +84,11 @@ const RESERVED_CODEBUDDY_ACP_FLAGS = new Set([
   "--output-format",
 ]);
 
-export type CodebuddyLaunchArgsResolution =
-  | { readonly ok: true; readonly args: ReadonlyArray<string> }
-  | { readonly ok: false; readonly message: string };
+export type CodebuddyLaunchArgsResolution = LaunchArgsResolution;
 
 export function resolveCodebuddyLaunchArgs(launchArgs: string): CodebuddyLaunchArgsResolution {
-  const trimmed = trimUnescapedCliArgEdges(launchArgs);
-  if (trimmed.length === 0) return { ok: true, args: [] };
-  const args = tokenizeCliArgs(trimmed);
-  for (const arg of args) {
-    if (arg === "--") {
-      return {
-        ok: false,
-        message: "CodeBuddy launch arguments cannot include positional arguments.",
-      };
-    }
-    const flag = arg.includes("=") ? arg.slice(0, arg.indexOf("=")) : arg;
-    if (RESERVED_CODEBUDDY_ACP_FLAGS.has(flag)) {
-      return {
-        ok: false,
-        message: `CodeBuddy launch argument '${flag}' is controlled by N1 Code and cannot be overridden.`,
-      };
-    }
-  }
-  return { ok: true, args };
+  return parseLaunchArgs(launchArgs, {
+    providerLabel: "CodeBuddy",
+    reservedFlags: RESERVED_CODEBUDDY_ACP_FLAGS,
+  });
 }

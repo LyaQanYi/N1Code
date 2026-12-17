@@ -16,9 +16,9 @@
     </p>
   </description>
   <launchable type="desktop-id">com.n1code.N1Code.desktop</launchable>
-  <icon type="stock">t3code</icon>
+  <icon type="stock">n1code</icon>
   <provides>
-    <binary>t3code</binary>
+    <binary>n1code</binary>
   </provides>
   <categories>
     <category>Development</category>

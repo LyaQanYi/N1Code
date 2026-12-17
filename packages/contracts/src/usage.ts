@@ -166,6 +166,16 @@ export const UsageAccessRequest = Schema.Struct({
 });
 export type UsageAccessRequest = typeof UsageAccessRequest.Type;
 
+/** Historical usage tracking coverage for a provider driver on a server environment. */
+export const UsageProviderCoverage = Schema.Struct({
+  driver: ProviderDriverKind,
+  displayName: TrimmedNonEmptyString,
+  enabled: Schema.Boolean,
+  /** Usage bucket key when historical tracking is supported. */
+  usageProvider: Schema.optional(UsageProviderKind),
+});
+export type UsageProviderCoverage = typeof UsageProviderCoverage.Type;
+
 export const UsageSummary = Schema.Struct({
   contractVersion: Schema.Number,
   readAt: Schema.String,
@@ -180,6 +190,10 @@ export const UsageSummary = Schema.Struct({
   modelFilter: Schema.optional(UsageModelFilter),
   /** Absent from servers that read every provider without asking. */
   accessRequests: Schema.optional(ForwardCompatibleArray(UsageAccessRequest)),
+  /** Built-in drivers with historical usage readers on this server. Absent on older servers. */
+  supportedProviders: Schema.optional(ForwardCompatibleArray(UsageProviderCoverage)),
+  /** Built-in drivers without historical usage readers on this server. Absent on older servers. */
+  unsupportedProviders: Schema.optional(ForwardCompatibleArray(UsageProviderCoverage)),
 });
 export type UsageSummary = typeof UsageSummary.Type;
 

@@ -3,8 +3,11 @@ import * as NodeChildProcess from "node:child_process";
 
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@n1code/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
 
-import { signalProcessGroup } from "./processGroup.ts";
+import { signalProcessGroup, terminateChildProcessGroup } from "./processGroup.ts";
 
 const errorCode = (run: () => void) => {
   try {
@@ -40,4 +43,38 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("signalProcessG
     signalProcessGroup(pid, "SIGKILL");
     expect(await exited).toBe("SIGKILL");
   });
+
+  it.effect("escalates SIGTERM to SIGKILL under TestClock without advancing virtual time", () =>
+    Effect.gen(function* () {
+      const ready = yield* Deferred.make<void>();
+      const exited = yield* Deferred.make<NodeJS.Signals | null>();
+      let hasExited = false;
+      const child = NodeChildProcess.spawn(
+        process.execPath,
+        [
+          "-e",
+          "process.on('SIGTERM', () => {}); process.stdout.write('ready\\n'); setInterval(() => {}, 10_000);",
+        ],
+        { detached: true, stdio: ["ignore", "pipe", "ignore"] },
+      );
+      child.stdout.once("data", () => {
+        Deferred.doneUnsafe(ready, Effect.void);
+      });
+      child.once("exit", (_code, signal) => {
+        hasExited = true;
+        Deferred.doneUnsafe(exited, Effect.succeed(signal));
+      });
+      const pid = child.pid!;
+      yield* Deferred.await(ready);
+
+      yield* terminateChildProcessGroup({
+        pid,
+        hasExited: () => hasExited,
+        platform: HostProcess.Platform.defaultValue(),
+        gracePeriod: Duration.millis(100),
+      });
+
+      expect(yield* Deferred.await(exited)).toBe("SIGKILL");
+    }),
+  );
 });

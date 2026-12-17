@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous SHA-256 credential digest for discovery cache key.
+import * as NodeCrypto from "node:crypto";
+
 import {
   ProviderDriverKind,
   type ModelCapabilities,
@@ -16,6 +19,7 @@ import {
   enrichProviderSnapshotWithVersionAdvisory,
   type ProviderMaintenanceCapabilities,
 } from "@n1code/provider-core/server/maintenanceResolver";
+import { DeferringFailedCheck } from "@n1code/provider-core/server/managedProvider";
 import * as ProviderLatestVersions from "@n1code/provider-core/server/ProviderLatestVersions";
 import {
   buildSelectOptionDescriptor,
@@ -37,6 +41,7 @@ import { resolveSpawnCommand } from "@n1code/shared/shell";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -59,6 +64,7 @@ import {
   CODEBUDDY_DEFAULT_BINARY,
   CODEBUDDY_DEFAULT_MODEL,
   CODEBUDDY_NPM_PACKAGE_NAME,
+  resolveCodebuddyConfigDir,
   resolveCodebuddyLaunchArgs,
   type CodebuddySettings,
 } from "../settings.ts";
@@ -79,6 +85,8 @@ const CODEBUDDY_DRIVER_KIND = ProviderDriverKind.make("codebuddy");
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
 const ACP_DISCOVERY_TIMEOUT_MS = 20_000;
 const COMMANDS_SETTLE_DELAY_MS = 350;
+const MAX_CACHED_ACP_DISCOVERIES = 32;
+const ACP_DISCOVERY_CACHE_TTL_MS = 30 * 60 * 1_000;
 
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({ optionDescriptors: [] });
 
@@ -369,6 +377,14 @@ function isCodebuddyAuthRequiredCause(cause: Cause.Cause<unknown>): boolean {
   return false;
 }
 
+function hashCodebuddyDiscoveryCredentials(environment: NodeJS.ProcessEnv): string {
+  const apiKey = environment[CODEBUDDY_API_KEY_ENV_VAR]?.trim() ?? "";
+  const authToken = environment[CODEBUDDY_AUTH_TOKEN_ENV_VAR]?.trim() ?? "";
+  return NodeCrypto.createHash("sha256")
+    .update(`${apiKey.length}:${apiKey}\0${authToken.length}:${authToken}`)
+    .digest("hex");
+}
+
 export function resolveCodebuddyAuth(
   environment: NodeJS.ProcessEnv,
   discoveredModelsCount: number,
@@ -414,6 +430,59 @@ const runCodebuddyCli = Effect.fn("CodebuddyProviderStatus.runCli")(function* (
       ...(cwd === undefined ? {} : { cwd }),
     }),
   );
+});
+
+interface CachedCodebuddyAcpDiscovery {
+  readonly models: ReadonlyArray<ServerProviderModel>;
+  readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
+  readonly skills: ReadonlyArray<ServerProviderSkill>;
+  readonly version: string | null;
+  readonly userInfo?: Omit<CodebuddyAcpUserInfo, "accessToken">;
+  readonly cachedAtMs: number;
+}
+
+const codebuddyAcpDiscoveryCache = new Map<string, CachedCodebuddyAcpDiscovery>();
+
+function readCachedCodebuddyAcpDiscovery(
+  key: string,
+  nowMs: number,
+): CachedCodebuddyAcpDiscovery | undefined {
+  const entry = codebuddyAcpDiscoveryCache.get(key);
+  if (entry === undefined) return undefined;
+  if (nowMs - entry.cachedAtMs > ACP_DISCOVERY_CACHE_TTL_MS) {
+    codebuddyAcpDiscoveryCache.delete(key);
+    return undefined;
+  }
+  return entry;
+}
+
+function writeCachedCodebuddyAcpDiscovery(key: string, entry: CachedCodebuddyAcpDiscovery): void {
+  if (codebuddyAcpDiscoveryCache.has(key)) {
+    codebuddyAcpDiscoveryCache.delete(key);
+  } else if (codebuddyAcpDiscoveryCache.size >= MAX_CACHED_ACP_DISCOVERIES) {
+    const oldestKey = codebuddyAcpDiscoveryCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      codebuddyAcpDiscoveryCache.delete(oldestKey);
+    }
+  }
+  codebuddyAcpDiscoveryCache.set(key, entry);
+}
+
+const shouldRunCodebuddyDeepProbe = Effect.fnUntraced(function* (
+  mode: "auto" | "lightweight" | "deep",
+) {
+  if (mode === "deep") return true;
+  if (mode === "lightweight") return false;
+  if (yield* DeferringFailedCheck) return false;
+  // Startup and periodic background refreshes run outside `refreshSnapshot`; keep them passive.
+  let span = yield* Effect.currentParentSpan.pipe(Effect.option);
+  while (Option.isSome(span)) {
+    if (span.value._tag !== "Span") break;
+    if (span.value.name === "ManagedServerProvider.refreshOnInterval") return false;
+    if (span.value.name === "refreshSnapshot") return true;
+    span = span.value.parent;
+  }
+  return false;
 });
 
 const probeCodebuddyViaAcp = Effect.fn("CodebuddyProviderStatus.probeViaAcp")(function* (input: {
@@ -510,6 +579,7 @@ export const checkCodebuddyProviderStatus = Effect.fn("CodebuddyProviderStatus.c
   cwd?: string,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
   onAccessToken?: (token: string | undefined) => Effect.Effect<void>,
+  options?: { readonly mode?: "auto" | "lightweight" | "deep" },
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -520,6 +590,7 @@ export const checkCodebuddyProviderStatus = Effect.fn("CodebuddyProviderStatus.c
   | HttpClient.HttpClient
 > {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const nowMs = yield* Clock.currentTimeMillis;
   const fallbackModels = codebuddyModelsFromSettings(settings.customModels);
 
   if (!settings.enabled) {
@@ -544,6 +615,7 @@ export const checkCodebuddyProviderStatus = Effect.fn("CodebuddyProviderStatus.c
     environment.HOME?.trim() ||
     environment.USERPROFILE?.trim() ||
     (yield* HostProcess.HomeDirectory);
+  const pathService = yield* Path.Path;
   const target = yield* resolveCodebuddyLaunchTarget(settings, probeEnv, homeDirectory);
 
   const versionResult = yield* runCodebuddyCli(target, ["--version"], probeEnv, cwd).pipe(
@@ -654,6 +726,48 @@ export const checkCodebuddyProviderStatus = Effect.fn("CodebuddyProviderStatus.c
   }
 
   const effectiveCwd = cwd ?? (yield* HostProcess.WorkingDirectory);
+  const configDir =
+    resolveCodebuddyConfigDir(probeEnv) ??
+    pathService.join(homeDirectory, target.isWorkbuddyLiteBundle ? ".workbuddy" : ".codebuddy");
+  const credentialDigest = hashCodebuddyDiscoveryCredentials(probeEnv);
+  const cacheKey = `${target.binaryPath}\0${version ?? ""}\0${configDir}\0${effectiveCwd}\0${settings.launchArgs}\0${credentialDigest}`;
+
+  const deepProbe = yield* shouldRunCodebuddyDeepProbe(options?.mode ?? "auto");
+  const cachedDiscovery = readCachedCodebuddyAcpDiscovery(cacheKey, nowMs);
+
+  if (!deepProbe) {
+    const envUsageLimits = yield* probeCodebuddyUsageLimits(probeEnv, {
+      isWorkbuddyLiteBundle: target.isWorkbuddyLiteBundle,
+    });
+    const models = codebuddyModelsFromSettings(
+      settings.customModels,
+      cachedDiscovery?.models ?? [],
+    );
+    const auth = resolveCodebuddyAuth(
+      probeEnv,
+      cachedDiscovery?.models.length ?? 0,
+      cachedDiscovery?.userInfo,
+    );
+    return buildServerProvider({
+      driver: CODEBUDDY_DRIVER_KIND,
+      presentation: CODEBUDDY_PRESENTATION,
+      enabled: true,
+      checkedAt,
+      models,
+      slashCommands: cachedDiscovery?.slashCommands ?? [COMPACT_SLASH_COMMAND],
+      ...(cachedDiscovery?.skills && cachedDiscovery.skills.length > 0
+        ? { skills: cachedDiscovery.skills }
+        : {}),
+      probe: {
+        installed: true,
+        version: version ?? cachedDiscovery?.version ?? null,
+        status: "ready",
+        auth,
+        ...(envUsageLimits !== undefined ? { usageLimits: envUsageLimits } : {}),
+      },
+    });
+  }
+
   const discoveryTimeoutMs = resolveProviderProbeTimeoutMs(
     "codebuddy",
     ACP_DISCOVERY_TIMEOUT_MS,
@@ -681,6 +795,26 @@ export const checkCodebuddyProviderStatus = Effect.fn("CodebuddyProviderStatus.c
     if (onAccessToken !== undefined) {
       yield* onAccessToken(acpAccessToken);
     }
+    const safeUserInfo =
+      discovery.userInfo === undefined
+        ? undefined
+        : {
+            ...(discovery.userInfo.userId !== undefined
+              ? { userId: discovery.userInfo.userId }
+              : {}),
+            ...(discovery.userInfo.label !== undefined ? { label: discovery.userInfo.label } : {}),
+            ...(discovery.userInfo.authType !== undefined
+              ? { authType: discovery.userInfo.authType }
+              : {}),
+          };
+    writeCachedCodebuddyAcpDiscovery(cacheKey, {
+      models: discovery.models,
+      slashCommands: discovery.slashCommands,
+      skills: discovery.skills,
+      version: discovery.version,
+      ...(safeUserInfo !== undefined ? { userInfo: safeUserInfo } : {}),
+      cachedAtMs: nowMs,
+    });
     const usageLimits =
       envUsageLimits ??
       (acpAccessToken !== undefined
@@ -712,6 +846,9 @@ export const checkCodebuddyProviderStatus = Effect.fn("CodebuddyProviderStatus.c
 
   const authRequiredFailure =
     Exit.isFailure(discoveryExit) && isCodebuddyAuthRequiredCause(discoveryExit.cause);
+  if (authRequiredFailure) {
+    codebuddyAcpDiscoveryCache.delete(cacheKey);
+  }
   if (onAccessToken !== undefined && authRequiredFailure) {
     yield* onAccessToken(undefined);
   }
@@ -734,8 +871,15 @@ export const checkCodebuddyProviderStatus = Effect.fn("CodebuddyProviderStatus.c
     presentation: CODEBUDDY_PRESENTATION,
     enabled: true,
     checkedAt,
-    models: fallbackModels,
-    slashCommands: [COMPACT_SLASH_COMMAND],
+    models: authRequiredFailure
+      ? fallbackModels
+      : codebuddyModelsFromSettings(settings.customModels, cachedDiscovery?.models ?? []),
+    slashCommands: authRequiredFailure
+      ? [COMPACT_SLASH_COMMAND]
+      : (cachedDiscovery?.slashCommands ?? [COMPACT_SLASH_COMMAND]),
+    ...(!authRequiredFailure && cachedDiscovery?.skills && cachedDiscovery.skills.length > 0
+      ? { skills: cachedDiscovery.skills }
+      : {}),
     probe: {
       installed: true,
       version,

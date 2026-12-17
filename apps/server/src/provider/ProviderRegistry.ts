@@ -4,7 +4,9 @@ import {
   isProviderWorkspaceSnapshotPending,
   ProviderDriverKind,
   type ProviderInstanceId,
+  type ProviderOrchestrationCapabilities,
   type ProviderRuntimeModeLimit,
+  resolveProviderOrchestrationCapabilities,
   type SecretReference,
   type ServerProvider,
   type ServerProviderUpdateState,
@@ -419,6 +421,10 @@ export const mergeProviderSnapshot = (
       ? { modelsRetained: true }
       : {}),
     ...(workspaceSnapshots === undefined ? {} : { workspaceSnapshots }),
+    ...(nextProvider.orchestrationCapabilities === undefined &&
+    previousProvider.orchestrationCapabilities !== undefined
+      ? { orchestrationCapabilities: previousProvider.orchestrationCapabilities }
+      : {}),
     ...(nextProvider.workspaceRescannedAt === undefined &&
     previousProvider.workspaceRescannedAt !== undefined
       ? { workspaceRescannedAt: previousProvider.workspaceRescannedAt }
@@ -465,13 +471,45 @@ const snapshotInstanceKey = (provider: ServerProvider): ProviderInstanceId => {
   return provider.instanceId;
 };
 
+const readInstanceOrchestrationCapabilities = (
+  instance: ProviderInstance,
+): Effect.Effect<ProviderOrchestrationCapabilities | undefined> => {
+  if (typeof instance.orchestrationAdapter?.getCapabilities !== "function") {
+    return Effect.undefined;
+  }
+  return instance.orchestrationAdapter.getCapabilities().pipe(
+    Effect.map((capabilities) => resolveProviderOrchestrationCapabilities(capabilities)),
+    Effect.orElseSucceed(() => undefined),
+  );
+};
+
+const stampOrchestrationCapabilities = (
+  instance: ProviderInstance,
+  snapshot: ServerProvider,
+): Effect.Effect<ServerProvider> =>
+  snapshot.orchestrationCapabilities !== undefined
+    ? Effect.succeed(snapshot)
+    : readInstanceOrchestrationCapabilities(instance).pipe(
+        Effect.map((orchestrationCapabilities) =>
+          orchestrationCapabilities === undefined
+            ? snapshot
+            : { ...snapshot, orchestrationCapabilities },
+        ),
+      );
+
 // Rebuilt instances have new PubSubs; capture their fresh closures instead of a closed source.
 const buildSnapshotSource = (instance: ProviderInstance): ProviderSnapshotSource => ({
   instanceId: instance.instanceId,
   driverKind: instance.driverKind,
-  getSnapshot: instance.snapshot.getSnapshot,
-  refresh: instance.snapshot.refresh,
-  streamChanges: instance.snapshot.streamChanges,
+  getSnapshot: instance.snapshot.getSnapshot.pipe(
+    Effect.flatMap((snapshot) => stampOrchestrationCapabilities(instance, snapshot)),
+  ),
+  refresh: instance.snapshot.refresh.pipe(
+    Effect.flatMap((snapshot) => stampOrchestrationCapabilities(instance, snapshot)),
+  ),
+  streamChanges: instance.snapshot.streamChanges.pipe(
+    Stream.mapEffect((snapshot) => stampOrchestrationCapabilities(instance, snapshot)),
+  ),
 });
 
 export const layer = Layer.effect(

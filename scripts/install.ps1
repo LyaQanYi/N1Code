@@ -141,7 +141,7 @@ $rawArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else
 $arch = switch ($rawArch) {
   "AMD64" { "x64" }
   "ARM64" { "arm64" }
-  default { Fail "unsupported architecture $rawArch" }
+  default { Fail "unsupported architecture $rawArch (supported: AMD64, ARM64); install via npm with 'npm install -g @n1-code/cli'" }
 }
 
 $channel = if ($env:T3CODE_CHANNEL) { $env:T3CODE_CHANNEL } else { "stable" }
@@ -184,9 +184,9 @@ $marker = Join-Path $targetDir ".install-complete"
 
 function Resolve-RuntimeBin([string] $dir) {
   $n1Exe = Join-Path $dir "n1.exe"
-  if (Test-Path -LiteralPath $n1Exe) { return $n1Exe }
+  if (Test-Path -LiteralPath $n1Exe -PathType Leaf) { return $n1Exe }
   $t3Exe = Join-Path $dir "t3.exe"
-  if (Test-Path -LiteralPath $t3Exe) { return $t3Exe }
+  if (Test-Path -LiteralPath $t3Exe -PathType Leaf) { return $t3Exe }
   return $n1Exe
 }
 
@@ -208,19 +208,32 @@ function Verify-RuntimeIdentity([string] $binPath, [string] $label) {
   }
 }
 
-if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
+function Test-CachedRuntime {
+  if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) { return $false }
+  $markerRaw = Get-Content -LiteralPath $marker -Raw -ErrorAction SilentlyContinue
+  if (-not $markerRaw -or $markerRaw.Trim() -ne $version) { return $false }
   $existingBin = Resolve-RuntimeBin $targetDir
-  if (Test-Path -LiteralPath $existingBin) {
-    Verify-RuntimeIdentity $existingBin "the existing executable at $existingBin"
+  if (-not (Test-Path -LiteralPath $existingBin -PathType Leaf)) { return $false }
+  $global:LASTEXITCODE = 0
+  try {
+    $observed = (& $existingBin --version 2>$null | Out-String).Trim()
+  } catch {
+    return $false
   }
+  return ($LASTEXITCODE -eq 0) -and ($observed -eq "n1 v$version")
+}
+
+if (Test-CachedRuntime) {
   Step "Version $version is already downloaded."
 } else {
   New-Item -ItemType Directory -Force -Path $versionsDir | Out-Null
   $staging = Join-Path $versionsDir (".staging-" + [System.IO.Path]::GetRandomFileName())
+  $backup = $null
   New-Item -ItemType Directory -Path $staging | Out-Null
   try {
     if ($interactive) { [Console]::Error.Write("`r$esc[2K") }
-    [Console]::Error.WriteLine("  ${muted}Installing$reset N1 Code $bold$version$reset`n")
+    $actionLabel = if (Test-Path -LiteralPath $targetDir) { "Repairing" } else { "Installing" }
+    [Console]::Error.WriteLine("  ${muted}$actionLabel$reset N1 Code $bold$version$reset`n")
     Step "Downloading..."
     try {
       Fetch "$baseUrl/v$version/SHA256SUMS" (Join-Path $staging "SHA256SUMS")
@@ -231,13 +244,14 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
       }
       throw
     }
+    $expected = (Get-Content -LiteralPath (Join-Path $staging "SHA256SUMS") | Where-Object { $_ -match "^\s*[0-9a-fA-F]{64}\s+\*?$([regex]::Escape($archive))$" } | Select-Object -First 1)
+    if (-not $expected) {
+      Fail "n1 $version has no release archive for win32-$arch; install via npm with 'npm install -g @n1-code/cli@$version'"
+    }
+    $expected = ($expected.Trim() -split "\s+")[0].ToLowerInvariant()
     Fetch "$baseUrl/v$version/$archive" (Join-Path $staging $archive) -progress
 
     Step "Verifying the download..."
-
-    $expected = (Get-Content (Join-Path $staging "SHA256SUMS") | Where-Object { $_ -match "\s\*?$([regex]::Escape($archive))$" } | Select-Object -First 1)
-    if (-not $expected) { Fail "$archive is not listed in SHA256SUMS" }
-    $expected = ($expected -split "\s+")[0].ToLowerInvariant()
     $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $staging $archive)).Hash.ToLowerInvariant()
     if ($actual -ne $expected) { Fail "checksum mismatch for $archive" }
 
@@ -248,18 +262,28 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
       $global:ProgressPreference = "SilentlyContinue"
       Expand-Archive -Path (Join-Path $staging $archive) -DestinationPath $staging -Force
     } finally { $global:ProgressPreference = $savedProgress }
-    Get-ChildItem (Join-Path $staging $stem) | Move-Item -Destination $staging
+    Get-ChildItem -Force (Join-Path $staging $stem) | Move-Item -Destination $staging
     Remove-Item (Join-Path $staging $stem), (Join-Path $staging $archive), (Join-Path $staging "SHA256SUMS") -Recurse -Force
 
     $stagedBin = Resolve-RuntimeBin $staging
-    if (-not (Test-Path -LiteralPath $stagedBin)) { Fail "the downloaded archive does not contain an n1 executable" }
+    if (-not (Test-Path -LiteralPath $stagedBin -PathType Leaf)) { Fail "the downloaded archive does not contain an n1 executable" }
     Verify-RuntimeIdentity $stagedBin "the downloaded executable"
     Set-Content -Path (Join-Path $staging ".install-complete") -Value $version -NoNewline
 
-    if (Test-Path $targetDir) { Remove-Item $targetDir -Recurse -Force }
-    Move-Item $staging $targetDir
+    if (Test-Path -LiteralPath $targetDir) {
+      $backup = "$staging.backup"
+      Move-Item -LiteralPath $targetDir -Destination $backup
+    }
+    Move-Item -LiteralPath $staging -Destination $targetDir
+    if ($backup -and (Test-Path -LiteralPath $backup)) {
+      Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
+      $backup = $null
+    }
   } catch {
-    if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
+    if ($backup -and (Test-Path -LiteralPath $backup) -and -not (Test-Path -LiteralPath $targetDir)) {
+      Move-Item -LiteralPath $backup -Destination $targetDir -ErrorAction SilentlyContinue
+    }
+    if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
     throw
   }
 }

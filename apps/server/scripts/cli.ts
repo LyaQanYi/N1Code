@@ -103,13 +103,22 @@ const buildCmd = Command.make(
     }),
 ).pipe(Command.withDescription("Build the server package (tsdown + bundle web client)."));
 
+const resolveLinuxArm64NodeVersion = (required: string): string => {
+  const minMajorMatch = /^>=(\d+)\b/.exec(required.trim());
+  if (!minMajorMatch) return required;
+  const runningMajor = Number(process.versions.node.split(".")[0]);
+  return Number.isFinite(runningMajor) && runningMajor >= Number(minMajorMatch[1])
+    ? process.versions.node
+    : required;
+};
+
 const buildExeCmd = Command.make(
   "build-exe",
   {
     verbose: Flag.Boolean("verbose").pipe(Flag.withDefault(false)),
     target: Flag.String("target").pipe(
       Flag.withDescription(
-        "Cross-build for <platform>-<arch> in nodejs.org naming (for example darwin-x64); defaults to the host.",
+        "Cross-build for <platform>-<arch> in nodejs.org naming (for example win-x64); defaults to the host.",
       ),
       Flag.optional,
     ),
@@ -123,13 +132,12 @@ const buildExeCmd = Command.make(
 
       yield* Effect.log("[cli] Building single-executable...");
       const target = Option.getOrUndefined(config.target);
+      const hostPlatform = yield* HostProcess.Platform;
       // TEMPORARY one-time Node fix. Remove when fixed: https://github.com/nodejs/node/issues/67048
       const linuxArm64 =
-        !target &&
-        (yield* HostProcess.Platform) === "linux" &&
-        (yield* HostProcess.Architecture) === "arm64";
+        !target && hostPlatform === "linux" && (yield* HostProcess.Architecture) === "arm64";
       const spawnCommand = yield* resolveSpawnCommand("vp", ["pack"]);
-      const cliAssetDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-asset-" });
+      const cliAssetDir = yield* fs.makeTempDirectoryScoped({ prefix: "n1-cli-asset-" });
       const pack = (packMode: "bundle" | "bootstrap" | "1") =>
         runCommand(
           ChildProcess.make(spawnCommand.command, spawnCommand.args, {
@@ -166,18 +174,33 @@ const buildExeCmd = Command.make(
           bytes: Number(bootstrapBytes),
         });
       }
+
+      const ext = (target ? target.startsWith("win-") : hostPlatform === "win32") ? ".exe" : "";
+      const canonicalName = target ? `n1-${target}${ext}` : `n1${ext}`;
+      const canonicalPath = path.join(serverDir, "dist-exe", canonicalName);
+
       // TEMPORARY one-time Node fix. Remove when fixed: https://github.com/nodejs/node/issues/67048
       if (linuxArm64) {
         yield* injectLinuxArm64Sea({
           bundlePath: bootstrapPath,
           cliAssetDir,
-          outputPath: path.join(serverDir, "dist-exe/t3"),
-          nodeVersion: rootPackageJson.engines.node,
+          outputPath: canonicalPath,
+          nodeVersion: resolveLinuxArm64NodeVersion(rootPackageJson.engines.node),
           verbose: config.verbose,
         });
+      } else {
+        // apps/server/vite.config.ts still emits dist-exe/t3* for upstream compatibility; mirror to n1*.
+        const legacyName = target ? `t3-${target}${ext}` : `t3${ext}`;
+        const legacyPath = path.join(serverDir, "dist-exe", legacyName);
+        if (!(yield* fs.exists(canonicalPath)) && (yield* fs.exists(legacyPath))) {
+          yield* fs.copyFile(legacyPath, canonicalPath);
+          if (ext === "") {
+            yield* fs.chmod(canonicalPath, 0o755);
+          }
+        }
       }
       yield* Effect.log(
-        "[cli] Built dist-exe/t3 (expects client/, resource-monitor/, and the runtime-external node_modules beside it; scripts/build-cli-archive.ts assembles that tree)",
+        `[cli] Built dist-exe/${canonicalName} (expects client/, resource-monitor/, and the runtime-external node_modules beside it; scripts/build-cli-archive.ts assembles that tree)`,
       );
     }),
 ).pipe(
@@ -204,7 +227,7 @@ const publishCmd = Command.make(
       const path = yield* Path.Path;
       const fs = yield* FileSystem.FileSystem;
       const packagesDir = path.resolve(config.packagesDir);
-      const launcherTarball = path.join(packagesDir, "t3.tgz");
+      const launcherTarball = path.join(packagesDir, "n1.tgz");
       if (!(yield* fs.exists(launcherTarball))) {
         return yield* new ServerCliBuildAssetMissingError({ assetPath: launcherTarball });
       }
@@ -213,7 +236,7 @@ const publishCmd = Command.make(
       if (config.provenance) args.push("--provenance");
       if (config.dryRun) args.push("--dry-run");
       const spawnCommand = yield* resolveSpawnCommand("npm", [...args, launcherTarball]);
-      yield* Effect.log(`[cli] npm ${args.join(" ")} t3.tgz`);
+      yield* Effect.log(`[cli] npm ${args.join(" ")} n1.tgz`);
       yield* runCommand(
         ChildProcess.make(spawnCommand.command, spawnCommand.args, {
           cwd: packagesDir,
@@ -223,10 +246,10 @@ const publishCmd = Command.make(
         }),
       );
     }),
-).pipe(Command.withDescription("Publish the t3 launcher to npm."));
+).pipe(Command.withDescription("Publish the @n1-code/cli npm launcher tarball (n1.tgz) to npm."));
 
 const cli = Command.make("cli").pipe(
-  Command.withDescription("T3 server build & publish CLI."),
+  Command.withDescription("N1 Code server build & publish CLI."),
   Command.withSubcommands([buildCmd, buildExeCmd, publishCmd]),
 );
 

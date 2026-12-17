@@ -18,11 +18,25 @@ pnpm build:desktop
 
 ## Update the `n1` CLI / server
 
-| Installation method | How to update                                                                                   |
-| ------------------- | ----------------------------------------------------------------------------------------------- |
-| Global npm package  | Run `npm i -g @n1-code/cli@latest` (then `n1 service restart` if running a background service). |
-| `npx` runner        | Stop the running server and relaunch with `npx @n1-code/cli@latest` (never `npx n1`).           |
-| Source checkout     | `git pull && pnpm install && pnpm build:desktop` and restart `node apps/server/dist/bin.mjs`.   |
+| Installation method         | How to update                                                                                                                                           |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Standalone installer (`n1`) | Run `n1 update` (downloads the latest stable archive from GitHub Releases, verifies `SHA256SUMS`, updates launchers, and restarts any running service). |
+| Global npm package          | Run `npm i -g @n1-code/cli@latest`, then run `n1 service status` and `n1 service restart` if a background service is running.                           |
+| `npx` runner                | Stop the running server and relaunch with `npx @n1-code/cli@latest` (never `npx n1`).                                                                   |
+| Source checkout             | `git pull && pnpm install && pnpm build:desktop` and restart `node apps/server/dist/bin.mjs`.                                                           |
+
+To pin a specific release version with the standalone installer, re-run the installer with `T3CODE_VERSION=<version>`. If an existing cached runtime in `~/.n1/runtime/versions/<version>` is incomplete or damaged, re-running the installer repairs it automatically without touching other installed versions.
+
+### Switching a background service to a new version
+
+When you upgrade the `n1` CLI while a background service is running, check which version the service is currently executing and switch it over:
+
+```bash
+n1 service status
+n1 service restart
+```
+
+`n1 service status` shows both the installed CLI version and the running service's active version (plus any pending restart). Run `n1 service restart` to switch the background service to the newer CLI version.
 
 Keep your desktop app and any remote N1 Code servers on matching versions so they share a compatible orchestration protocol.
 

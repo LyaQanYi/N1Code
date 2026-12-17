@@ -1,7 +1,6 @@
-import { signalProcessGroup } from "@n1code/provider-core/server/processGroup";
+import { terminateChildProcessGroup } from "@n1code/provider-core/server/processGroup";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import { resolveSpawnCommand } from "@n1code/shared/shell";
-import { windowsSystem32Path } from "@n1code/shared/windowsSystem";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -738,8 +737,6 @@ export interface ZcodeAppServerClient {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 1_500;
-const TERMINATION_GRACE = Duration.seconds(1);
-const TERMINATION_POLL_INTERVAL = Duration.millis(20);
 const ERROR_DETAIL_MAX_CHARS = 300;
 
 const DEFAULT_RUNTIME_PREFERENCES: ZcodeRecord = {
@@ -819,26 +816,6 @@ const logDroppedZcodeRecords = (droppedLengths: ReadonlyArray<number>) =>
     { discard: true },
   );
 
-/**
- * `hasExited` is checked before each signal so recycled OS pids never receive SIGKILL.
- */
-const terminateZcodeProcess = Effect.fn("ZcodeAppServer.terminateProcess")(function* (
-  kill: (signal: NodeJS.Signals) => boolean,
-  hasExited: () => boolean,
-  groupGone: () => boolean,
-) {
-  if (hasExited()) return;
-  if (!kill("SIGTERM")) return;
-  yield* Effect.sleep(TERMINATION_POLL_INTERVAL).pipe(
-    Effect.repeat({ until: groupGone }),
-    Effect.timeoutOption(TERMINATION_GRACE),
-    // Process teardown polls wall-clock time so TestClock tests never stall.
-    Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
-  );
-  if (hasExited()) return;
-  kill("SIGKILL");
-});
-
 export const makeZcodeAppServerClient = Effect.fn("ZcodeAppServer.makeClient")(function* (
   options: ZcodeAppServerSpawnOptions,
 ): Effect.fn.Return<
@@ -903,56 +880,12 @@ export const makeZcodeAppServerClient = Effect.fn("ZcodeAppServer.makeClient")(f
   let diagnosingStdoutClose = false;
   let activeHandlers: ZcodeAppServerHandlers = options.handlers ?? {};
 
-  const killProcessGroup = (signal: NodeJS.Signals): boolean => {
-    try {
-      if (platform === "win32") {
-        process.kill(Number(child.pid), signal);
-      } else {
-        signalProcessGroup(Number(child.pid), signal);
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
-  const hasExited = (): boolean => {
-    if (childExited) return true;
-    try {
-      if (platform === "win32") process.kill(Number(child.pid), 0);
-      else signalProcessGroup(Number(child.pid), 0);
-      return false;
-    } catch {
-      return true;
-    }
-  };
-
-  const processGroupGone = (): boolean => {
-    try {
-      signalProcessGroup(Number(child.pid), 0);
-      return false;
-    } catch (cause) {
-      return (cause as NodeJS.ErrnoException | undefined)?.code === "ESRCH";
-    }
-  };
-
-  const terminateWindowsTree = Effect.gen(function* () {
-    if (hasExited()) return;
-    const taskkill = yield* spawner.spawn(
-      ChildProcess.make(windowsSystem32Path(yield* HostProcess.Environment, "taskkill.exe"), [
-        "/PID",
-        String(child.pid),
-        "/T",
-        "/F",
-      ]),
-    );
-    yield* taskkill.exitCode;
-  }).pipe(Effect.scoped, Effect.ignore);
-
-  const terminateProcess =
-    platform === "win32"
-      ? terminateWindowsTree
-      : terminateZcodeProcess(killProcessGroup, hasExited, processGroupGone);
+  const terminateProcess = terminateChildProcessGroup({
+    pid: Number(child.pid),
+    hasExited: () => childExited,
+    platform,
+    spawner,
+  });
 
   const pendingRequests = new Map<string, PendingRequest>();
   const sessionQueues = new Map<

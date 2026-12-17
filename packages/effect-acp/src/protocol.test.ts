@@ -761,4 +761,33 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       );
     }),
   );
+
+  it.effect(
+    "fails with an AcpTransportError framing error when an incoming line without newline exceeds maxIncomingLineBytes",
+    () =>
+      Effect.gen(function* () {
+        const { stdio, input, output } = yield* makeInMemoryStdio();
+        const termination = yield* Deferred.make<AcpError.AcpError>();
+        const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
+          stdio,
+          maxIncomingLineBytes: 128,
+          serverRequestMethods: new Set(),
+          onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
+        });
+        const pending = yield* transport
+          .request("x/test", { hello: "world" })
+          .pipe(Effect.flip, Effect.orDie, Effect.forkScoped);
+        yield* Queue.take(output);
+
+        // Stream chunks without any newline until the line exceeds 128 bytes.
+        yield* Queue.offer(input, encoder.encode(`{"jsonrpc":"2.0","data":"${"a".repeat(64)}`));
+        yield* Queue.offer(input, encoder.encode(`${"b".repeat(96)}`));
+
+        const error = yield* Deferred.await(termination);
+        assert.instanceOf(error, AcpError.AcpTransportError);
+        assert.equal(error.operation, "read-input-stream");
+        assert.include(error.detail ?? "", "exceeded 128 bytes");
+        assert.strictEqual(yield* Fiber.join(pending), error);
+      }),
+  );
 });

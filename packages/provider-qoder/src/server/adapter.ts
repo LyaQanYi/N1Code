@@ -39,14 +39,20 @@ import {
   makeProviderRetryTurnItem,
 } from "@n1code/provider-core/server/failure";
 import * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
-import { mergeProviderInstanceEnvironment } from "@n1code/provider-core/server/instanceEnvironment";
+import {
+  AGENT_THREAD_ENV,
+  mergeProviderInstanceEnvironment,
+} from "@n1code/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@n1code/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
 import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
 import * as ProviderAdapter from "@n1code/provider-core/server/ProviderAdapter";
 import type * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@n1code/provider-core/server/ProviderHost";
-import { buildRuntimeInstructions } from "@n1code/provider-core/server/runtimeInstructions";
+import {
+  buildRuntimeInstructions,
+  formatAppContextNotes,
+} from "@n1code/provider-core/server/runtimeInstructions";
 import { turnScopedSelectionTransition } from "@n1code/provider-core/server/selectionTransition";
 import { subagentThreadTitle } from "@n1code/provider-core/server/subagentProjection";
 import * as HostProcess from "@n1code/shared/HostProcess";
@@ -369,19 +375,19 @@ function nonNegativeInt(value: unknown): number | undefined {
     : undefined;
 }
 
-function buildMcpConfigPayload(
-  mcpSession: McpProviderSession.McpProviderSessionConfig,
-): QoderRecord {
-  const mcpServers: Record<string, QoderRecord> = {
-    "t3-code": {
-      type: "http",
-      url: mcpSession.endpoint,
-      headers: {
-        Authorization: mcpSession.authorizationHeader,
-      },
-    },
-  };
+const RESERVED_BUILTIN_MCP_NAME = "t3-code";
+
+function buildMcpConfigPayload(mcpSession: McpProviderSession.McpProviderSessionConfig): {
+  readonly payload: QoderRecord;
+  readonly skippedReservedCount: number;
+} {
+  const mcpServers: Record<string, QoderRecord> = {};
+  let skippedReservedCount = 0;
   for (const server of mcpSession.tools?.servers ?? []) {
+    if (server.name.trim() === RESERVED_BUILTIN_MCP_NAME) {
+      skippedReservedCount += 1;
+      continue;
+    }
     if (server.transport.type === "stdio") {
       const env = mcpServerVariableRecord(server.transport.env);
       mcpServers[server.name] = {
@@ -399,7 +405,15 @@ function buildMcpConfigPayload(
       };
     }
   }
-  return { mcpServers };
+  // Write the built-in orchestration MCP server last so user configs can never override it.
+  mcpServers[RESERVED_BUILTIN_MCP_NAME] = {
+    type: "http",
+    url: mcpSession.endpoint,
+    headers: {
+      Authorization: mcpSession.authorizationHeader,
+    },
+  };
+  return { payload: { mcpServers }, skippedReservedCount };
 }
 
 function parseUsageAccumulator(
@@ -414,23 +428,6 @@ function parseUsageAccumulator(
       nonNegativeInt(usage?.["cache_read_input_tokens"]) ?? previous?.cacheReadTokens ?? 0,
     outputTokens: nonNegativeInt(usage?.["output_tokens"]) ?? previous?.outputTokens ?? 0,
   };
-}
-
-function formatAppContextNotes(
-  appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"],
-  seenFingerprints: Map<string, string>,
-): string {
-  if (!appContext || appContext.length === 0) return "";
-  const fresh: Array<string> = [];
-  for (const entry of appContext) {
-    const fingerprint = `${entry.updatedAt ?? ""}:${entry.text}`;
-    if (seenFingerprints.get(entry.key) === fingerprint) continue;
-    seenFingerprints.set(entry.key, fingerprint);
-    if (entry.text.trim().length > 0) {
-      fresh.push(entry.text.trim());
-    }
-  }
-  return fresh.join("\n\n");
 }
 
 function resolveModelSlug(selection: ModelSelection): string {
@@ -488,7 +485,7 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
       const mcpSession = yield* mcpSessions.read(input.threadId);
       const daemonEnv: NodeJS.ProcessEnv = {
         ...McpProviderSession.withAgentDeviceEnvironment(options.environment, mcpSession),
-        T3CODE_THREAD_ID: input.threadId,
+        [AGENT_THREAD_ENV]: input.threadId,
       };
       const binaryPath = expandHomePath(resolveQoderBinaryPath(options.settings), homeDirectory);
       const rawConfigDir = resolveQoderConfigDir(options.settings, daemonEnv);
@@ -510,8 +507,16 @@ export const makeQoderAdapterV2 = Effect.fn("makeQoderAdapterV2")(function* (
           ),
         );
         const configFile = pathService.join(tempDir, "mcp-config.json");
+        const { payload: mcpConfigPayload, skippedReservedCount } =
+          buildMcpConfigPayload(mcpSession);
+        if (skippedReservedCount > 0) {
+          yield* Effect.logWarning(
+            "Ignoring user MCP server configured with reserved built-in name.",
+            { serverName: RESERVED_BUILTIN_MCP_NAME, skippedCount: skippedReservedCount },
+          );
+        }
         yield* fileSystem
-          .writeFileString(configFile, encodeQoderJsonLine(buildMcpConfigPayload(mcpSession)), {
+          .writeFileString(configFile, encodeQoderJsonLine(mcpConfigPayload), {
             mode: 0o600,
           })
           .pipe(

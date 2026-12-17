@@ -132,6 +132,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     launcher?: { readonly close: () => void };
     /** Task Scheduler's own copy of the task. */
     task?: { xml: string; enabled: boolean };
+    versionOutput?: string;
   } = {
     failCommand: undefined,
     linger: "yes",
@@ -237,7 +238,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                 ],
               })
             : input.args[0] === "--version"
-              ? `n1 v${/versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1] ?? "1.2.3"}\n`
+              ? (control.versionOutput ??
+                `n1 v${/versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1] ?? "1.2.3"}\n`)
               : input.command === SCHTASKS && input.args.includes("/XML")
                 ? control.task?.enabled === false
                   ? disabledServiceTask(control.task.xml)
@@ -673,7 +675,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
           protocol: SERVICE_LAUNCHER_PROTOCOL,
           activeVersion: "1.2.4",
         });
-        expect(yield* fs.readFileString(plan.unitPath)).toContain("versions/1.2.4/t3");
+        expect(yield* fs.readFileString(plan.unitPath)).toContain("versions/1.2.4/n1");
         expect(
           commands.filter(
             (command) =>
@@ -683,6 +685,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         const status = yield* newer.status;
         expect(status.current).toBe(false);
         expect(status.problems).toContain("restart-pending");
+        expect(status.pendingVersion).toBe("1.2.4");
 
         commands.length = 0;
         expect(yield* newer.restart).toBe("restarted");
@@ -695,7 +698,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
           protocol: SERVICE_LAUNCHER_PROTOCOL,
           activeVersion: "1.2.5",
         });
-        expect(yield* fs.readFileString(plan.unitPath)).toContain("versions/1.2.5/t3");
+        expect(yield* fs.readFileString(plan.unitPath)).toContain("versions/1.2.5/n1");
         expect((yield* latest.status).current).toBe(true);
         expect(
           yield* fs.exists(path.join(path.dirname(statePath), SERVICE_RESTART_PENDING_FILE)),
@@ -1231,5 +1234,76 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       yield* service.install();
       expect((yield* service.status).current).toBe(true);
     }),
+  );
+
+  it.effect("rejects installing a pinned runtime whose --version identifies as t3", () =>
+    Effect.gen(function* () {
+      const { service, control, fs } = yield* makeHarness("linux");
+      control.versionOutput = "t3 v1.2.3\n";
+      const error = yield* service.install().pipe(Effect.flip);
+
+      expect(error).toMatchObject({
+        _tag: "BootServiceCommandError",
+        step: "verifying the pinned n1 runtime",
+      });
+      const status = yield* service.status;
+      expect(status.installed).toBe(false);
+      expect(yield* fs.exists(status.unitPath)).toBe(false);
+    }),
+  );
+
+  it.effect(
+    "surfaces 0.1.0 -> 0.1.1 mismatch in status and switches activeVersion on restart",
+    () =>
+      Effect.gen(function* () {
+        const { fs, statePath, makeService, control } = yield* makeHarness("linux");
+        const initial = yield* makeService(undefined, "0.1.0");
+        const initialPlan = yield* initial.install();
+        expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "0.1.0",
+        });
+
+        // Upgraded CLI (e.g. npm i -g @n1-code/cli@0.1.1) inspects status before restart.
+        const upgraded = yield* makeService(undefined, "0.1.1");
+        const beforeRestart = yield* upgraded.status;
+        expect(beforeRestart).toMatchObject({
+          supported: true,
+          installed: true,
+          current: false,
+          cliVersion: "0.1.1",
+          activeVersion: "0.1.0",
+          installedVersion: "0.1.0",
+        });
+
+        // If identity verification fails during restart promotion, 0.1.0 stays intact.
+        control.versionOutput = "t3 v0.1.1\n";
+        const rejected = yield* upgraded.restart.pipe(Effect.flip);
+        expect(rejected).toMatchObject({
+          _tag: "BootServiceCommandError",
+          step: "verifying the pinned n1 runtime",
+        });
+        expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "0.1.0",
+        });
+
+        // Valid n1 v0.1.1 identity promotes activeVersion, rewrites the unit, and restarts cleanly.
+        delete control.versionOutput;
+        expect(yield* upgraded.restart).toBe("restarted");
+        expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "0.1.1",
+        });
+        expect(yield* fs.readFileString(initialPlan.unitPath)).toContain("versions/0.1.1/n1");
+        expect(yield* upgraded.status).toMatchObject({
+          supported: true,
+          installed: true,
+          current: true,
+          cliVersion: "0.1.1",
+          activeVersion: "0.1.1",
+          installedVersion: "0.1.1",
+        });
+      }),
   );
 });

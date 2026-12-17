@@ -11,8 +11,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import { resolveSpawnCommand } from "@n1code/shared/shell";
-import { windowsSystem32Path } from "@n1code/shared/windowsSystem";
-import { signalProcessGroup } from "@n1code/provider-core/server/processGroup";
+import { terminateChildProcessGroup } from "@n1code/provider-core/server/processGroup";
 
 import type { QoderAuthPayload } from "../settings.ts";
 import {
@@ -183,8 +182,6 @@ export interface QoderSingleSessionHandle {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 1_500;
-const TERMINATION_GRACE = Duration.seconds(1);
-const TERMINATION_POLL_INTERVAL = Duration.millis(20);
 const ERROR_DETAIL_MAX_CHARS = 300;
 
 interface ControlResponseOutcome {
@@ -224,26 +221,6 @@ const logDroppedQoderRecords = (droppedLengths: ReadonlyArray<number>) =>
     { discard: true },
   );
 
-/**
- * `hasExited` is checked before each signal so recycled OS pids never receive SIGKILL.
- */
-const terminateQoderProcess = Effect.fn("QoderDaemon.terminateProcess")(function* (
-  kill: (signal: NodeJS.Signals) => boolean,
-  hasExited: () => boolean,
-  groupGone: () => boolean,
-) {
-  if (hasExited()) return;
-  if (!kill("SIGTERM")) return;
-  yield* Effect.sleep(TERMINATION_POLL_INTERVAL).pipe(
-    Effect.repeat({ until: groupGone }),
-    Effect.timeoutOption(TERMINATION_GRACE),
-    // Process teardown polls wall-clock time so TestClock tests never stall.
-    Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
-  );
-  if (hasExited()) return;
-  kill("SIGKILL");
-});
-
 export const makeQoderDaemonClient = Effect.fn("QoderDaemon.makeClient")(function* (
   options: QoderDaemonSpawnOptions,
 ): Effect.fn.Return<
@@ -280,56 +257,12 @@ export const makeQoderDaemonClient = Effect.fn("QoderDaemon.makeClient")(functio
   let childExited = false;
   let diagnosingStdoutClose = false;
 
-  const killProcessGroup = (signal: NodeJS.Signals): boolean => {
-    try {
-      if (platform === "win32") {
-        process.kill(Number(child.pid), signal);
-      } else {
-        signalProcessGroup(Number(child.pid), signal);
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
-  const hasExited = (): boolean => {
-    if (childExited) return true;
-    try {
-      if (platform === "win32") process.kill(Number(child.pid), 0);
-      else signalProcessGroup(Number(child.pid), 0);
-      return false;
-    } catch {
-      return true;
-    }
-  };
-
-  const processGroupGone = (): boolean => {
-    try {
-      signalProcessGroup(Number(child.pid), 0);
-      return false;
-    } catch (cause) {
-      return (cause as NodeJS.ErrnoException | undefined)?.code === "ESRCH";
-    }
-  };
-
-  const terminateWindowsTree = Effect.gen(function* () {
-    if (hasExited()) return;
-    const taskkill = yield* spawner.spawn(
-      ChildProcess.make(windowsSystem32Path(yield* HostProcess.Environment, "taskkill.exe"), [
-        "/PID",
-        String(child.pid),
-        "/T",
-        "/F",
-      ]),
-    );
-    yield* taskkill.exitCode;
-  }).pipe(Effect.scoped, Effect.ignore);
-
-  const terminateProcess =
-    platform === "win32"
-      ? terminateWindowsTree
-      : terminateQoderProcess(killProcessGroup, hasExited, processGroupGone);
+  const terminateProcess = terminateChildProcessGroup({
+    pid: Number(child.pid),
+    hasExited: () => childExited,
+    platform,
+    spawner,
+  });
 
   // Register teardown immediately after spawn so interrupted initialization never leaks a daemon.
   yield* Scope.addFinalizer(scope, terminateProcess.pipe(Effect.ignore, Effect.uninterruptible));

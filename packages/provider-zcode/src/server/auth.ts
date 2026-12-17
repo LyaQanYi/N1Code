@@ -4,7 +4,7 @@ import {
   type ProviderInstanceId,
 } from "@n1code/contracts";
 import * as ProviderAuthFlow from "@n1code/provider-core/server/providerAuthFlow";
-import { signalProcessGroup } from "@n1code/provider-core/server/processGroup";
+import { terminateChildProcessGroup } from "@n1code/provider-core/server/processGroup";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import { resolveSpawnCommand } from "@n1code/shared/shell";
 import * as Clock from "effect/Clock";
@@ -166,45 +166,6 @@ export interface ZcodeAuthOptions {
   readonly runLogout?: Effect.Effect<void, ProviderSetupError>;
 }
 
-const terminateLoginChild = Effect.fn("ZcodeAuth.terminateLoginChild")(function* (
-  pid: number,
-  platform: NodeJS.Platform,
-  hasExited: () => boolean,
-) {
-  if (hasExited()) return;
-  const send = (signal: NodeJS.Signals): boolean => {
-    try {
-      if (platform === "win32") {
-        process.kill(pid, signal);
-      } else {
-        signalProcessGroup(pid, signal);
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  const isGone = (): boolean => {
-    if (hasExited()) return true;
-    try {
-      if (platform === "win32") process.kill(pid, 0);
-      else signalProcessGroup(pid, 0);
-      return false;
-    } catch {
-      return true;
-    }
-  };
-  if (!send("SIGTERM")) return;
-  yield* Effect.sleep(TERMINATION_POLL_INTERVAL).pipe(
-    Effect.repeat({ until: isGone }),
-    Effect.timeoutOption(TERMINATION_GRACE),
-    Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
-  );
-  if (!isGone()) {
-    send("SIGKILL");
-  }
-});
-
 /**
  * Runs `zcode login <bigmodel|zai> --no-browser --json`, streaming the OAuth URL from stderr
  * immediately so N1 Code can render its native browser sign-in control.
@@ -260,10 +221,14 @@ export const runZcodeBrowserLogin = Effect.fn("ZcodeAuth.runBrowserLogin")(funct
 
   let exited = false;
   yield* Effect.addFinalizer(() =>
-    terminateLoginChild(Number(child.pid), platform, () => exited).pipe(
-      Effect.uninterruptible,
-      Effect.ignore,
-    ),
+    terminateChildProcessGroup({
+      pid: Number(child.pid),
+      hasExited: () => exited,
+      platform,
+      spawner,
+      gracePeriod: TERMINATION_GRACE,
+      pollInterval: TERMINATION_POLL_INTERVAL,
+    }).pipe(Effect.uninterruptible, Effect.ignore),
   );
 
   let publishedUrl: string | undefined;

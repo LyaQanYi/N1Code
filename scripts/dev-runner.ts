@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 
-import * as NodeOS from "node:os";
-
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@n1code/shared/Net";
-import { resolveGitWorktreePath, resolveWorktreeT3Home } from "@n1code/shared/devHome";
+import {
+  DEFAULT_BASE_DIR_NAME,
+  resolveGitWorktreePath,
+  resolveWorktreeT3Home,
+} from "@n1code/shared/devHome";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import { resolveSpawnCommand } from "@n1code/shared/shell";
 import * as Config from "effect/Config";
@@ -74,9 +76,13 @@ function backendLoopbackHost(host: string | undefined): string {
   return normalized === "::1" || normalized === "::" ? "[::1]" : "127.0.0.1";
 }
 
-export const DEFAULT_T3_HOME = Effect.map(Effect.service(Path.Path), (path) =>
-  path.join(NodeOS.homedir(), ".t3"),
-);
+const LIVE_HOME_DIR_NAMES = [DEFAULT_BASE_DIR_NAME, ".t3"] as const;
+const MAX_SYMLINK_HOPS = 40;
+
+export const DEFAULT_T3_HOME = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  return path.join(path.resolve(yield* HostProcess.HomeDirectory), DEFAULT_BASE_DIR_NAME);
+});
 
 const MODE_ARGS = {
   dev: [
@@ -277,22 +283,116 @@ export function resolveOffset(config: {
 }
 
 const resolveBaseDir = Effect.fn("dev-runner.resolveBaseDir")(function* (
-  baseDir: string | undefined,
+  configured: string,
 ): Effect.fn.Return<string, never, Path.Path> {
   const path = yield* Path.Path;
-  const configured = baseDir?.trim();
-
   if (configured === "~") {
-    return yield* HostProcess.HomeDirectory;
+    return path.resolve(yield* HostProcess.HomeDirectory);
   }
-  if (configured?.startsWith("~/") || configured?.startsWith("~\\")) {
-    return path.join(yield* HostProcess.HomeDirectory, configured.slice(2));
+  if (configured.startsWith("~/") || configured.startsWith("~\\")) {
+    return path.resolve(path.join(yield* HostProcess.HomeDirectory, configured.slice(2)));
   }
-  if (configured) {
-    return path.resolve(configured);
+  return path.resolve(configured);
+});
+
+function normalizeComparablePath(targetPath: string, platform: NodeJS.Platform): string {
+  return platform === "linux" ? targetPath : targetPath.toLowerCase();
+}
+
+function isSameOrWithinPath(path: Path.Path, candidate: string, target: string): boolean {
+  const relative = path.relative(target, candidate);
+  return (
+    relative === "" ||
+    (relative !== ".." &&
+      !relative.startsWith(`..${path.sep}`) &&
+      !relative.startsWith("../") &&
+      !path.isAbsolute(relative))
+  );
+}
+
+const resolveCanonicalPath = Effect.fn("dev-runner.resolveCanonicalPath")(function* (
+  targetPath: string,
+): Effect.fn.Return<string, never, FileSystem.FileSystem | Path.Path> {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  let current = path.resolve(targetPath);
+  const trailingSegments: Array<string> = [];
+  let symlinkHops = 0;
+
+  for (;;) {
+    const resolved = yield* fs.realPath(current).pipe(Effect.option);
+    if (Option.isSome(resolved)) {
+      return trailingSegments.length === 0
+        ? resolved.value
+        : path.join(resolved.value, ...trailingSegments.reverse());
+    }
+    // Follow dangling symlinks so a link aimed at an uncreated live home cannot bypass the guard.
+    if (symlinkHops < MAX_SYMLINK_HOPS) {
+      const linkTarget = yield* fs.readLink(current).pipe(Effect.option);
+      if (Option.isSome(linkTarget)) {
+        symlinkHops += 1;
+        const linkDir = yield* fs
+          .realPath(path.dirname(current))
+          .pipe(Effect.orElseSucceed(() => path.dirname(current)));
+        current = path.resolve(linkDir, linkTarget.value);
+        continue;
+      }
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return path.resolve(targetPath);
+    }
+    trailingSegments.push(path.basename(current));
+    current = parent;
+  }
+});
+
+const isLiveHomePath = Effect.fn("dev-runner.isLiveHomePath")(function* (
+  resolvedBaseDir: string,
+): Effect.fn.Return<boolean, never, FileSystem.FileSystem | Path.Path> {
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const homeDir = path.resolve(yield* HostProcess.HomeDirectory);
+  const candidateUserdataDir = path.join(resolvedBaseDir, "userdata");
+  const [canonicalCandidate, canonicalCandidateUserdata] = yield* Effect.all([
+    resolveCanonicalPath(resolvedBaseDir),
+    resolveCanonicalPath(candidateUserdataDir),
+  ]);
+  const candidates = [
+    normalizeComparablePath(path.resolve(resolvedBaseDir), platform),
+    normalizeComparablePath(canonicalCandidate, platform),
+    normalizeComparablePath(candidateUserdataDir, platform),
+    normalizeComparablePath(canonicalCandidateUserdata, platform),
+  ];
+
+  for (const liveDirName of LIVE_HOME_DIR_NAMES) {
+    const liveRoot = path.join(homeDir, liveDirName);
+    const liveUserdataDir = path.join(liveRoot, "userdata");
+    const [canonicalLiveRoot, canonicalLiveUserdataDir] = yield* Effect.all([
+      resolveCanonicalPath(liveRoot),
+      resolveCanonicalPath(liveUserdataDir),
+    ]);
+    const liveRoots = [
+      normalizeComparablePath(liveRoot, platform),
+      normalizeComparablePath(canonicalLiveRoot, platform),
+    ];
+    const liveUserdataDirs = [
+      normalizeComparablePath(liveUserdataDir, platform),
+      normalizeComparablePath(canonicalLiveUserdataDir, platform),
+    ];
+
+    if (
+      candidates.some(
+        (candidate) =>
+          liveRoots.includes(candidate) ||
+          liveUserdataDirs.some((userdataDir) => isSameOrWithinPath(path, candidate, userdataDir)),
+      )
+    ) {
+      return true;
+    }
   }
 
-  return yield* DEFAULT_T3_HOME;
+  return false;
 });
 
 interface CreateDevRunnerEnvInput {
@@ -321,11 +421,14 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   host,
   port,
   devUrl,
-}: CreateDevRunnerEnvInput): Effect.fn.Return<NodeJS.ProcessEnv, never, Path.Path> {
+}: CreateDevRunnerEnvInput): Effect.fn.Return<
+  NodeJS.ProcessEnv,
+  never,
+  FileSystem.FileSystem | Path.Path
+> {
   const serverPort = port ?? BASE_SERVER_PORT + serverOffset;
   const webPort = BASE_WEB_PORT + webOffset;
   const configuredBaseDir = t3Home?.trim() || undefined;
-  const resolvedBaseDir = yield* resolveBaseDir(configuredBaseDir);
   const isDesktopMode = mode === "dev:desktop";
 
   const output: NodeJS.ProcessEnv = {
@@ -337,12 +440,15 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
     VITE_DEV_SERVER_URL: devUrl?.toString() ?? `http://${DEV_WEB_LOOPBACK_HOST}:${webPort}`,
   };
 
-  const path = yield* Path.Path;
-  // The server stores an explicit home's state in userdata, which for ~/.t3 is the live
-  // install. Left implicit, dev state goes to ~/.t3/dev.
-  const isLiveHome = resolvedBaseDir === path.join(yield* HostProcess.HomeDirectory, ".t3");
-  if (configuredBaseDir !== undefined && !isLiveHome) {
-    output.T3CODE_HOME = resolvedBaseDir;
+  // The server stores an explicit home's state in userdata, which for ~/.n1 (and legacy ~/.t3)
+  // is a live install. Left implicit, dev state goes to ~/.n1/dev.
+  if (configuredBaseDir !== undefined) {
+    const resolvedBaseDir = yield* resolveBaseDir(configuredBaseDir);
+    if (yield* isLiveHomePath(resolvedBaseDir)) {
+      delete output.T3CODE_HOME;
+    } else {
+      output.T3CODE_HOME = resolvedBaseDir;
+    }
   } else {
     delete output.T3CODE_HOME;
   }
@@ -674,7 +780,7 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
         );
       }
     }
-    const source = path.join(yield* HostProcess.HomeDirectory, ".t3", "userdata", "statev2.sqlite");
+    const source = path.join(yield* DEFAULT_T3_HOME, "userdata", "statev2.sqlite");
     // A V1 state.sqlite counts as data too: the server imports it only while
     // statev2.sqlite is missing, so seeding would hide it.
     if (
@@ -1011,7 +1117,7 @@ const devRunnerCli = Command.make("dev-runner", {
   ),
   t3Home: Flag.String("home-dir").pipe(
     Flag.withDescription(
-      "Explicit T3 Code data directory; runtime state is stored under userdata (equivalent to T3CODE_HOME). Inside a git worktree this defaults to that worktree's own .t3 so dev state stays off the shared home.",
+      `Explicit N1 Code data directory; runtime state is stored under userdata (equivalent to T3CODE_HOME). Inside a git worktree this defaults to that worktree's own ${DEFAULT_BASE_DIR_NAME} so dev state stays off the shared home.`,
     ),
     Flag.optional,
     Flag.map(Option.getOrUndefined),
@@ -1066,7 +1172,7 @@ const devRunnerCli = Command.make("dev-runner", {
   ),
   seed: Flag.Boolean("seed").pipe(
     Flag.withDescription(
-      "Seed an empty worktree database from ~/.t3 on first start (read-only, via migrate-dev-db) if the source is at most 500 MiB. On by default; --no-seed or T3CODE_DEV_SEED=0 skips it.",
+      `Seed an empty worktree database from ~/${DEFAULT_BASE_DIR_NAME} on first start (read-only, via migrate-dev-db) if the source is at most 500 MiB. On by default; --no-seed or T3CODE_DEV_SEED=0 skips it.`,
     ),
     Flag.withFallbackConfig(optionalBooleanConfig("T3CODE_DEV_SEED")),
   ),

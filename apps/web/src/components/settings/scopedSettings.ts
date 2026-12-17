@@ -8,6 +8,7 @@ import {
   isNullableProjectSettingsOverride,
   readsIdleCompactionModes,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
+  type ProjectFileName,
   type ProjectId,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
@@ -151,11 +152,26 @@ export interface ScopedSettingsTarget {
   readonly sources: Readonly<Record<ProjectScopedServerSettingKey, ProjectSettingSource>>;
 }
 
+export interface ResolvedScopedProjectFile {
+  readonly file: T3ProjectFile | null;
+  readonly fileName: ProjectFileName | null;
+}
+
+function unwrapScopedProjectFile(
+  entry: T3ProjectFile | ResolvedScopedProjectFile | null,
+): ResolvedScopedProjectFile {
+  if (entry === null) return { file: null, fileName: null };
+  if ("file" in entry && "fileName" in entry) {
+    return entry as ResolvedScopedProjectFile;
+  }
+  return { file: entry, fileName: null };
+}
+
 export function resolveScopedSettingsTargets(
   scope: ResolvedSettingsScope,
   connectedEnvironments: readonly ScopedSettingsEnvironment[],
   // A member absent here has no file tier yet; null is a missing or invalid file.
-  projectFiles?: ReadonlyMap<string, T3ProjectFile | null>,
+  projectFiles?: ReadonlyMap<string, T3ProjectFile | ResolvedScopedProjectFile | null>,
 ): readonly ScopedSettingsTarget[] {
   const byId = new Map(
     connectedEnvironments.map((environment) => [environment.environmentId, environment]),
@@ -165,10 +181,18 @@ export function resolveScopedSettingsTargets(
       const environment = byId.get(member.environmentId);
       if (!environment?.serverConfig) return [];
       const projectFile = projectFiles?.get(member.physicalProjectKey);
+      const unwrapped =
+        projectFile === undefined ? undefined : unwrapScopedProjectFile(projectFile);
       const resolved =
-        projectFile === undefined
+        unwrapped === undefined
           ? resolveProjectSettings(environment.serverConfig.settings, member.id)
-          : resolveProjectSettings(environment.serverConfig.settings, member.id, null, projectFile);
+          : resolveProjectSettings(
+              environment.serverConfig.settings,
+              member.id,
+              null,
+              unwrapped.file,
+              unwrapped.fileName,
+            );
       return [
         {
           environmentId: member.environmentId,
@@ -244,9 +268,11 @@ export function scopedSettingsSource(
     ? "mixed"
     : sources.has("project")
       ? "project"
-      : sources.has("t3.json")
-        ? "t3.json"
-        : "environment";
+      : sources.has("n1.json")
+        ? "n1.json"
+        : sources.has("t3.json")
+          ? "t3.json"
+          : "environment";
 }
 
 interface ScopedServerWrite {

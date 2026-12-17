@@ -28,6 +28,8 @@ interface HarnessOptions {
   readonly managed?: boolean;
   readonly launcherProtocol?: 3 | typeof SERVICE_LAUNCHER_PROTOCOL;
   readonly preflight?: "ready" | "blocked";
+  readonly versionOutput?: string;
+  readonly stagedBinaryScript?: string;
   readonly preflightDuration?: Duration.Input;
   readonly preflightStarted?: Deferred.Deferred<void>;
   readonly beforeDownload?: Effect.Effect<void>;
@@ -63,6 +65,8 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const realRunner =
+    options.stagedBinaryScript !== undefined ? yield* ProcessRunner.make() : undefined;
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-self-update-test-" });
   const order: string[] = [];
   const urls: string[] = [];
@@ -87,9 +91,31 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
           order.push("extract");
           const stagingDir = input.args[input.args.indexOf("-C") + 1];
           if (stagingDir === undefined) return yield* Effect.die("missing tar target");
-          yield* fs.writeFileString(path.join(stagingDir, "t3"), "#!/bin/sh\n").pipe(Effect.orDie);
+          yield* fs
+            .writeFileString(
+              path.join(stagingDir, "t3"),
+              options.stagedBinaryScript ?? "#!/bin/sh\n",
+              { mode: 0o755 },
+            )
+            .pipe(Effect.orDie);
           return {
             stdout: "",
+            stderr: "",
+            code: ChildProcessSpawner.ExitCode(0),
+            timedOut: false,
+            stdoutTruncated: false,
+            stderrTruncated: false,
+            stdoutInvalidUtf8: false,
+            stderrInvalidUtf8: false,
+          };
+        }
+        if (realRunner !== undefined) {
+          if (input.args.includes("__service-preflight")) order.push("preflight");
+          return yield* realRunner.run(input);
+        }
+        if (input.args.includes("--version")) {
+          return {
+            stdout: options.versionOutput ?? "n1 v1.1.0\n",
             stderr: "",
             code: ChildProcessSpawner.ExitCode(0),
             timedOut: false,
@@ -391,6 +417,47 @@ it.layer(NodeServices.layer)("server self update", (it) => {
         "A server update is already in progress.",
       );
     }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "rejects a planted fake binary outputting t3 v<ver> and keeps the prior runtime intact",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const markerDir = yield* fs.makeTempDirectoryScoped({ prefix: "n1-self-update-marker-" });
+        const preflightMarker = path.join(markerDir, "preflight-called");
+        const { selfUpdate, order, baseDir } = yield* makeHarness({
+          stagedBinaryScript: [
+            "#!/bin/sh",
+            'if [ "$1" = "--version" ]; then',
+            '  printf "t3 v1.1.0\\n"',
+            "  exit 0",
+            "fi",
+            `touch '${preflightMarker}'`,
+            `printf '{"status":"ready","version":"1.1.0","launcherProtocol":${SERVICE_LAUNCHER_PROTOCOL}}\\n'`,
+            "",
+          ].join("\n"),
+        });
+        const priorDir = path.join(baseDir, "runtime", "versions", "1.0.0");
+        yield* fs.makeDirectory(priorDir, { recursive: true });
+        yield* fs.writeFileString(path.join(priorDir, "t3"), '#!/bin/sh\nprintf "n1 v1.0.0\\n"\n', {
+          mode: 0o755,
+        });
+        yield* fs.writeFileString(path.join(priorDir, ".install-complete"), "1.0.0\n");
+
+        const error = yield* selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip);
+
+        expect(error.reason).toBe(
+          "Could not prepare t3@1.1.0 while verifying the pinned n1 runtime.",
+        );
+        expect(order).toEqual(["download", "extract"]);
+        expect(yield* fs.exists(preflightMarker)).toBe(false);
+        expect(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions"))).toEqual([
+          "1.0.0",
+        ]);
+        expect(yield* fs.readFileString(path.join(priorDir, ".install-complete"))).toBe("1.0.0\n");
+      }),
   );
 });
 

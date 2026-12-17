@@ -5,6 +5,8 @@ import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
+import { hasCloudPublicConfig } from "../../cloud/publicConfig";
+import { isElectron as isElectronRuntime } from "../../env";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -312,7 +314,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </>
       )}
       <SidebarThreadUndoNotice />
-      <SidebarUpdatePill />
+      {isElectronRuntime || hasCloudPublicConfig() ? <SidebarUpdatePill /> : null}
     </SidebarMenu>
   );
 });

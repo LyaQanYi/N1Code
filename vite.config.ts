@@ -1,7 +1,9 @@
+// @effect-diagnostics nodeBuiltinImport:off - Vite loads this config outside an Effect runtime before services initialize.
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 
@@ -106,8 +108,22 @@ const RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS = {
     "Pick a glyph by meaning from PullRequestGlyph in apps/web/src/components/pullRequest/pullRequestIcons.tsx so every surface draws the same pull request the same way.",
 };
 
+// Optional remote task cache: pure-local builds never require cloud task-cache config,
+// and skip loading infra/task-cache unless remote caching is explicitly configured.
+const resolveRemoteCacheUrl = async (root: string): Promise<string | undefined> => {
+  if (process.env.VP_REMOTE_CACHE === "off") return undefined;
+  if (process.env.VP_REMOTE_CACHE_URL) return process.env.VP_REMOTE_CACHE_URL;
+  if (!NodeFS.existsSync(NodePath.join(root, ".task-cache.json"))) return undefined;
+  try {
+    const { remoteCacheUrl } = await import("./infra/task-cache/src/remoteCache.ts");
+    return remoteCacheUrl(root);
+  } catch {
+    return undefined;
+  }
+};
+
 // Vite+ supports remote configuration before its published types include it.
-const cacheUrl = remoteCacheUrl(import.meta.dirname);
+const cacheUrl = await resolveRemoteCacheUrl(import.meta.dirname);
 const taskCacheConfig = {
   scripts: false,
   ...(cacheUrl ? { remote: { url: cacheUrl } } : {}),

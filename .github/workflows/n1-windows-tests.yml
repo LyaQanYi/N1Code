@@ -1,0 +1,73 @@
+# N1 Code Windows test workflow running on standard GitHub-hosted `windows-latest`.
+# Covers Windows `.cmd`/`.bat` shim resolution, provider text-generation multiline/leading-dash
+# regressions, Windows installer invariants, zero-telemetry checks, and core Windows unit tests.
+name: N1 Windows Tests
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: n1-windows-tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  windows_tests:
+    name: Windows Core Unit Tests
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      # setup-vp's default cache restores a Linux-shaped store on Windows; cache pnpm's store directly.
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Resolve package cache path
+        id: package_cache_path
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_OUTPUT -Value "path=$(vp pm cache dir)"
+
+      - name: Cache packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.package_cache_path.outputs.path }}
+          key: n1-windows-tests-packages-v1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}
+          restore-keys: n1-windows-tests-packages-v1-
+
+      - name: Install dependencies
+        run: vp install
+
+      - name: Run Windows shim, provider text-generation, installer, and core unit tests
+        shell: pwsh
+        run: |
+          vp test run `
+            packages/shared/src/shell.test.ts `
+            packages/shared/src/path.test.ts `
+            packages/shared/src/markdownWindowsPaths.test.ts `
+            packages/shared/src/managedPolicyFile.test.ts `
+            packages/provider-minimax/src/server/textGeneration.test.ts `
+            packages/provider-qoder/src/server/textGeneration.test.ts `
+            packages/provider-codebuddy/src/server/textGeneration.test.ts `
+            scripts/install.test.ts `
+            apps/server/src/telemetry/ZeroTelemetry.test.ts `
+            apps/server/src/process/externalLauncher.test.ts `
+            apps/server/src/cli/policy.test.ts `
+            apps/server/src/cli/theme.test.ts

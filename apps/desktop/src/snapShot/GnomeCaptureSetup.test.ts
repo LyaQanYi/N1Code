@@ -66,12 +66,15 @@ it("installs exactly the bundled payload offline and leaves other extensions alo
     );
   }
   expect(await NodeFSP.readFile(NodePath.join(other, "keep.txt"), "utf8")).toBe("keep");
+  await installGnomeCaptureBundle({ bundle, dataHome });
+  const backups = await NodeFSP.readdir(NodePath.join(dataHome, "n1code", "extension-backups"));
+  expect(backups).toHaveLength(1);
 });
 
 it.each([
-  [{ state: 1, version: 3 }, "enabled"],
-  [{ state: 1, version: 2, shell: "51.0" }, "update-required"],
-  [{ state: 2, version: 3, enabled: false }, "extensions-disabled"],
+  [{ state: 1, version: 4 }, "enabled"],
+  [{ state: 1, version: 3, shell: "51.0" }, "update-required"],
+  [{ state: 2, version: 4, enabled: false }, "extensions-disabled"],
   [{ shell: "52.0" }, "unsupported"],
 ] as const)("reports GNOME setup state %j", async (options, status) => {
   const { setup, call } = fixture(options);
@@ -85,12 +88,57 @@ it.each([
 
 it("requires login for local installs and updates until the new version is loaded", async () => {
   await installGnomeCaptureBundle({ bundle, dataHome });
-  for (const options of [{}, { state: 1, version: 1 }]) {
+  for (const options of [{}, { state: 1, version: 1 }, { state: 1, version: 3 }]) {
     const { setup } = fixture(options);
     expect((await setup.state()).status).toBe("restart-required");
     setup.close();
   }
-  const { setup } = fixture({ state: 2, version: 3 });
+  const { setup } = fixture({ state: 2, version: 4 });
   expect((await setup.state()).status).toBe("disabled");
   setup.close();
+});
+
+it("upgrades an existing v3 T3SnapShot installation to v4 N1SnapShot", async () => {
+  await NodeFSP.mkdir(installedPath(), { recursive: true });
+  await NodeFSP.writeFile(
+    NodePath.join(installedPath(), "metadata.json"),
+    JSON.stringify({
+      uuid: GNOME_CAPTURE_UUID,
+      name: "N1 Code SnapShots",
+      "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+      version: 3,
+    }),
+  );
+  await NodeFSP.writeFile(
+    NodePath.join(installedPath(), "extension.js"),
+    'const NAME = "org.gnome.Shell.Extensions.T3SnapShot";\n',
+  );
+
+  // Even an un-restarted v3 install should offer the v4 upgrade directly rather than requiring two logins.
+  const unloaded = fixture({});
+  expect((await unloaded.setup.state()).status).toBe("update-required");
+  unloaded.setup.close();
+
+  const loadedV3 = fixture({ state: 1, version: 3 });
+  expect((await loadedV3.setup.state()).status).toBe("update-required");
+  await loadedV3.setup.perform("install-extension");
+  expect((await loadedV3.setup.state()).status).toBe("restart-required");
+  loadedV3.setup.close();
+
+  const installedMetadata = JSON.parse(
+    await NodeFSP.readFile(NodePath.join(installedPath(), "metadata.json"), "utf8"),
+  ) as { version: number };
+  expect(installedMetadata.version).toBe(4);
+  const installedExtension = await NodeFSP.readFile(
+    NodePath.join(installedPath(), "extension.js"),
+    "utf8",
+  );
+  expect(installedExtension).toContain("org.gnome.Shell.Extensions.N1SnapShot");
+  expect(installedExtension).not.toContain("org.gnome.Shell.Extensions.T3SnapShot");
+  const backups = await NodeFSP.readdir(NodePath.join(dataHome, "n1code", "extension-backups"));
+  expect(backups).toHaveLength(1);
+
+  const loadedV4 = fixture({ state: 1, version: 4 });
+  expect((await loadedV4.setup.state()).status).toBe("enabled");
+  loadedV4.setup.close();
 });

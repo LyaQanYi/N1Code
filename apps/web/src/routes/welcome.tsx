@@ -1,15 +1,21 @@
 import { createFileRoute, redirect, useLocation, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { EnvironmentId } from "@n1code/contracts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 
 import { NoProjectsHero } from "../components/NoProjectsHero";
-import { WelcomePage } from "../components/onboarding/WelcomePage";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 
 const decodeEnvironmentId = Schema.decodeOption(EnvironmentId);
+
+// Lazy-loaded so onboarding stays out of the initial route graph when opening an existing workspace.
+const WelcomePage = lazy(() =>
+  import("../components/onboarding/WelcomePage").then((module) => ({
+    default: module.WelcomePage,
+  })),
+);
 
 export const Route = createFileRoute("/welcome")({
   beforeLoad: ({ context }) => {
@@ -49,20 +55,22 @@ function WelcomeRouteView() {
   if (waitingForCatalog) return null;
   if (environmentId === null || !isWelcomeRoute || dismissed) return <NoProjectsHero />;
   return (
-    <WelcomePage
-      key={environmentId}
-      environmentId={environmentId}
-      reviewProjects={reviewProjects}
-      onDone={async (projectRef) => {
-        setDismissed(true);
-        if (projectRef !== undefined) {
-          await openNewThread(projectRef, { replace: true }).catch(() =>
-            navigate({ to: "/", replace: true }),
-          );
-          return;
-        }
-        await navigate({ to: "/", replace: true });
-      }}
-    />
+    <Suspense fallback={null}>
+      <WelcomePage
+        key={environmentId}
+        environmentId={environmentId}
+        reviewProjects={reviewProjects}
+        onDone={async (projectRef) => {
+          setDismissed(true);
+          if (projectRef !== undefined) {
+            await openNewThread(projectRef, { replace: true }).catch(() =>
+              navigate({ to: "/", replace: true }),
+            );
+            return;
+          }
+          await navigate({ to: "/", replace: true });
+        }}
+      />
+    </Suspense>
   );
 }

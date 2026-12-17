@@ -12,20 +12,29 @@ import {
 } from "./appLinking";
 
 describe("shouldHandleAppLink", () => {
-  it.each(["t3code://"])("ignores scheme-only URL %s", (url) => {
-    expect(shouldHandleAppLink(url, true)).toBe(false);
-  });
-
-  it.each(["t3code://threads/env-1/thread-1", "t3code://pair?pairingUrl=x"])(
-    "handles path-bearing URL %s",
+  it.each(["n1code://", "n1code-dev://", "n1code-preview://", "t3code://"])(
+    "ignores scheme-only URL %s",
     (url) => {
-      expect(shouldHandleAppLink(url, true)).toBe(true);
+      expect(shouldHandleAppLink(url, true)).toBe(false);
     },
   );
 
-  it.each(["t3code://expo-sharing/anything"])("ignores lifecycle URL %s", (url) => {
-    expect(shouldHandleAppLink(url, true)).toBe(false);
+  it.each([
+    "n1code://threads/env-1/thread-1",
+    "n1code://pair?pairingUrl=x",
+    "n1code-dev://connections/new?pairingUrl=x",
+    "t3code://threads/env-1/thread-1",
+    "t3code://pair?pairingUrl=x",
+  ])("handles path-bearing URL %s", (url) => {
+    expect(shouldHandleAppLink(url, true)).toBe(true);
   });
+
+  it.each(["n1code://expo-sharing/anything", "t3code://expo-sharing/anything"])(
+    "ignores lifecycle URL %s",
+    (url) => {
+      expect(shouldHandleAppLink(url, true)).toBe(false);
+    },
+  );
 });
 
 describe("file deep links", () => {
@@ -55,14 +64,20 @@ describe("file deep links", () => {
 });
 
 describe("cloud-only deep links", () => {
-  it.each(["t3code://connect-onboarding"])("ignores %s without cloud config", (url) => {
-    expect(shouldHandleAppLink(url, false)).toBe(false);
-    expect(shouldHandleAppLink(url, true)).toBe(true);
-  });
+  it.each(["n1code://connect-onboarding", "t3code://connect-onboarding"])(
+    "ignores %s without cloud config",
+    (url) => {
+      expect(shouldHandleAppLink(url, false)).toBe(false);
+      expect(shouldHandleAppLink(url, true)).toBe(true);
+    },
+  );
 
-  it.each(["t3code://settings"])("still handles %s without cloud config", (url) => {
-    expect(shouldHandleAppLink(url, false)).toBe(true);
-  });
+  it.each(["n1code://settings", "t3code://settings"])(
+    "still handles %s without cloud config",
+    (url) => {
+      expect(shouldHandleAppLink(url, false)).toBe(true);
+    },
+  );
 });
 
 describe("draft deep links", () => {

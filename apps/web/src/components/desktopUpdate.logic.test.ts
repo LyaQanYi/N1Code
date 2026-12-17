@@ -4,8 +4,11 @@ import type { DesktopUpdateState } from "@n1code/contracts";
 import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
+  hasDesktopUpdateCapability,
   installDesktopUpdate,
+  isDesktopUpdateDisabled,
   resolveDesktopUpdateButtonAction,
+  shouldMountSidebarUpdateControl,
 } from "./desktopUpdate.logic";
 
 const baseState: DesktopUpdateState = {
@@ -88,5 +91,58 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
+  });
+
+  it("gates SidebarUpdateControl off when desktop updates are disabled or pure-local web has no updater", () => {
+    const disabledState: DesktopUpdateState = {
+      ...baseState,
+      enabled: false,
+      status: "disabled",
+      message: "Remote auto-updates are disabled in N1 Code local-only mode.",
+    };
+    expect(isDesktopUpdateDisabled(disabledState)).toBe(true);
+    expect(hasDesktopUpdateCapability(disabledState)).toBe(false);
+    expect(hasDesktopUpdateCapability(null)).toBe(false);
+    expect(hasDesktopUpdateCapability(baseState)).toBe(true);
+
+    // Pure-local browser never mounts update subscriptions.
+    expect(
+      shouldMountSidebarUpdateControl({
+        isElectron: false,
+        state: null,
+        hasCloudConfig: false,
+        hasDesktopBridge: false,
+      }),
+    ).toBe(false);
+
+    // Pure-local Electron with disabled updater never mounts update subscriptions.
+    expect(
+      shouldMountSidebarUpdateControl({
+        isElectron: true,
+        state: disabledState,
+        hasCloudConfig: false,
+        hasDesktopBridge: true,
+      }),
+    ).toBe(false);
+
+    // Electron with live bridge waits for the initial state snapshot before subscribing.
+    expect(
+      shouldMountSidebarUpdateControl({
+        isElectron: true,
+        state: null,
+        hasCloudConfig: false,
+        hasDesktopBridge: true,
+      }),
+    ).toBe(false);
+
+    // Enabled Electron updater mounts cleanly.
+    expect(
+      shouldMountSidebarUpdateControl({
+        isElectron: true,
+        state: baseState,
+        hasCloudConfig: false,
+        hasDesktopBridge: true,
+      }),
+    ).toBe(true);
   });
 });

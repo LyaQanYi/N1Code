@@ -1,69 +1,69 @@
 import {
-  T3_PROJECT_FILE_NAME,
   type EnvironmentId,
-  type ProjectReadFileResult,
+  type ProjectId,
+  type ProjectResolveConfigResult,
   type T3ProjectFile,
 } from "@n1code/contracts";
-import { parseT3ProjectFile } from "@n1code/shared/t3ProjectFile";
 import { executeAtomQuery } from "@n1code/client-runtime/state/runtime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 
-import {
-  getProjectFileQueryAtom,
-  resolveProjectFileQueryData,
-} from "~/components/files/projectFilesQueryState";
+import { getProjectConfigQueryAtom } from "~/components/files/projectFilesQueryState";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
-function toT3ProjectFile(
-  environmentId: EnvironmentId,
-  workspaceRoot: string,
-  result: ProjectReadFileResult | null,
-): T3ProjectFile | null {
-  const data = resolveProjectFileQueryData(
-    environmentId,
-    workspaceRoot,
-    T3_PROJECT_FILE_NAME,
-    result,
-  );
-  if (data === null || data.exists === false || data.truncated) return null;
-  return parseT3ProjectFile(data.contents);
+function toT3ProjectFile(result: ProjectResolveConfigResult | null): T3ProjectFile | null {
+  return result !== null && result.status === "valid" ? result.file : null;
 }
 
 // Matches the destination read bound used when a draft changes project or machine.
 const REFRESH_WAIT_MS = 5_000;
 
-export async function readT3ProjectFile(
+export async function readResolvedProjectConfig(
   environmentId: EnvironmentId,
   workspaceRoot: string,
-  signal?: AbortSignal,
-): Promise<T3ProjectFile | null> {
-  const query = getProjectFileQueryAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME);
-  // A refresh that fails, or stalls on a reconnecting host, keeps the last file read.
+  options?: { readonly projectId?: ProjectId; readonly signal?: AbortSignal },
+): Promise<ProjectResolveConfigResult | null> {
+  const query = getProjectConfigQueryAtom(environmentId, workspaceRoot, options?.projectId);
+  // A refresh that fails, or stalls on a reconnecting host, keeps the last resolved config.
   const lastRead = Option.getOrNull(AsyncResult.value(appAtomRegistry.get(query)));
   const refreshWait = AbortSignal.timeout(REFRESH_WAIT_MS);
+  const signal = options?.signal;
   const result = await executeAtomQuery(appAtomRegistry, query, {
     reportDefect: false,
     reportFailure: false,
     signal:
       lastRead === null ? signal : AbortSignal.any(signal ? [signal, refreshWait] : [refreshWait]),
   });
+  return result._tag === "Success" ? result.value : lastRead;
+}
+
+/** The project's settled server-resolved config, or `undefined` while none has loaded or a refresh is in flight. */
+export function peekResolvedProjectConfig(
+  environmentId: EnvironmentId,
+  workspaceRoot: string,
+  projectId?: ProjectId,
+): ProjectResolveConfigResult | null | undefined {
+  const result = appAtomRegistry.get(
+    getProjectConfigQueryAtom(environmentId, workspaceRoot, projectId),
+  );
+  return AsyncResult.isSuccess(result) && !result.waiting ? result.value : undefined;
+}
+
+export async function readT3ProjectFile(
+  environmentId: EnvironmentId,
+  workspaceRoot: string,
+  signal?: AbortSignal,
+): Promise<T3ProjectFile | null> {
   return toT3ProjectFile(
-    environmentId,
-    workspaceRoot,
-    result._tag === "Success" ? result.value : lastRead,
+    await readResolvedProjectConfig(environmentId, workspaceRoot, signal ? { signal } : undefined),
   );
 }
 
-/** The project's settled t3.json, or `undefined` while none has loaded or a refresh is in flight. */
+/** The project's settled n1.json/t3.json file, or `undefined` while none has loaded or a refresh is in flight. */
 export function peekT3ProjectFile(
   environmentId: EnvironmentId,
   workspaceRoot: string,
 ): T3ProjectFile | null | undefined {
-  const result = appAtomRegistry.get(
-    getProjectFileQueryAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME),
-  );
-  return AsyncResult.isSuccess(result) && !result.waiting
-    ? toT3ProjectFile(environmentId, workspaceRoot, result.value)
-    : undefined;
+  const resolved = peekResolvedProjectConfig(environmentId, workspaceRoot);
+  return resolved === undefined ? undefined : toT3ProjectFile(resolved);
 }

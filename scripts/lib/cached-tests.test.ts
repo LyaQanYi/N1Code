@@ -6,9 +6,71 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { readRunSummary } from "./cached-tests.ts";
+import { cachedTestTasks, matchesTestPath, readRunSummary } from "./cached-tests.ts";
 
 describe("cachedTestTasks", () => {
+  it("formats task commands cleanly for Windows and POSIX without POSIX-only single quotes on Windows", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-args-"));
+    try {
+      await NodeFSP.mkdir(NodePath.join(directory, "packages/demo/src/[...locale]"), {
+        recursive: true,
+      });
+      await NodeFSP.writeFile(NodePath.join(directory, "package.json"), '{"type":"module"}');
+      await NodeFSP.writeFile(
+        NodePath.join(directory, "packages/demo/package.json"),
+        '{"name":"demo","scripts":{"test":"vp test run --dir ."}}',
+      );
+      const raw = JSON.stringify({
+        run: "platform-check",
+        groupSize: 10,
+        files: [
+          "packages\\demo\\src\\plain.test.ts",
+          "packages/demo/src/[...locale]/space file.test.ts",
+          "packages/demo/src/it's.test.ts",
+        ],
+      });
+
+      const winTasks = cachedTestTasks(raw, directory, "win32");
+      const winTask = Object.entries(winTasks).find(
+        ([name]) => name.startsWith("test-cache:") && name !== "test-cache:run",
+      )?.[1];
+      expect(winTask?.cwd).toBe("packages/demo");
+      expect(winTask?.command).toBe(
+        'vp test run --dir . "src/[...locale]/space file.test.ts" "src/it\'s.test.ts" src/plain.test.ts',
+      );
+      expect(winTask?.command).not.toContain("'\"'\"'");
+
+      const posixTasks = cachedTestTasks(raw, directory, "linux");
+      const posixTask = Object.entries(posixTasks).find(
+        ([name]) => name.startsWith("test-cache:") && name !== "test-cache:run",
+      )?.[1];
+      expect(posixTask?.cwd).toBe("packages/demo");
+      expect(posixTask?.command).toBe(
+        "vp test run --dir . 'src/[...locale]/space file.test.ts' 'src/it'\\''s.test.ts' src/plain.test.ts",
+      );
+
+      expect(matchesTestPath("packages\\demo\\src\\plain.test.ts", ["packages/demo"])).toBe(true);
+      expect(matchesTestPath("packages/demo/src/plain.test.ts", ["packages\\demo"])).toBe(true);
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects test paths containing control characters", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-ctrl-"));
+    try {
+      await NodeFSP.writeFile(NodePath.join(directory, "package.json"), '{"type":"module"}');
+      const raw = JSON.stringify({
+        run: "ctrl-check",
+        groupSize: 1,
+        files: ["bad\npath.test.ts"],
+      });
+      expect(() => cachedTestTasks(raw, directory, "win32")).toThrow("control characters");
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("reuses individual results, invalidates filesystem inputs, and never caches failures", async () => {
     const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-"));
     const root = NodePath.resolve(import.meta.dirname, "../..");

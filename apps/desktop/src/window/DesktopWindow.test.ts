@@ -18,6 +18,7 @@ vi.mock("electron", async (importOriginal) => ({
   session: {
     fromPartition: vi.fn(() => ({
       getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 t3code/1.2.3"),
+      setPermissionCheckHandler: vi.fn(),
       setPermissionRequestHandler: vi.fn(),
       setUserAgent: vi.fn(),
     })),
@@ -116,6 +117,7 @@ function makeFakeBrowserWindow(webContentsId = 1) {
   const webContents = {
     id: webContentsId,
     session: {
+      setPermissionCheckHandler: vi.fn(),
       setPermissionRequestHandler: vi.fn(),
       availableSpellCheckerLanguages: ["en-GB", "en-US"],
       getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
@@ -425,6 +427,7 @@ function layerTest(input: {
           setMainWindow: input.setPreviewMainWindow ?? (() => Effect.void),
           prepareWebview: () => Effect.void,
           isBrowserPartition: (partition) => partition.startsWith("persist:t3code-preview-"),
+          isDisplayCaptureArmedForFrame: () => false,
           getBrowserPartition: () => Effect.succeed("persist:t3code-preview-test"),
           reapplyZoom: () =>
             Effect.sync(() => {
@@ -984,23 +987,403 @@ describe("DesktopWindow", () => {
 
         assert.deepEqual(openedExternalUrls, ["https://example.com/docs"]);
 
+        const checkPermission = vi.mocked(
+          fakeWindow.window.webContents.session.setPermissionCheckHandler,
+        ).mock.lastCall?.[0];
+        if (!checkPermission) {
+          return yield* Effect.die("permission check handler was not registered");
+        }
         const answerPermission = vi.mocked(
           fakeWindow.window.webContents.session.setPermissionRequestHandler,
         ).mock.lastCall?.[0];
         if (!answerPermission) {
           return yield* Effect.die("permission request handler was not registered");
         }
-        const answers = (["openExternal", "media"] as const).map((permission) => {
+
+        const requestFrom = (
+          permission: Parameters<typeof answerPermission>[1],
+          details: Parameters<typeof answerPermission>[3],
+        ) => {
           const callback = vi.fn();
-          answerPermission(fakeWindow.window.webContents, permission, callback, {
-            isMainFrame: false,
-            requestingUrl: "http://127.0.0.1:3773/api/assets/token/page.html",
-          });
+          answerPermission(fakeWindow.window.webContents, permission, callback, details);
           return callback.mock.lastCall?.[0];
-        });
-        assert.deepEqual(answers, [false, true]);
+        };
+
+        for (const permission of [
+          "openExternal",
+          "media",
+          "clipboard-sanitized-write",
+          "notifications",
+        ] as const) {
+          assert.isFalse(
+            requestFrom(permission, {
+              isMainFrame: false,
+              requestingUrl: "http://127.0.0.1:3773/api/assets/token/page.html",
+              ...(permission === "media"
+                ? {
+                    mediaTypes: ["audio"],
+                    securityOrigin: "http://127.0.0.1:3773",
+                  }
+                : {}),
+            }),
+            `request handler must deny non-appOrigin subframe ${permission}`,
+          );
+          assert.isFalse(
+            checkPermission(fakeWindow.window.webContents, permission, "http://127.0.0.1:3773", {
+              isMainFrame: false,
+              requestingUrl: "http://127.0.0.1:3773/api/assets/token/page.html",
+              ...(permission === "media" ? { mediaType: "audio" } : {}),
+            }),
+            `check handler must deny non-appOrigin subframe ${permission}`,
+          );
+        }
+
+        assert.isTrue(
+          requestFrom("clipboard-sanitized-write", {
+            isMainFrame: true,
+            requestingUrl: "n1code-dev://app/threads/1",
+          }),
+        );
+        assert.isTrue(
+          checkPermission(
+            fakeWindow.window.webContents,
+            "clipboard-sanitized-write",
+            "n1code-dev://app",
+            { isMainFrame: true, requestingUrl: "n1code-dev://app/threads/1" },
+          ),
+        );
+        assert.isTrue(
+          requestFrom("notifications", {
+            isMainFrame: true,
+            requestingUrl: "n1code-dev://app/threads/1",
+          }),
+        );
+        assert.isTrue(
+          checkPermission(fakeWindow.window.webContents, "notifications", "n1code-dev://app", {
+            isMainFrame: true,
+            requestingUrl: "n1code-dev://app/threads/1",
+          }),
+        );
+        assert.isTrue(
+          requestFrom("media", {
+            isMainFrame: true,
+            requestingUrl: "n1code-dev://app/threads/1",
+            securityOrigin: "n1code-dev://app/",
+            mediaTypes: ["audio"],
+          }),
+        );
+        assert.isTrue(
+          checkPermission(fakeWindow.window.webContents, "media", "n1code-dev://app", {
+            isMainFrame: true,
+            requestingUrl: "n1code-dev://app/threads/1",
+            securityOrigin: "n1code-dev://app/",
+            mediaType: "audio",
+          }),
+        );
+        assert.isFalse(
+          requestFrom("media", {
+            isMainFrame: true,
+            requestingUrl: "n1code-dev://app/threads/1",
+            securityOrigin: "n1code-dev://app/",
+            mediaTypes: ["video"],
+          }),
+        );
+        assert.isFalse(
+          checkPermission(fakeWindow.window.webContents, "media", "n1code-dev://app", {
+            isMainFrame: true,
+            requestingUrl: "n1code-dev://app/threads/1",
+            securityOrigin: "n1code-dev://app/",
+            mediaType: "video",
+          }),
+        );
       }).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.each([
+    { appOrigin: "n1code://app", otherModeOrigin: "n1code-dev://app" },
+    { appOrigin: "n1code-dev://app", otherModeOrigin: "n1code://app" },
+  ])(
+    "enforces strict origin and minimal allowlist in main-window permission handlers ($appOrigin)",
+    ({ appOrigin, otherModeOrigin }) => {
+      type CheckHandler = NonNullable<Parameters<Electron.Session["setPermissionCheckHandler"]>[0]>;
+      type RequestHandler = NonNullable<
+        Parameters<Electron.Session["setPermissionRequestHandler"]>[0]
+      >;
+      type PermissionName = Parameters<CheckHandler>[1];
+
+      let armedFrameTreeNodeId: number | null = null;
+      let checkHandler: CheckHandler | undefined;
+      let requestHandler: RequestHandler | undefined;
+      DesktopWindow.configureMainWindowSessionPermissions(
+        {
+          setPermissionCheckHandler: (handler) => {
+            checkHandler = handler ?? undefined;
+          },
+          setPermissionRequestHandler: (handler) => {
+            requestHandler = handler ?? undefined;
+          },
+        },
+        appOrigin,
+        {
+          isDisplayCaptureArmedForFrame: (frameTreeNodeId) =>
+            frameTreeNodeId !== undefined && armedFrameTreeNodeId === frameTreeNodeId,
+        },
+      );
+      if (!checkHandler || !requestHandler) {
+        throw new Error("expected both permission handlers to be registered");
+      }
+
+      const appUrl = `${appOrigin}/threads/1?sidebar=collapsed#latest`;
+      const check = (
+        permission: PermissionName,
+        origin: string,
+        details: Parameters<CheckHandler>[3],
+      ) => checkHandler!(null, permission, origin, details);
+      const request = (
+        permission: PermissionName,
+        details: Parameters<RequestHandler>[3],
+        frameTreeNodeId = 1,
+      ): boolean => {
+        let granted: boolean | undefined;
+        requestHandler!(
+          { mainFrame: { frameTreeNodeId } } as unknown as Electron.WebContents,
+          permission,
+          (value) => {
+            granted = value;
+          },
+          details,
+        );
+        assert.isDefined(granted);
+        return granted;
+      };
+
+      for (const permission of [
+        "clipboard-sanitized-write",
+        "clipboard-read",
+        "fullscreen",
+        "notifications",
+      ] as const) {
+        assert.isTrue(
+          check(permission, appOrigin, { isMainFrame: true, requestingUrl: appUrl }),
+          `check should allow ${permission} for ${appOrigin}`,
+        );
+        assert.isTrue(
+          request(permission, { isMainFrame: true, requestingUrl: appUrl }),
+          `request should allow ${permission} for ${appOrigin}`,
+        );
+      }
+
+      // Electron 44.10.1 getDisplayMedia requests `media` with empty mediaTypes on the requesting main frame.
+      assert.isFalse(
+        request(
+          "media",
+          {
+            isMainFrame: true,
+            requestingUrl: appUrl,
+            securityOrigin: `${appOrigin}/`,
+            mediaTypes: [],
+          },
+          1,
+        ),
+        "unarmed display capture must be denied",
+      );
+      armedFrameTreeNodeId = 1;
+      assert.isTrue(
+        request(
+          "media",
+          {
+            isMainFrame: true,
+            requestingUrl: appUrl,
+            securityOrigin: `${appOrigin}/`,
+            mediaTypes: [],
+          },
+          1,
+        ),
+        "armed display capture on the matching main frame should be allowed",
+      );
+      assert.isFalse(
+        request(
+          "media",
+          {
+            isMainFrame: true,
+            requestingUrl: appUrl,
+            securityOrigin: `${appOrigin}/`,
+            mediaTypes: [],
+          },
+          2,
+        ),
+        "armed display capture on a different frame must be denied",
+      );
+      assert.isFalse(
+        request(
+          "media",
+          {
+            isMainFrame: false,
+            requestingUrl: appUrl,
+            securityOrigin: `${appOrigin}/`,
+            mediaTypes: [],
+          },
+          1,
+        ),
+        "armed display capture from a subframe must be denied",
+      );
+      assert.isFalse(
+        request(
+          "media",
+          {
+            isMainFrame: true,
+            requestingUrl: appUrl,
+            securityOrigin: `${appOrigin}/`,
+            mediaTypes: ["video"],
+          },
+          1,
+        ),
+        "camera capture must stay denied even while display capture is armed",
+      );
+      armedFrameTreeNodeId = null;
+
+      assert.isTrue(
+        check("media", `${appOrigin}/`, {
+          isMainFrame: true,
+          requestingUrl: appUrl,
+          securityOrigin: appOrigin,
+          mediaType: "audio",
+        }),
+      );
+      assert.isTrue(
+        request("media", {
+          isMainFrame: true,
+          requestingUrl: appUrl,
+          securityOrigin: `${appOrigin}/`,
+          mediaTypes: ["audio"],
+        }),
+      );
+
+      for (const deniedMediaType of ["video", "unknown", undefined] as const) {
+        assert.isFalse(
+          check("media", appOrigin, {
+            isMainFrame: true,
+            requestingUrl: appUrl,
+            securityOrigin: appOrigin,
+            ...(deniedMediaType === undefined ? {} : { mediaType: deniedMediaType }),
+          }),
+          `check must deny mediaType=${String(deniedMediaType)}`,
+        );
+      }
+      for (const deniedMediaTypes of [["video"], ["audio", "video"], [], undefined] as const) {
+        assert.isFalse(
+          request("media", {
+            isMainFrame: true,
+            requestingUrl: appUrl,
+            securityOrigin: appOrigin,
+            ...(deniedMediaTypes === undefined ? {} : { mediaTypes: [...deniedMediaTypes] }),
+          }),
+          `request must deny mediaTypes=${JSON.stringify(deniedMediaTypes)}`,
+        );
+      }
+
+      const highRiskPermissions: ReadonlyArray<PermissionName> = [
+        "usb",
+        "hid",
+        "serial",
+        "geolocation",
+        "display-capture",
+        "openExternal",
+        "local-fonts",
+        "pointerLock",
+        "midi",
+        "midiSysex",
+        "unknown",
+      ];
+      for (const permission of highRiskPermissions) {
+        assert.isFalse(
+          check(permission, appOrigin, { isMainFrame: true, requestingUrl: appUrl }),
+          `check must deny high-risk permission ${permission}`,
+        );
+        assert.isFalse(
+          request(permission, { isMainFrame: true, requestingUrl: appUrl }),
+          `request must deny high-risk permission ${permission}`,
+        );
+      }
+
+      const rejectedOrigins = [
+        otherModeOrigin,
+        "http://127.0.0.1:3773",
+        "https://evil.example",
+        "n1code://other",
+        "n1code://app.evil.example",
+        `${appOrigin}:80`,
+        "n1code://user@app",
+        "file:///etc/passwd",
+        "file://app/index.html",
+        "about:blank",
+        "about:srcdoc",
+        "data:text/html,hi",
+        `blob:${appOrigin}/1234`,
+        "null",
+        "",
+      ];
+      for (const badOrigin of rejectedOrigins) {
+        assert.isFalse(
+          check("clipboard-sanitized-write", badOrigin, { isMainFrame: true }),
+          `check must reject origin ${JSON.stringify(badOrigin)}`,
+        );
+        assert.isFalse(
+          request("clipboard-sanitized-write", { isMainFrame: true, requestingUrl: badOrigin }),
+          `request must reject origin ${JSON.stringify(badOrigin)}`,
+        );
+        assert.isFalse(
+          check("media", badOrigin, { isMainFrame: true, mediaType: "audio" }),
+          `check must reject audio media for origin ${JSON.stringify(badOrigin)}`,
+        );
+        assert.isFalse(
+          request("media", {
+            isMainFrame: true,
+            requestingUrl: badOrigin,
+            securityOrigin: badOrigin,
+            mediaTypes: ["audio"],
+          }),
+          `request must reject audio media for origin ${JSON.stringify(badOrigin)}`,
+        );
+      }
+
+      assert.isFalse(
+        check("clipboard-sanitized-write", appOrigin, {
+          isMainFrame: false,
+          requestingUrl: appUrl,
+        }),
+        "check must reject same-origin subframe",
+      );
+      assert.isFalse(
+        request("clipboard-sanitized-write", { isMainFrame: false, requestingUrl: appUrl }),
+        "request must reject same-origin subframe",
+      );
+      assert.isFalse(
+        request("media", {
+          isMainFrame: true,
+          requestingUrl: appUrl,
+          securityOrigin: "null",
+          mediaTypes: ["audio"],
+        }),
+        "request must reject opaque securityOrigin even when requestingUrl matches",
+      );
+      assert.isFalse(
+        DesktopWindow.isAllowedMainWindowPermission({
+          appOrigin,
+          permission: "clipboard-sanitized-write",
+        }),
+        "must reject when no requesting origin or URL is provided",
+      );
+      assert.isFalse(
+        DesktopWindow.isAllowedMainWindowPermission({
+          appOrigin: "null",
+          permission: "clipboard-sanitized-write",
+          requestingOrigin: "null",
+        }),
+        "must reject opaque appOrigin",
+      );
+    },
   );
 
   it.effect("delivers capture completion and late errors without taking focus back", () =>
@@ -1214,6 +1597,7 @@ describe("DesktopWindow", () => {
                 setMainWindow: () => Effect.void,
                 prepareWebview: () => Effect.void,
                 isBrowserPartition: () => false,
+                isDisplayCaptureArmedForFrame: () => false,
                 getBrowserPartition: () => Effect.succeed("persist:test"),
                 reapplyZoom: () => Effect.void,
               }),
@@ -1332,6 +1716,7 @@ describe("DesktopWindow", () => {
                 setMainWindow: () => Effect.void,
                 prepareWebview: () => Effect.void,
                 isBrowserPartition: () => false,
+                isDisplayCaptureArmedForFrame: () => false,
                 getBrowserPartition: () => Effect.succeed("persist:test"),
                 reapplyZoom: () => Effect.void,
               }),
@@ -1548,6 +1933,7 @@ describe("DesktopWindow", () => {
                 setMainWindow: () => Effect.void,
                 prepareWebview: () => Effect.void,
                 isBrowserPartition: () => false,
+                isDisplayCaptureArmedForFrame: () => false,
                 getBrowserPartition: () => Effect.succeed("persist:test"),
                 reapplyZoom: () => Effect.void,
               }),

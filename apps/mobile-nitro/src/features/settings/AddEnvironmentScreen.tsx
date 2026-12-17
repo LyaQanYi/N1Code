@@ -8,6 +8,7 @@ import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
+import { CLOUD_AUTH_ENABLED } from "../../cloud/config.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
@@ -48,7 +49,7 @@ export function AddEnvironmentScreen() {
       mountedRef.current = false;
     };
   }, []);
-  // A pairing link (`t3nitro://connections/new?pairingUrl=…`) fills the form; it never connects.
+  // A pairing link (`n1nitro://connections/new?pairingUrl=…`) fills the form; it never connects.
   const linkedPairingUrl =
     (useRoute().params as SettingsRoutes["AddEnvironment"])?.pairingUrl ?? "";
   const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);
@@ -209,7 +210,7 @@ export function AddEnvironmentScreen() {
               )}
             </View>
             <Text fontSize={14} color={overlay} numberOfLines={0}>
-              {m(msg`Scan the code from ${{ command: "t3 pair" }} or desktop Connections settings`)}
+              {m(msg`Scan the code from ${{ command: "n1 pair" }} or desktop Connections settings`)}
             </Text>
           </View>
         </Pressable>
@@ -266,7 +267,7 @@ export function AddEnvironmentScreen() {
           </Text>
         </View>
 
-        <T3ConnectSection key="connect" />
+        {CLOUD_AUTH_ENABLED ? <T3ConnectSection key="connect" /> : null}
       </ScrollPage>
     </View>
   );

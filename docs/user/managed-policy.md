@@ -35,13 +35,13 @@ A managed policy lets an administrator set defaults, lock settings, and restrict
 
 Use **one** source per machine (having both a native policy and a policy file prevents N1 Code from starting):
 
-| OS          | Native policy                                                                     | Policy file (admin-writable only)                 |
-| ----------- | --------------------------------------------------------------------------------- | ------------------------------------------------- |
-| **macOS**   | Device configuration profile for `com.t3tools.t3code`                             | `/Library/Application Support/T3Code/policy.json` |
-| **Windows** | GPO template or `Policy` (`REG_SZ`) under `HKLM\SOFTWARE\Policies\T3Tools\T3Code` | `C:\Program Files\T3Code\policy.json`             |
-| **Linux**   | —                                                                                 | `/etc/t3code/policy.json`                         |
+| OS          | Native policy                                                                    | Policy file (admin-writable only)                 |
+| ----------- | -------------------------------------------------------------------------------- | ------------------------------------------------- |
+| **macOS**   | Device configuration profile for `com.n1code.n1code`                             | `/Library/Application Support/N1Code/policy.json` |
+| **Windows** | GPO template or `Policy` (`REG_SZ`) under `HKLM\SOFTWARE\Policies\N1Code\N1Code` | `C:\Program Files\N1Code\policy.json`             |
+| **Linux**   | —                                                                                | `/etc/n1code/policy.json`                         |
 
-- **macOS profile**: Generate `macos/t3code.mobileconfig` with `n1 policy templates <dir> --policy policy.json` (or `plutil -convert xml1 -o com.t3tools.t3code.plist policy.json`). Deploy as a single device profile (profiles cannot represent `null`; use a policy file if needed).
+- **macOS profile**: Generate `macos/t3code.mobileconfig` with `n1 policy templates <dir> --policy policy.json` (or `plutil -convert xml1 -o com.n1code.n1code.plist policy.json`). Deploy as a single device profile (profiles cannot represent `null`; use a policy file if needed).
 - **Windows GPO**: Generate `windows/t3code.admx` and `windows/en-US/t3code.adml` with `n1 policy templates <dir>`, import into `PolicyDefinitions`/Intune under **Computer Configuration → Administrative Templates → N1 Code**, set **Organization**, run `gpupdate /target:computer /force`, and restart N1 Code.
 - **Windows registry**: Set `Policy` (`REG_SZ`) to single-line JSON (do not mix with GPO template values).
 
@@ -127,5 +127,5 @@ Remote desktop auto-updates are hard-disabled in N1 Code builds ([Updating N1 Co
 ## What a policy does not cover
 
 - **Provider CLIs**: Restrict underlying CLIs with their own managed settings (e.g., Claude Code managed settings).
-- **WSL**: Managed Windows desktop disables its WSL environment; a server started manually inside WSL reads `/etc/t3code/policy.json` in that distro.
+- **WSL**: Managed Windows desktop disables its WSL environment; a server started manually inside WSL reads `/etc/n1code/policy.json` in that distro.
 - **Local admins / port forwarding**: Administrators can modify policies or N1 Code binaries, and users can still port-forward loopback sockets with external tools. Use OS/MDM controls for binary integrity and network isolation.

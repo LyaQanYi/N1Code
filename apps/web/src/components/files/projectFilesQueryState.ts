@@ -3,9 +3,12 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react";
 import {
   type EnvironmentId,
+  N1_PROJECT_FILE_NAME,
+  type ProjectId,
   type ProjectListEntriesResult,
   ProjectReadFileError,
   type ProjectReadFileResult,
+  type ProjectResolveConfigResult,
   T3_PROJECT_FILE_NAME,
 } from "@n1code/contracts";
 import * as Cause from "effect/Cause";
@@ -27,6 +30,9 @@ const EMPTY_PROJECT_ENTRIES_QUERY_ATOM = Atom.make(
 const EMPTY_PROJECT_FILE_QUERY_ATOM = Atom.make(
   AsyncResult.initial<ProjectReadFileResult, never>(false),
 ).pipe(Atom.withLabel("project-file-query:empty"));
+const EMPTY_PROJECT_CONFIG_QUERY_ATOM = Atom.make(
+  AsyncResult.initial<ProjectResolveConfigResult, never>(false),
+).pipe(Atom.withLabel("project-config-query:empty"));
 export function optimisticFileAtom(
   environmentId: EnvironmentId,
   cwd: string,
@@ -68,6 +74,44 @@ function getProjectEntriesQueryAtom(
   });
 }
 
+// Track every projectId variant queried per (environmentId, cwd) so saving n1.json/t3.json
+// invalidates both unkeyed and projectId-keyed config queries.
+const trackedProjectConfigIds = new Map<string, Set<ProjectId | undefined>>();
+
+function projectConfigTrackingKey(environmentId: EnvironmentId, cwd: string): string {
+  return JSON.stringify([environmentId, cwd]);
+}
+
+export function getProjectConfigQueryAtom(
+  environmentId: EnvironmentId,
+  cwd: string,
+  projectId?: ProjectId,
+) {
+  const key = projectConfigTrackingKey(environmentId, cwd);
+  let ids = trackedProjectConfigIds.get(key);
+  if (ids === undefined) {
+    ids = new Set();
+    trackedProjectConfigIds.set(key, ids);
+  }
+  ids.add(projectId);
+  return projectEnvironment.resolveConfig({
+    environmentId,
+    input: { cwd, ...(projectId !== undefined ? { projectId } : {}) },
+  });
+}
+
+function refreshProjectConfigQueries(environmentId: EnvironmentId, cwd: string): void {
+  const ids = trackedProjectConfigIds.get(projectConfigTrackingKey(environmentId, cwd));
+  if (ids === undefined || ids.size === 0) {
+    appAtomRegistry.refresh(getProjectConfigQueryAtom(environmentId, cwd));
+    return;
+  }
+  const toRefresh = new Set<ProjectId | undefined>([undefined, ...ids]);
+  for (const projectId of toRefresh) {
+    appAtomRegistry.refresh(getProjectConfigQueryAtom(environmentId, cwd, projectId));
+  }
+}
+
 export function getProjectFileQueryAtom(
   environmentId: EnvironmentId,
   cwd: string,
@@ -78,7 +122,9 @@ export function getProjectFileQueryAtom(
     input: {
       cwd,
       relativePath: relativePath ?? EMPTY_PROJECT_FILE_PATH,
-      ...(relativePath === T3_PROJECT_FILE_NAME ? { allowMissing: true } : {}),
+      ...(relativePath === N1_PROJECT_FILE_NAME || relativePath === T3_PROJECT_FILE_NAME
+        ? { allowMissing: true }
+        : {}),
     },
   });
 }
@@ -151,6 +197,9 @@ export function confirmProjectFileQueryData(
   });
   releaseUnsavedFile(atom);
   appAtomRegistry.refresh(queryAtom);
+  if (relativePath === N1_PROJECT_FILE_NAME || relativePath === T3_PROJECT_FILE_NAME) {
+    refreshProjectConfigQueries(environmentId, cwd);
+  }
   return true;
 }
 
@@ -288,6 +337,37 @@ export function useProjectFileQuery(
     isNotFile,
     // A folder error overrides cached contents retained across failed refreshes.
     isFile: !isNotFile && (data !== null || readError?.failure === "binary_file"),
+    refresh,
+  };
+}
+
+export function useProjectConfigQuery(
+  environmentId: EnvironmentId,
+  cwd: string,
+  enabled = true,
+  projectId?: ProjectId,
+  resolve: MessageResolver = m,
+): ProjectQueryState<ProjectResolveConfigResult> {
+  const fileAccess = useFilesystemReadAccess(environmentId, resolve);
+  const { canReadFiles } = fileAccess;
+  const atom =
+    enabled && canReadFiles
+      ? getProjectConfigQueryAtom(environmentId, cwd, projectId)
+      : EMPTY_PROJECT_CONFIG_QUERY_ATOM;
+  const result = useAtomValue(atom);
+  const refreshAtom = useAtomRefresh(atom);
+  const refresh = () => refreshAtom();
+  const cause = failureCause(result);
+
+  return {
+    data: canReadFiles ? AsyncResult.getOrElse(result, () => null) : null,
+    error:
+      !enabled || fileAccess.isPending
+        ? null
+        : canReadFiles
+          ? errorMessage(cause, resolve)
+          : (fileAccess.error ?? resolve(msg("This connection cannot read host files."))),
+    isPending: enabled && (fileAccess.isPending || result.waiting),
     refresh,
   };
 }

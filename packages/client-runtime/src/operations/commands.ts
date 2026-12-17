@@ -50,6 +50,7 @@ import {
   getInitialServerConfig,
   isLostTransportCause,
   request,
+  requestGuarded,
   requestInSession,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
@@ -479,7 +480,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
         readonly force?: boolean;
       },
 ) {
-  return yield* request(WS_METHODS.projectsMutate, mutation);
+  return yield* requestGuarded(WS_METHODS.projectsMutate, mutation);
 });
 
 export const createProject = Effect.fn("EnvironmentCommands.createProject")(function* (

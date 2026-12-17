@@ -527,7 +527,7 @@ class HybridT3Clerk : HybridT3ClerkSpec() {
 
   private fun oauthRedirectUrl(context: Context): String {
     val isDebug = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
-    val scheme = if (isDebug) "t3nitro-dev" else "t3nitro"
+    val scheme = if (isDebug) "n1nitro-dev" else "n1nitro"
     return "$scheme://oauth-callback"
   }
 

@@ -513,12 +513,17 @@ import {
   SourceControlSignInResult,
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
+import { ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
+import { ModelSelection } from "./modelSelection.ts";
+import { RuntimeMode } from "./providerPolicy.ts";
+import { PROJECT_FILE_NAMES, T3ProjectFile, T3ProjectFileScript } from "./t3ProjectFile.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
   projectsListIgnoredFiles: "projects.listIgnoredFiles",
   projectsReadFile: "projects.readFile",
+  projectsResolveConfig: "projects.resolveConfig",
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
@@ -1780,6 +1785,76 @@ const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
   error: Schema.Union([ProjectReadFileError, EnvironmentAuthorizationError]),
 });
 
+export const ProjectFileNameSchema = Schema.Literals(PROJECT_FILE_NAMES);
+
+const ProjectConfigSettingSource = Schema.Literals([
+  "environment",
+  "project",
+  ...PROJECT_FILE_NAMES,
+]);
+export type ProjectConfigSettingSource = typeof ProjectConfigSettingSource.Type;
+
+const ProjectResolveConfigInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  projectId: Schema.optional(ProjectId),
+});
+
+const ProjectResolveConfigIssue = Schema.Struct({
+  operation: Schema.Literals(["read", "decode"]),
+  fileName: ProjectFileNameSchema,
+  filePath: Schema.String,
+  message: Schema.String,
+});
+export type ProjectResolveConfigIssue = typeof ProjectResolveConfigIssue.Type;
+
+const ProjectResolveConfigEffectiveSettings = Schema.Struct({
+  defaultThreadEnvMode: ThreadEnvMode,
+  worktreeSubmodules: WorktreeSubmodules,
+  newWorktreesStartFromOrigin: Schema.Boolean,
+  defaultRuntimeMode: RuntimeMode,
+  defaultModelSelection: Schema.NullOr(ModelSelection),
+});
+
+const ProjectResolveConfigSources = Schema.Struct({
+  defaultThreadEnvMode: ProjectConfigSettingSource,
+  worktreeSubmodules: ProjectConfigSettingSource,
+  newWorktreesStartFromOrigin: ProjectConfigSettingSource,
+  defaultRuntimeMode: ProjectConfigSettingSource,
+  defaultModelSelection: ProjectConfigSettingSource,
+});
+
+const ProjectResolveConfigResult = Schema.Struct({
+  status: Schema.Literals(["missing", "valid", "invalid"]),
+  fileName: Schema.NullOr(ProjectFileNameSchema),
+  filePath: Schema.NullOr(Schema.String),
+  file: Schema.NullOr(T3ProjectFile),
+  scripts: Schema.Array(T3ProjectFileScript),
+  effectiveSettings: ProjectResolveConfigEffectiveSettings,
+  sources: ProjectResolveConfigSources,
+  error: Schema.NullOr(ProjectResolveConfigIssue),
+});
+export type ProjectResolveConfigResult = typeof ProjectResolveConfigResult.Type;
+
+export class ProjectResolveConfigError extends Schema.TaggedError<ProjectResolveConfigError>()(
+  "ProjectResolveConfigError",
+  {
+    cwd: Schema.optional(TrimmedNonEmptyString),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return this.cwd
+      ? `Failed to resolve project configuration in '${this.cwd}'.`
+      : "Failed to resolve project configuration.";
+  }
+}
+
+const WsProjectsResolveConfigRpc = Rpc.make(WS_METHODS.projectsResolveConfig, {
+  payload: ProjectResolveConfigInput,
+  success: ProjectResolveConfigResult,
+  error: Schema.Union([ProjectResolveConfigError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   payload: ProjectWriteFileInput,
   success: ProjectWriteFileResult,
@@ -2837,6 +2912,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsListEntriesRpc,
   WsProjectsListIgnoredFilesRpc,
   WsProjectsReadFileRpc,
+  WsProjectsResolveConfigRpc,
   WsProjectsSearchContentsRpc,
   WsProjectsSearchEntriesRpc,
   WsProjectsEnsureScratchRpc,

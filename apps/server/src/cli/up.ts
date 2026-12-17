@@ -148,18 +148,19 @@ const formatSetup = (setup: Setup, hints: Hints) => {
   // This home's access settings reach no service, so only the service is shown.
   if (service.otherBaseDir !== undefined) {
     return [
-      `  ${"Service".padEnd(15)}installed for another T3 home · ${service.otherBaseDir}`,
+      `  ${"Service".padEnd(15)}installed for another N1 home · ${service.otherBaseDir}`,
       "",
       `Pass \`${BootService.formatBootServiceBaseDirOption(service.otherBaseDir)}\` to manage it.`,
     ].join("\n");
   }
+  const activeVersion = service.activeVersion ?? service.installedVersion ?? packageJson.version;
   const rows: ReadonlyArray<readonly [string, string]> = [
     [
       "Service",
       !service.supported
         ? "unavailable"
         : service.installed
-          ? `installed · t3@${service.installedVersion ?? packageJson.version}`
+          ? `installed · n1@${activeVersion}`
           : "not installed",
     ],
     ...(setup.connect === null
@@ -386,7 +387,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     yield* printServeCommand("Background service unavailable.");
   } else {
     if (newer) {
-      yield* Console.log(`Keeping installed service version t3@${installedVersion}.`);
+      yield* Console.log(`Keeping installed service version n1@${installedVersion}.`);
     }
     if (update && !interactive) {
       yield* Console.log("Updating N1 Code. Running agent turns will stop.");
@@ -435,7 +436,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
         }
         if (outcome === "skipped") {
           yield* Console.log(
-            "The installed service was not restarted. Run `t3 service status` to see why.",
+            "The installed service was not restarted. Run `n1 service status` to see why.",
           );
         }
         started = outcome === "restarted";
@@ -482,12 +483,11 @@ export const upCommand = Command.make("up", {
     "Set up remote access and the N1 Code background service. Access flags skip the question, and routes not named keep their settings. Without a terminal, a needed restart runs without asking and stops running agent turns.",
   ),
   Command.withExamples([
-    { command: "t3 up", description: "Choose remote access." },
-    { command: "t3 up --connect", description: "Turn on T3 Connect. Keep other settings." },
-    { command: "t3 up --lan", description: "Allow LAN access with pairing codes." },
-    { command: "t3 up --no-lan", description: "Stop LAN access." },
-    { command: "t3 up --yes", description: "Take the defaults with no questions." },
-    { command: "t3 status --json", description: "Read the settings from a script." },
+    { command: "n1 up", description: "Choose remote access." },
+    { command: "n1 up --lan", description: "Allow LAN access with pairing codes." },
+    { command: "n1 up --no-lan", description: "Stop LAN access." },
+    { command: "n1 up --yes", description: "Take the defaults with no questions." },
+    { command: "n1 status --json", description: "Read the settings from a script." },
   ]),
   Command.withHandler((flags) => runCloudCommand(flags, setUp(flags), { quietLogs: true })),
 );
@@ -496,7 +496,7 @@ export const connectCommand = Command.make("connect", {
   ...projectLocationFlags,
   headless: headlessFlag,
 }).pipe(
-  Command.withDescription("Set up T3 Connect for this machine. Same as `t3 up --connect`."),
+  Command.withDescription("Set up T3 Connect for this machine. Same as `n1 up --connect`."),
   Command.withHandler((flags) =>
     runCloudCommand(
       flags,
@@ -507,13 +507,16 @@ export const connectCommand = Command.make("connect", {
   Command.withSubcommands(connectSubcommands),
 );
 
-/** `t3 status --json`, for scripts and agents. */
+/** `n1 status --json`, for scripts and agents. */
 const setupJson = (setup: Setup) =>
   JSON.stringify(
     {
       service: {
         supported: setup.service.supported,
         installed: setup.service.installed,
+        cliVersion: setup.service.cliVersion ?? packageJson.version,
+        activeVersion: setup.service.activeVersion ?? setup.service.installedVersion ?? null,
+        pendingVersion: setup.service.pendingVersion ?? null,
         installedVersion: setup.service.installedVersion ?? null,
         otherBaseDir: setup.service.otherBaseDir ?? null,
       },
@@ -538,8 +541,8 @@ export const statusCommand = Command.make("status", {
 }).pipe(
   Command.withDescription("Show service setup and remote access settings."),
   Command.withExamples([
-    { command: "t3 status", description: "Show the settings." },
-    { command: "t3 status --json", description: "Print them for scripts and agents." },
+    { command: "n1 status", description: "Show the settings." },
+    { command: "n1 status --json", description: "Print them for scripts and agents." },
   ]),
   Command.withHandler(
     Effect.fn("cli.status")(function* (flags) {

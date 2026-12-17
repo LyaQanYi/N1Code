@@ -21,9 +21,12 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts";
 
-const PREVIEW_PARTITION_PREFIX = "persist:t3code-preview-";
+const PERSIST_PARTITION_PREFIX = "persist:";
+const PREVIEW_PARTITION_PREFIX = `${PERSIST_PARTITION_PREFIX}n1code-preview-`;
 /** Ephemeral partitions omit persist: but retain a product prefix so the webview gate recognizes them. */
-const PREVIEW_EPHEMERAL_PARTITION_PREFIX = "t3code-preview-ephemeral-";
+const PREVIEW_EPHEMERAL_PARTITION_PREFIX = "n1code-preview-ephemeral-";
+const LEGACY_PREVIEW_PARTITION_PREFIX = `${PERSIST_PARTITION_PREFIX}t3code-preview-`;
+const LEGACY_PREVIEW_EPHEMERAL_PARTITION_PREFIX = "t3code-preview-ephemeral-";
 const PROFILE_PARTITION_MARKER = "profile-";
 
 export type BrowserSessionPartitionNamespace = "profile";
@@ -161,7 +164,8 @@ const certificateApprovalKey = ({ origin, fingerprint, error }: CertificateAppro
   JSON.stringify([origin, fingerprint, error]);
 
 /** Kept beside the profile's cookies, so it lives and dies with them. */
-const CERTIFICATE_APPROVALS_FILE = "t3code-certificate-approvals.json";
+const CERTIFICATE_APPROVALS_FILE = "n1code-certificate-approvals.json";
+const LEGACY_CERTIFICATE_APPROVALS_FILE = "t3code-certificate-approvals.json";
 
 /** Server-chosen certificate names must not add lines or flood the prompt. */
 const promptCertificateName = (name: string): string => {
@@ -439,6 +443,22 @@ ${{ url: truncateForPrompt(url) }}`),
 
   const certificateTrust = new WeakMap<Session, CertificateTrust>();
   const writeCertificateApprovals = yield* Semaphore.make(1);
+  const readApprovalsFile = Effect.fn("BrowserSession.readApprovalsFile")(function* (
+    file: string,
+  ): Effect.fn.Return<ReadonlyArray<CertificateApproval> | undefined> {
+    return yield* fileSystem.readFileString(file).pipe(
+      Effect.flatMap(decodeCertificateApprovals),
+      Effect.catchTags({
+        PlatformError: (error) =>
+          error.reason._tag === "NotFound" ? Effect.undefined : Effect.fail(error),
+      }),
+      Effect.catch((cause) =>
+        Effect.logWarning("Ignored saved certificate approvals.", { file, cause }).pipe(
+          Effect.as([] as ReadonlyArray<CertificateApproval>),
+        ),
+      ),
+    );
+  });
   const loadCertificateTrust = Effect.fn("BrowserSession.loadCertificateTrust")(function* (
     browserSession: Session,
   ) {
@@ -446,21 +466,16 @@ ${{ url: truncateForPrompt(url) }}`),
       browserSession.storagePath == null
         ? null
         : path.join(browserSession.storagePath, CERTIFICATE_APPROVALS_FILE);
+    const legacyFile =
+      browserSession.storagePath == null
+        ? null
+        : path.join(browserSession.storagePath, LEGACY_CERTIFICATE_APPROVALS_FILE);
     const approvals: ReadonlyArray<CertificateApproval> =
       file === null
         ? []
-        : yield* fileSystem.readFileString(file).pipe(
-            Effect.flatMap(decodeCertificateApprovals),
-            Effect.catchTags({
-              PlatformError: (error) =>
-                error.reason._tag === "NotFound" ? Effect.succeed([]) : Effect.fail(error),
-            }),
-            Effect.catch((cause) =>
-              Effect.logWarning("Ignored saved certificate approvals.", { file, cause }).pipe(
-                Effect.as([]),
-              ),
-            ),
-          );
+        : ((yield* readApprovalsFile(file)) ??
+          (legacyFile === null ? undefined : yield* readApprovalsFile(legacyFile)) ??
+          []);
     const trust: CertificateTrust = {
       file,
       approvals: new Map(approvals.map((approval) => [certificateApprovalKey(approval), approval])),
@@ -472,12 +487,18 @@ ${{ url: truncateForPrompt(url) }}`),
     file: string,
     approvals: ReadonlyMap<string, CertificateApproval>,
   ) {
-    if (approvals.size === 0) return yield* fileSystem.remove(file, { force: true });
+    const legacyFile = path.join(path.dirname(file), LEGACY_CERTIFICATE_APPROVALS_FILE);
+    if (approvals.size === 0) {
+      yield* fileSystem.remove(file, { force: true });
+      yield* fileSystem.remove(legacyFile, { force: true });
+      return;
+    }
     yield* fileSystem.makeDirectory(path.dirname(file), { recursive: true });
     yield* fileSystem.writeFileString(
       file,
       yield* encodeCertificateApprovals([...approvals.values()]),
     );
+    yield* fileSystem.remove(legacyFile, { force: true });
   });
   /**
    * Saved before it is trusted, so a failed write cannot leave an approval that
@@ -680,22 +701,87 @@ ${{ url: truncateForPrompt(url) }}`),
 
   const sessionsRef = yield* SynchronizedRef.make<ReadonlyMap<string, Session>>(new Map());
 
+  const partitionStorageDirName = (partition: string): string | null =>
+    partition.startsWith(PERSIST_PARTITION_PREFIX)
+      ? partition.slice(PERSIST_PARTITION_PREFIX.length)
+      : null;
+
+  const resolvePartitionsDirectory = (): string | null => {
+    if (typeof app.getPath !== "function") return null;
+    for (const name of ["sessionData", "userData"] as const) {
+      try {
+        const base = app.getPath(name);
+        if (base !== "") return path.join(base, "Partitions");
+      } catch {
+        // Early bootstrap or minimal test mocks may not expose Electron paths.
+      }
+    }
+    return null;
+  };
+
+  const hasPartitionDirectory = Effect.fn("BrowserSession.hasPartitionDirectory")(function* (
+    directoryPath: string,
+  ) {
+    return yield* fileSystem.stat(directoryPath).pipe(
+      Effect.map((info) => info.type === "Directory"),
+      Effect.catchTags({
+        PlatformError: (error) =>
+          error.reason._tag === "NotFound" ? Effect.succeed(false) : Effect.fail(error),
+      }),
+      Effect.catch((cause) =>
+        Effect.logWarning("Ignored unreadable preview partition directory.", {
+          directoryPath,
+          cause,
+        }).pipe(Effect.as(false)),
+      ),
+    );
+  });
+
+  const derivePartitionCandidates = Effect.fn("BrowserSession.derivePartitionCandidates")(
+    function* (scope: string, persistent: boolean, namespace?: BrowserSessionPartitionNamespace) {
+      const digest = yield* crypto.digest(Digest.sha256, encodeScopeForDigest(scope)).pipe(
+        Effect.mapError(
+          (cause) =>
+            new BrowserSessionPartitionDerivationError({
+              scope,
+              cause,
+            }),
+        ),
+      );
+      const suffix = `${namespace === "profile" ? PROFILE_PARTITION_MARKER : ""}${Hex.encode(digest).slice(0, 20)}`;
+      const canonical = `${persistent ? PREVIEW_PARTITION_PREFIX : PREVIEW_EPHEMERAL_PARTITION_PREFIX}${suffix}`;
+      const legacy = persistent ? `${LEGACY_PREVIEW_PARTITION_PREFIX}${suffix}` : null;
+      return { canonical, legacy } as const;
+    },
+  );
+
+  const resolvePartition = Effect.fn("BrowserSession.resolvePartition")(function* (
+    sessions: ReadonlyMap<string, Session>,
+    candidates: { readonly canonical: string; readonly legacy: string | null },
+  ) {
+    const { canonical, legacy } = candidates;
+    if (legacy === null) return canonical;
+    if (sessions.has(canonical)) return canonical;
+    if (sessions.has(legacy)) return legacy;
+    const partitionsDir = resolvePartitionsDirectory();
+    if (partitionsDir === null) return canonical;
+    const canonicalDir = partitionStorageDirName(canonical);
+    const legacyDir = partitionStorageDirName(legacy);
+    if (canonicalDir === null || legacyDir === null) return canonical;
+    // Reuse a pre-rebrand partition in place so logins, storage, and cert approvals survive upgrades without risking rename lock failures.
+    if (yield* hasPartitionDirectory(path.join(partitionsDir, canonicalDir))) return canonical;
+    if (yield* hasPartitionDirectory(path.join(partitionsDir, legacyDir))) return legacy;
+    return canonical;
+  });
+
   const getPartition = Effect.fn("BrowserSession.getPartition")(function* (
     scope = "shared",
     persistent = true,
     namespace?: BrowserSessionPartitionNamespace,
   ) {
-    const digest = yield* crypto.digest(Digest.sha256, encodeScopeForDigest(scope)).pipe(
-      Effect.mapError(
-        (cause) =>
-          new BrowserSessionPartitionDerivationError({
-            scope,
-            cause,
-          }),
-      ),
-    );
-    const prefix = persistent ? PREVIEW_PARTITION_PREFIX : PREVIEW_EPHEMERAL_PARTITION_PREFIX;
-    return `${prefix}${namespace === "profile" ? PROFILE_PARTITION_MARKER : ""}${Hex.encode(digest).slice(0, 20)}`;
+    const candidates = yield* derivePartitionCandidates(scope, persistent, namespace);
+    const sessions = yield* SynchronizedRef.get(sessionsRef);
+    return yield* resolvePartition(sessions, candidates);
   });
 
   const getSession = Effect.fn("BrowserSession.getSession")(function* (
@@ -703,9 +789,9 @@ ${{ url: truncateForPrompt(url) }}`),
     persistent = true,
     namespace?: BrowserSessionPartitionNamespace,
   ) {
-    const partition = yield* getPartition(scope, persistent, namespace);
+    const candidates = yield* derivePartitionCandidates(scope, persistent, namespace);
     const preferredSystemLanguages = yield* electronApp.preferredSystemLanguages;
-    return yield* SynchronizedRef.modifyEffect(sessionsRef, (sessions) => {
+    const openSession = (sessions: ReadonlyMap<string, Session>, partition: string) => {
       const existing = sessions.get(partition);
       if (existing) return Effect.succeed([existing, sessions] as const);
       return Effect.try({
@@ -960,14 +1046,21 @@ ${{ url: truncateForPrompt(url) }}`),
           ),
         ),
       );
-    });
+    };
+    return yield* SynchronizedRef.modifyEffect(sessionsRef, (sessions) =>
+      resolvePartition(sessions, candidates).pipe(
+        Effect.flatMap((partition) => openSession(sessions, partition)),
+      ),
+    );
   });
 
   return BrowserSession.of({
     getPartition,
     isPartition: (partition) =>
       partition.startsWith(PREVIEW_PARTITION_PREFIX) ||
-      partition.startsWith(PREVIEW_EPHEMERAL_PARTITION_PREFIX),
+      partition.startsWith(PREVIEW_EPHEMERAL_PARTITION_PREFIX) ||
+      partition.startsWith(LEGACY_PREVIEW_PARTITION_PREFIX) ||
+      partition.startsWith(LEGACY_PREVIEW_EPHEMERAL_PARTITION_PREFIX),
     getSession,
     clearCookies: Effect.fn("BrowserSession.clearCookies")(function* (partitions?) {
       const sessions = yield* SynchronizedRef.get(sessionsRef);

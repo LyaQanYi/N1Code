@@ -37,12 +37,16 @@ export const KimiSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Home directory",
-        description: "Optional override for KIMI_CODE_HOME.",
+        description:
+          "Optional override for KIMI_CODE_HOME (default ~/.kimi-code). Isolates credentials and sessions for multi-account setups.",
         providerSettingsForm: {
           placeholder: "~/.kimi-code",
           clearWhenEmpty: "omit",
         },
       }),
+    ),
+    inheritHostAuthEnv: Schema.optionalKey(Schema.Boolean).pipe(
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     serverUrl: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
@@ -87,6 +91,44 @@ export const KimiSettings = makeProviderSettingsSchema(
   },
 );
 export type KimiSettings = typeof KimiSettings.Type;
+
+export type KimiApiKeySource = "instance-env" | "host-env" | "none";
+
+export function isDefaultKimiInstance(instanceId: string | undefined): boolean {
+  return instanceId === undefined || instanceId === "kimi";
+}
+
+export function hasCustomKimiHomeDir(
+  settings: Pick<KimiSettings, "homeDir">,
+  instanceEnvironment?: ReadonlyArray<{ readonly name: string; readonly value: unknown }>,
+): boolean {
+  if (settings.homeDir.trim().length > 0) return true;
+  if (instanceEnvironment === undefined) return false;
+  return instanceEnvironment.some(
+    (variable) =>
+      variable.name.toUpperCase() === KIMI_HOME_ENV_VAR &&
+      typeof variable.value === "string" &&
+      variable.value.trim().length > 0,
+  );
+}
+
+/**
+ * Default Kimi instances without a custom home directory inherit host `KIMI_API_KEY` unless opted out.
+ * Non-default or custom-`homeDir` instances strip host `KIMI_API_KEY` unless explicitly opted in.
+ */
+export function resolveKimiInheritHostAuthEnv(input: {
+  readonly settings: Pick<KimiSettings, "homeDir" | "inheritHostAuthEnv">;
+  readonly instanceId?: string | undefined;
+  readonly instanceEnvironment?: ReadonlyArray<{ readonly name: string; readonly value: unknown }>;
+}): boolean {
+  if (typeof input.settings.inheritHostAuthEnv === "boolean") {
+    return input.settings.inheritHostAuthEnv;
+  }
+  return (
+    isDefaultKimiInstance(input.instanceId) &&
+    !hasCustomKimiHomeDir(input.settings, input.instanceEnvironment)
+  );
+}
 
 export function resolveKimiBinaryPath(settings: Pick<KimiSettings, "binaryPath">): string {
   const custom = settings.binaryPath.trim();

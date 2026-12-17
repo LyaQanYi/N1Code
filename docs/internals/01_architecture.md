@@ -70,5 +70,42 @@ Native modules never load on the Electron main process startup path. Native capa
 crash or stall (such as accessibility or window-capture helpers) run in isolated child processes or
 workers with deadlines, never as top-level imports in main.
 
+## Fork governance and single decision authorities
+
+N1 Code tracks upstream T3 Code releases over time. Do **not** mechanically split large upstream
+files—such as [Orchestrator.ts](../../apps/server/src/orchestration-v2/Orchestrator.ts),
+[ProjectionStore.ts](../../apps/server/src/orchestration-v2/ProjectionStore.ts), or
+[ChatView.tsx](../../apps/web/src/components/ChatView.tsx)—purely by line count. Line-count splits
+create widespread merge conflicts on upstream syncs without fixing correctness; the recurring bugs
+come from duplicating the same business decision across multiple call sites, not from file length.
+
+Instead, converge cross-cutting fork rules behind **single decision authority modules** that server
+handlers, MCP tools, CLI commands, and clients all read from:
+
+1. **Merge target & eligibility.** Child worktree target resolution, active-run checks, snapshot
+   staleness, and clean rollback belong in
+   [WorktreeMergeCoordination.ts](../../apps/server/src/git/WorktreeMergeCoordination.ts) and
+   [WorktreeCollectMergeService.ts](../../apps/server/src/git/WorktreeCollectMergeService.ts).
+2. **Project defaults & config source.** Project file precedence (`n1.json` over legacy `t3.json`)
+   and effective project settings resolution belong in
+   [T3ProjectFileLoader.ts](../../apps/server/src/project/T3ProjectFileLoader.ts) and the
+   `projects.resolveConfig` RPC in [rpc.ts](../../packages/contracts/src/rpc.ts).
+3. **Provider capabilities & auth.** Effective `Solo` / `Orchestrate` resolution and degradation
+   reasons belong in
+   [`resolveEffectiveOrchestrationState`](../../packages/contracts/src/providerPolicy.ts) fed by
+   each provider adapter's declared/session capabilities—never ad-hoc provider-name checks in UI or
+   prompt assembly.
+4. **Release artifacts & managed launchers.** CLI archive naming, checksum verification, release
+   URLs, and N1-owned launcher/runtime management belong in
+   [cliRelease.ts](../../packages/shared/src/cliRelease.ts) and
+   [pinnedRuntimeLaunchers.ts](../../apps/server/src/cloud/pinnedRuntimeLaunchers.ts) (keeping
+   `~/.n1` isolated from co-installed upstream `~/.t3`).
+
+**Provider expansion rule:** Converge shared cross-cutting provider primitives (process lifecycle,
+auth/secret isolation, MCP readiness, and adapter test coverage) across existing fork-native
+providers before adding new providers to the roster. Retain upstream cloud/relay/OTLP modules behind
+their compile-time and runtime gates rather than mass-deleting them, so upstream syncs stay
+low-conflict (see [fork sync runbook](../operations/fork-sync.md)).
+
 See the [glossary](./00_glossary.md) for shared terms and the
 [development runbook](../operations/00_development.md) for setup and checks.

@@ -12,7 +12,30 @@ N1 Code stores its database, settings, and logs in `~/.n1` (override with `--bas
 
 ## Command line (`n1`)
 
-Install the `@n1-code/cli` npm package globally to get the `n1` command (requires Node.js):
+Install the `n1` CLI either as a standalone archive (no Node.js required) or via npm.
+
+### Standalone installer (recommended — no Node.js required)
+
+Downloads the release archive (`n1-<version>-<platform>-<arch>.tar.gz` or `.zip`) from [GitHub Releases](https://github.com/LyaQanYi/N1Code/releases), verifies it against `SHA256SUMS` and runtime identity, unpacks it into `~/.n1/runtime/versions/<version>`, and links `n1` into `~/.local/bin`:
+
+**macOS (Apple Silicon) and Linux (`x64`, `arm64`):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/LyaQanYi/N1Code/main/scripts/install.sh | sh
+```
+
+**Windows (`x64`, `arm64`, PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/LyaQanYi/N1Code/main/scripts/install.ps1 | iex
+```
+
+- Supported standalone archive platforms: `darwin-arm64`, `linux-x64`, `linux-arm64`, `win32-x64`, and `win32-arm64` (Linux archives require glibc; Intel Macs and musl systems such as Alpine should use npm, the desktop app, or [build from source](#build-from-source)).
+- Optional environment variables: `T3CODE_VERSION` (pin an exact version), `T3CODE_CHANNEL` (`stable` or `nightly`), `T3CODE_HOME` (default `~/.n1`), `T3CODE_INSTALL_BIN_DIR` (default `~/.local/bin`), and `T3CODE_RELEASE_BASE_URL` (custom release mirror).
+
+### npm package (`@n1-code/cli`, requires Node.js 24+)
+
+Install `@n1-code/cli` globally to register the `n1` command:
 
 ```bash
 npm i -g @n1-code/cli
@@ -33,6 +56,7 @@ npx @n1-code/cli
 | Start server without browser  | `n1 serve`                                                              |
 | Set up LAN remote access      | `n1 up --lan` ([Remote access](./remote-access.md))                     |
 | Run in the background         | `n1 service install` ([Background service](./background-service.md))    |
+| Update standalone CLI         | `n1 update` ([Updating N1 Code](./updating.md))                         |
 | Reclaim database space        | `n1 doctor` ([Details](./background-service.md#reclaim-database-space)) |
 | Uninstall background service  | `n1 uninstall`                                                          |
 
@@ -40,9 +64,9 @@ If `n1` reports a server is already running, connect with `n1 pair` or pass a se
 
 ## Desktop app
 
-Download desktop builds for macOS, Windows, and Linux from [GitHub Releases](https://github.com/LyaQanYi/N1Code/releases), or build from source.
+Download desktop builds (`macOS arm64`, `Linux x64`, `Windows x64`) and standalone CLI archives (`SHA256SUMS` included) from [GitHub Releases](https://github.com/LyaQanYi/N1Code/releases), or build from source.
 
-- **Linux AppImage**: `chmod +x ./N1-Code-*.AppImage && ./N1-Code-*.AppImage` (x86_64 and ARM64).
+- **Linux AppImage**: `chmod +x ./N1-Code-*.AppImage && ./N1-Code-*.AppImage`.
 - **Debian / Ubuntu**: `sudo apt install ./N1-Code-*.deb`
 - **Auto-updates**: Remote desktop auto-updates are hard-disabled in N1 Code. Install newer releases manually from GitHub Releases or rebuild from source ([Updating N1 Code](./updating.md)).
 

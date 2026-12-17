@@ -1,10 +1,20 @@
-const DEFAULT_MARKETING_SITE_URL = "https://t3.codes";
+const DEFAULT_REPOSITORY_URL = "https://github.com/LyaQanYi/N1Code";
+const DEFAULT_LEGAL_URL = `${DEFAULT_REPOSITORY_URL}/blob/main/LICENSE`;
+const DEFAULT_ALLOWED_LEGAL_DOCUMENT_URLS = [
+  DEFAULT_LEGAL_URL,
+  `${DEFAULT_REPOSITORY_URL}/blob/main/TRADEMARK.md`,
+  `${DEFAULT_REPOSITORY_URL}/blob/main/SECURITY.md`,
+  `${DEFAULT_REPOSITORY_URL}/blob/main/docs/user/telemetry.md`,
+  DEFAULT_REPOSITORY_URL,
+] as const;
 
-function resolveMarketingSiteUrl(override: string | undefined): URL {
+function resolveMarketingSiteOverride(override: string | undefined): URL | null {
+  const trimmed = override?.trim();
+  if (!trimmed) return null;
   try {
-    const url = new URL(override?.trim() || DEFAULT_MARKETING_SITE_URL);
+    const url = new URL(trimmed);
     if (url.protocol !== "https:" && url.protocol !== "http:") {
-      return new URL(DEFAULT_MARKETING_SITE_URL);
+      return null;
     }
 
     url.search = "";
@@ -12,27 +22,9 @@ function resolveMarketingSiteUrl(override: string | undefined): URL {
     url.pathname = `${url.pathname.replace(/\/+$/, "")}/`;
     return url;
   } catch {
-    return new URL(DEFAULT_MARKETING_SITE_URL);
+    return null;
   }
 }
-
-const MARKETING_SITE_URL = resolveMarketingSiteUrl(process.env.EXPO_PUBLIC_MARKETING_SITE_URL);
-
-function marketingSiteDocumentUrl(path: string): string {
-  return new URL(path, MARKETING_SITE_URL).toString();
-}
-
-const PRIVACY_POLICY_URL = marketingSiteDocumentUrl("privacy-policy");
-const SECURITY_POLICY_URL = marketingSiteDocumentUrl("security-policy");
-const TERMS_OF_SERVICE_URL = marketingSiteDocumentUrl("terms-of-service");
-export const LEGAL_URL = marketingSiteDocumentUrl("legal");
-
-const ALLOWED_LEGAL_DOCUMENT_URLS = [
-  LEGAL_URL,
-  PRIVACY_POLICY_URL,
-  TERMS_OF_SERVICE_URL,
-  SECURITY_POLICY_URL,
-] as const;
 
 function webDocumentIdentity(value: string): string | null {
   try {
@@ -46,10 +38,37 @@ function webDocumentIdentity(value: string): string | null {
   }
 }
 
+function resolveLegalDocuments(override: string | undefined): {
+  readonly legalUrl: string;
+  readonly allowedUrls: ReadonlyArray<string>;
+} {
+  const siteUrl = resolveMarketingSiteOverride(override);
+  if (siteUrl === null) {
+    return {
+      legalUrl: DEFAULT_LEGAL_URL,
+      allowedUrls: DEFAULT_ALLOWED_LEGAL_DOCUMENT_URLS,
+    };
+  }
+  const legalUrl = new URL("legal", siteUrl).toString();
+  return {
+    legalUrl,
+    allowedUrls: [
+      legalUrl,
+      new URL("privacy-policy", siteUrl).toString(),
+      new URL("terms-of-service", siteUrl).toString(),
+      new URL("security-policy", siteUrl).toString(),
+    ],
+  };
+}
+
+const RESOLVED_LEGAL_DOCUMENTS = resolveLegalDocuments(process.env.EXPO_PUBLIC_MARKETING_SITE_URL);
+
+export const LEGAL_URL = RESOLVED_LEGAL_DOCUMENTS.legalUrl;
+
 const ALLOWED_LEGAL_DOCUMENT_IDENTITIES = new Set(
-  ALLOWED_LEGAL_DOCUMENT_URLS.map(webDocumentIdentity).filter(
-    (value): value is string => value !== null,
-  ),
+  RESOLVED_LEGAL_DOCUMENTS.allowedUrls
+    .map(webDocumentIdentity)
+    .filter((value): value is string => value !== null),
 );
 
 export function isLegalDocumentUrl(value: string): boolean {

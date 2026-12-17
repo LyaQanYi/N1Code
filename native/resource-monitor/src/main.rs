@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::{self, BufRead, BufWriter, Write};
+use std::io::{self, BufRead, BufWriter, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -15,6 +15,7 @@ const PROCESS_START_TIME_PRECISION_MS: u64 = 1_000;
 const HISTORY_RETENTION_MS: u64 = 60 * 60_000;
 const MAX_HISTORY_SNAPSHOTS: usize = 3_600;
 const INPUT_QUEUE_CAPACITY: usize = 64;
+const MAX_INPUT_LINE_BYTES: usize = 64 * 1024;
 const MAX_HISTORY_RETAINED_ENTRIES: usize = 20_000;
 const MAX_HISTORY_RETAINED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PROCESS_NAME_BYTES: usize = 1_024;
@@ -202,7 +203,7 @@ struct ProcessTableEvent<'a, T> {
     processes: Vec<T>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 mod mac_process_identities {
     use serde::Serialize;
     use std::ffi::{CStr, c_char, c_void};
@@ -217,6 +218,7 @@ mod mac_process_identities {
         name: String,
     }
 
+    #[cfg(target_os = "macos")]
     unsafe extern "C" {
         fn t3_process_identities(
             context: *mut c_void,
@@ -232,6 +234,9 @@ mod mac_process_identities {
         start_time_micros: i64,
         name: *const c_char,
     ) {
+        if context.is_null() || name.is_null() {
+            return;
+        }
         // The C function calls back synchronously with the vector passed by read().
         let rows = unsafe { &mut *context.cast::<Vec<Identity>>() };
         rows.push(Identity {
@@ -245,6 +250,7 @@ mod mac_process_identities {
         });
     }
 
+    #[cfg(target_os = "macos")]
     pub fn read() -> Vec<Identity> {
         let mut rows = Vec::<Identity>::new();
         if unsafe { t3_process_identities((&raw mut rows).cast(), visit) } != 0 {
@@ -252,6 +258,35 @@ mod mac_process_identities {
         }
         rows
     }
+
+    #[cfg(test)]
+    #[test]
+    fn visit_ignores_null_context_and_null_name_pointers() {
+        let mut rows = Vec::<Identity>::new();
+        let valid_name = c"worker";
+
+        visit(std::ptr::null_mut(), 1, 0, 1, 100, valid_name.as_ptr());
+        visit((&raw mut rows).cast(), 2, 1, 2, 200, std::ptr::null());
+        visit(std::ptr::null_mut(), 3, 1, 3, 300, std::ptr::null());
+        assert!(rows.is_empty());
+
+        visit(
+            (&raw mut rows).cast(),
+            42,
+            1,
+            42,
+            123_456,
+            valid_name.as_ptr(),
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].pid, 42);
+        assert_eq!(rows[0].ppid, 1);
+        assert_eq!(rows[0].pgid, 42);
+        assert_eq!(rows[0].start_time_micros, 123_456);
+        assert_eq!(rows[0].name, "worker");
+    }
+
+    #[cfg(target_os = "macos")]
     #[test]
     fn reports_the_same_process_group_and_start_second_as_ps() {
         use std::process::{Command, id};
@@ -1046,39 +1081,66 @@ fn clamp_sample_interval(sample_interval_ms: u64) -> Option<Duration> {
     })
 }
 
+fn read_input_stream(mut reader: impl BufRead, sender: mpsc::SyncSender<Input>) {
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        match reader
+            .by_ref()
+            .take((MAX_INPUT_LINE_BYTES + 1) as u64)
+            .read_until(b'\n', &mut buffer)
+        {
+            Ok(0) => return,
+            Ok(_) => {
+                if buffer.len() > MAX_INPUT_LINE_BYTES {
+                    let _ = sender.send(Input::Invalid(format!(
+                        "command line exceeds {MAX_INPUT_LINE_BYTES} byte limit"
+                    )));
+                    return;
+                }
+                let line = match std::str::from_utf8(&buffer) {
+                    Ok(line) => line,
+                    Err(error) => {
+                        let _ = sender.send(Input::Invalid(format!(
+                            "failed reading command stream: {error}"
+                        )));
+                        return;
+                    }
+                };
+                if line.trim().is_empty() {
+                    continue;
+                }
+                match serde_json::from_str::<Command>(line) {
+                    Ok(command) => {
+                        if sender.send(Input::Command(command)).is_err() {
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        if sender
+                            .send(Input::Invalid(format!("invalid command: {error}")))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
+            }
+            Err(error) => {
+                let _ = sender.send(Input::Invalid(format!(
+                    "failed reading command stream: {error}"
+                )));
+                return;
+            }
+        }
+    }
+}
+
 fn spawn_input_reader() -> Receiver<Input> {
     let (sender, receiver) = mpsc::sync_channel(INPUT_QUEUE_CAPACITY);
     thread::spawn(move || {
         let stdin = io::stdin();
-        for line in stdin.lock().lines() {
-            let line = match line {
-                Ok(line) => line,
-                Err(error) => {
-                    let _ = sender.send(Input::Invalid(format!(
-                        "failed reading command stream: {error}"
-                    )));
-                    return;
-                }
-            };
-            if line.trim().is_empty() {
-                continue;
-            }
-            match serde_json::from_str::<Command>(&line) {
-                Ok(command) => {
-                    if sender.send(Input::Command(command)).is_err() {
-                        return;
-                    }
-                }
-                Err(error) => {
-                    if sender
-                        .send(Input::Invalid(format!("invalid command: {error}")))
-                        .is_err()
-                    {
-                        return;
-                    }
-                }
-            }
-        }
+        read_input_stream(stdin.lock(), sender);
     });
     receiver
 }
@@ -1935,5 +1997,57 @@ mod tests {
             ),
             Some(deadline)
         );
+    }
+
+    #[test]
+    fn rejects_overlong_input_lines_without_unbounded_buffering() {
+        let valid_line = r#"{"version":3,"type":"shutdown"}"#;
+        let padded_exact = format!(
+            "{}{}\n",
+            valid_line,
+            " ".repeat(MAX_INPUT_LINE_BYTES - valid_line.len() - 1)
+        );
+        assert_eq!(padded_exact.len(), MAX_INPUT_LINE_BYTES);
+
+        let (sender, receiver) = mpsc::sync_channel(8);
+        read_input_stream(std::io::Cursor::new(padded_exact.as_bytes()), sender);
+        assert!(matches!(
+            receiver.recv().unwrap(),
+            Input::Command(Command::Shutdown { version: 3 })
+        ));
+        assert!(receiver.recv().is_err());
+
+        // Overlong line with a trailing valid command must emit Invalid and stop reading.
+        let mut overlong = "x".repeat(MAX_INPUT_LINE_BYTES + 1);
+        overlong.push('\n');
+        overlong.push_str(valid_line);
+        overlong.push('\n');
+        let (sender, receiver) = mpsc::sync_channel(8);
+        read_input_stream(std::io::Cursor::new(overlong.as_bytes()), sender);
+        match receiver.recv().unwrap() {
+            Input::Invalid(message) => {
+                assert!(
+                    message.contains("byte limit"),
+                    "unexpected message: {message}"
+                );
+            }
+            Input::Command(_) => panic!("expected overlong line to be rejected"),
+        }
+        assert!(receiver.recv().is_err());
+
+        // Multi-byte UTF-8 crossing the 64 KiB boundary still reports the size limit, not UTF-8 error.
+        let overlong_utf8 = "é".repeat(MAX_INPUT_LINE_BYTES);
+        let (sender, receiver) = mpsc::sync_channel(8);
+        read_input_stream(std::io::Cursor::new(overlong_utf8.as_bytes()), sender);
+        match receiver.recv().unwrap() {
+            Input::Invalid(message) => {
+                assert!(
+                    message.contains("byte limit"),
+                    "unexpected message: {message}"
+                );
+            }
+            Input::Command(_) => panic!("expected overlong UTF-8 line to be rejected"),
+        }
+        assert!(receiver.recv().is_err());
     }
 }

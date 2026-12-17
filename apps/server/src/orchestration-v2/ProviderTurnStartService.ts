@@ -15,6 +15,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
@@ -23,13 +24,15 @@ import {
   isDeliveredProviderTurn,
   isProviderAvailable,
   parseGoalCommand,
-  resolveOrchestrationMode,
+  resolveEffectiveOrchestrationState,
+  resolveProviderOrchestrationCapabilities,
   resolveProjectProviderInstanceEnabled,
   RunId,
   RunAttemptId,
   NodeId,
   ThreadId,
 } from "@n1code/contracts";
+import * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -399,16 +402,21 @@ export interface ProviderTurnStartServiceV2Shape {
 
 /**
  * Orchestrate mode and Claude's Ultracode are mutually exclusive multi-agent orchestrators.
- * When a root thread runs in `orchestrate` mode, ensure `ultracode` is turned off in the
- * effective model selection sent to the provider so two orchestrators never layer together.
+ * When a thread prefers `orchestrate` and is Lead-eligible by lineage (neither a subagent nor a side
+ * chat), ensure `ultracode` is turned off in the effective model selection sent to the provider so
+ * two orchestrators never layer together.
  */
 export function resolveEffectiveModelSelectionForOrchestrationMode(
   selection: ModelSelection,
   thread: Pick<OrchestrationV2AppThread, "orchestrationMode" | "lineage">,
 ): ModelSelection {
+  const orchestrationState = resolveEffectiveOrchestrationState({
+    preferredMode: thread.orchestrationMode,
+    isSubagentThread: thread.lineage.relationshipToParent === "subagent",
+    isSideChatThread: thread.lineage.sideChat === true,
+  });
   if (
-    resolveOrchestrationMode(thread.orchestrationMode) !== "orchestrate" ||
-    thread.lineage.relationshipToParent !== null ||
+    orchestrationState.effectiveOrchestrationMode !== "orchestrate" ||
     !selection.options?.length
   ) {
     return selection;
@@ -437,6 +445,58 @@ export function resolveEffectiveModelSelectionForOrchestrationMode(
   return {
     ...selection,
     options: nextOptions,
+  };
+}
+
+/**
+ * Projects session-level orchestration capabilities (provider static support combined with
+ * live MCP injection readiness) onto a provider session snapshot before publishing it.
+ */
+function withSessionOrchestrationCapabilities(
+  providerSession: OrchestrationV2ProviderSession,
+  mcpReady: boolean | undefined,
+): OrchestrationV2ProviderSession {
+  const base = resolveProviderOrchestrationCapabilities(providerSession.capabilities);
+  const resolved =
+    !base.canLeadOrchestration && base.degradedReason !== "mcp_unavailable"
+      ? base
+      : mcpReady === false || base.mcpReady === false || base.degradedReason === "mcp_unavailable"
+        ? {
+            canRunAsWorker: base.canRunAsWorker,
+            canLeadOrchestration: false,
+            mcpReady: false,
+            degradedReason: "mcp_unavailable" as const,
+          }
+        : {
+            canRunAsWorker: base.canRunAsWorker,
+            canLeadOrchestration: true,
+            ...(mcpReady !== undefined
+              ? { mcpReady }
+              : base.mcpReady !== undefined
+                ? { mcpReady: base.mcpReady }
+                : {}),
+            degradedReason: null,
+          };
+  const current = providerSession.capabilities.orchestration;
+  if (
+    providerSession.capabilities.tools.supportsMcpTools === resolved.canLeadOrchestration &&
+    current?.canRunAsWorker === resolved.canRunAsWorker &&
+    current?.canLeadOrchestration === resolved.canLeadOrchestration &&
+    current?.mcpReady === resolved.mcpReady &&
+    (current?.degradedReason ?? null) === (resolved.degradedReason ?? null)
+  ) {
+    return providerSession;
+  }
+  return {
+    ...providerSession,
+    capabilities: {
+      ...providerSession.capabilities,
+      tools: {
+        ...providerSession.capabilities.tools,
+        supportsMcpTools: resolved.canLeadOrchestration,
+      },
+      orchestration: resolved,
+    },
   };
 }
 
@@ -478,6 +538,7 @@ export const layer: Layer.Layer<
     const projects = yield* ProjectService.ProjectService;
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const mcpSessions = yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions);
     const injectedOrchestrationPreambles = new Map<
       string,
       { readonly preamble: string; readonly runId: RunId }
@@ -1489,70 +1550,92 @@ export const layer: Layer.Layer<
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
-      const orchestrationMode = resolveOrchestrationMode(projection.thread.orchestrationMode);
+      const readMcpReadyForThread = (): Effect.Effect<boolean | undefined> =>
+        Option.isSome(mcpSessions)
+          ? mcpSessions.value.read(projection.thread.id).pipe(
+              Effect.map((mcpSession) => mcpSession !== undefined),
+              Effect.orElseSucceed(() => false),
+            )
+          : Effect.undefined;
+      const resolveLiveTurnOrchestrationState = Effect.fnUntraced(function* () {
+        const mcpReady = yield* readMcpReadyForThread();
+        const state = resolveEffectiveOrchestrationState({
+          preferredMode: projection.thread.orchestrationMode,
+          isSubagentThread: projection.thread.lineage.relationshipToParent === "subagent",
+          isSideChatThread: projection.thread.lineage.sideChat === true,
+          sessionCapabilities: session.providerSession.capabilities,
+          ...(mcpReady === undefined ? {} : { mcpReady }),
+        });
+        return { mcpReady, state };
+      });
+      const buildLeadOrchestrationPreamble = Effect.fnUntraced(function* () {
+        if (Option.isNone(providerRegistry)) return undefined;
+        return yield* Effect.all([
+          providerRegistry.value.getProviders.pipe(Effect.orElseSucceed(() => [])),
+          Option.isSome(serverSettings)
+            ? serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => undefined))
+            : Effect.undefined,
+        ]).pipe(
+          Effect.map(([providers, settings]) =>
+            providers
+              .filter(
+                (provider) =>
+                  provider.enabled &&
+                  (settings === undefined ||
+                    resolveProjectProviderInstanceEnabled(
+                      settings,
+                      projection.thread.projectId,
+                      provider.instanceId,
+                    )) &&
+                  provider.installed &&
+                  isProviderAvailable(provider) &&
+                  provider.status !== "error" &&
+                  provider.status !== "disabled" &&
+                  provider.auth.status !== "unauthenticated" &&
+                  resolveProviderOrchestrationCapabilities({
+                    orchestration: provider.orchestrationCapabilities,
+                  }).canRunAsWorker,
+              )
+              .map((provider) => {
+                const kindTag = provider.driver === "acpRegistry" ? "ACP" : provider.driver;
+                return provider.displayName && provider.displayName !== provider.instanceId
+                  ? `${provider.instanceId} [${kindTag}] (${provider.displayName})`
+                  : `${provider.instanceId} [${kindTag}]`;
+              }),
+          ),
+          Effect.map((availableProviders) => {
+            const providerList =
+              availableProviders.length > 0
+                ? availableProviders.join(", ")
+                : "call `orchestrator_capabilities` to discover local CLIs";
+            return [
+              "<n1_orchestration_mode>",
+              "You are the Lead CLI in N1 Code Orchestrate mode.",
+              `Available local CLI providers: ${providerList}.`,
+              "- Handle small, single-file, or trivial tasks directly yourself without delegating.",
+              '- For multi-module work, independent subtasks, or cross-CLI review, autonomously partition non-overlapping write scopes and call `delegate_task` in parallel (`mode: "async"`, `isolation: "worktree"`, selecting suitable heterogeneous `target.providerInstanceId` providers).',
+              "- Wait for async completion wakes rather than polling `task_status`.",
+              '- After worktree children finish, inspect diffs and safely merge their branches back using `collect_and_merge` (`strategy: "diff_only" | "squash" | "merge"`).',
+              "</n1_orchestration_mode>",
+            ].join("\n");
+          }),
+        );
+      });
+      const { state: initialOrchestrationState } = yield* resolveLiveTurnOrchestrationState();
       if (
-        orchestrationMode !== "orchestrate" ||
+        initialOrchestrationState.effectiveOrchestrationMode !== "orchestrate" ||
         run.freshContext === true ||
         slashCommand ||
         opensFreshSession
       ) {
         clearInjectedOrchestrationPreamblesForSession(providerSessionId);
       }
-      const candidateLeadOrchestrationPreamble =
-        orchestrationMode === "orchestrate" &&
-        Option.isSome(providerRegistry) &&
-        session.providerSession.capabilities.tools.supportsMcpTools === true &&
-        projection.thread.lineage.relationshipToParent === null &&
-        !slashCommand &&
-        !goalCommand &&
-        !isProviderCommand(providerMessage)
-          ? yield* Effect.all([
-              providerRegistry.value.getProviders.pipe(Effect.orElseSucceed(() => [])),
-              Option.isSome(serverSettings)
-                ? serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => undefined))
-                : Effect.undefined,
-            ]).pipe(
-              Effect.map(([providers, settings]) =>
-                providers
-                  .filter(
-                    (provider) =>
-                      provider.enabled &&
-                      (settings === undefined ||
-                        resolveProjectProviderInstanceEnabled(
-                          settings,
-                          projection.thread.projectId,
-                          provider.instanceId,
-                        )) &&
-                      provider.installed &&
-                      isProviderAvailable(provider) &&
-                      provider.status !== "error" &&
-                      provider.status !== "disabled" &&
-                      provider.auth.status !== "unauthenticated",
-                  )
-                  .map((provider) => {
-                    const kindTag = provider.driver === "acpRegistry" ? "ACP" : provider.driver;
-                    return provider.displayName && provider.displayName !== provider.instanceId
-                      ? `${provider.instanceId} [${kindTag}] (${provider.displayName})`
-                      : `${provider.instanceId} [${kindTag}]`;
-                  }),
-              ),
-              Effect.map((availableProviders) => {
-                const providerList =
-                  availableProviders.length > 0
-                    ? availableProviders.join(", ")
-                    : "call `orchestrator_capabilities` to discover local CLIs";
-                return [
-                  "<n1_orchestration_mode>",
-                  "You are the Lead CLI in N1 Code Orchestrate mode.",
-                  `Available local CLI providers: ${providerList}.`,
-                  "- Handle small, single-file, or trivial tasks directly yourself without delegating.",
-                  '- For multi-module work, independent subtasks, or cross-CLI review, autonomously partition non-overlapping write scopes and call `delegate_task` in parallel (`mode: "async"`, `isolation: "worktree"`, selecting suitable heterogeneous `target.providerInstanceId` providers).',
-                  "- Wait for async completion wakes rather than polling `task_status`.",
-                  '- After worktree children finish, inspect diffs and safely merge their branches back using `collect_and_merge` (`strategy: "diff_only" | "squash" | "merge"`).',
-                  "</n1_orchestration_mode>",
-                ].join("\n");
-              }),
-            )
+      const canInjectLeadPreambleForMessage =
+        !slashCommand && !goalCommand && !isProviderCommand(providerMessage);
+      let candidateLeadOrchestrationPreamble =
+        initialOrchestrationState.effectiveOrchestrationMode === "orchestrate" &&
+        canInjectLeadPreambleForMessage
+          ? yield* buildLeadOrchestrationPreamble()
           : undefined;
       const withLeadOrchestrationPreamble = (text: string, preamble: string | undefined): string =>
         preamble === undefined ? text : `${preamble}\n\n${text}`;
@@ -2518,6 +2601,21 @@ export const layer: Layer.Layer<
         createdAt: providerThread.createdAt,
         updatedAt: now,
       };
+      const { mcpReady: effectiveMcpReady, state: effectiveOrchestrationState } =
+        yield* resolveLiveTurnOrchestrationState();
+      if (effectiveOrchestrationState.effectiveOrchestrationMode !== "orchestrate") {
+        clearInjectedOrchestrationPreamblesForSession(providerSessionId);
+        candidateLeadOrchestrationPreamble = undefined;
+      } else if (
+        candidateLeadOrchestrationPreamble === undefined &&
+        canInjectLeadPreambleForMessage
+      ) {
+        candidateLeadOrchestrationPreamble = yield* buildLeadOrchestrationPreamble();
+      }
+      const publishedProviderSession = withSessionOrchestrationCapabilities(
+        session.providerSession,
+        effectiveMcpReady,
+      );
       const resolveLeadOrchestrationPreambleForThread = (
         targetThread: OrchestrationV2ProviderThread,
         survivingRunIds: ReadonlySet<RunId>,
@@ -2579,7 +2677,7 @@ export const layer: Layer.Layer<
           driver: session.driver,
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
-          payload: session.providerSession,
+          payload: publishedProviderSession,
         },
         {
           id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),

@@ -204,11 +204,31 @@ it("retains the authenticated connection until the compositor flight has landed"
   expect(bus.disconnect).not.toHaveBeenCalled();
   landed.resolve();
   await Promise.all([flight, complete]);
-  expect(
-    bus.calls
-      .filter((call) => ["CaptureWithFeedback", "Activate", "Animate"].includes(call.member))
-      .map((call) => call.body),
-  ).toEqual([[false, true], ["N1 Code"], [0.1, 0.8, 0.2, 0.1]]);
+  const extensionCalls = bus.calls.filter((call) =>
+    ["CaptureWithFeedback", "Activate", "Animate"].includes(call.member),
+  );
+  expect(extensionCalls.map((call) => [call.destination, call.path, call.interface])).toEqual([
+    [
+      "org.gnome.Shell.Extensions.N1SnapShot",
+      "/org/gnome/Shell/Extensions/N1SnapShot",
+      "org.gnome.Shell.Extensions.N1SnapShot",
+    ],
+    [
+      "org.gnome.Shell.Extensions.N1SnapShot",
+      "/org/gnome/Shell/Extensions/N1SnapShot",
+      "org.gnome.Shell.Extensions.N1SnapShot",
+    ],
+    [
+      "org.gnome.Shell.Extensions.N1SnapShot",
+      "/org/gnome/Shell/Extensions/N1SnapShot",
+      "org.gnome.Shell.Extensions.N1SnapShot",
+    ],
+  ]);
+  expect(extensionCalls.map((call) => call.body)).toEqual([
+    [false, true],
+    ["N1 Code"],
+    [0.1, 0.8, 0.2, 0.1],
+  ]);
   expect(bus.disconnect).toHaveBeenCalledOnce();
   feedback.close();
   expect(bus.disconnect).toHaveBeenCalledOnce();

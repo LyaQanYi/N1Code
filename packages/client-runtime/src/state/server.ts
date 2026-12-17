@@ -52,6 +52,7 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
+  withRpcPermissionGuard,
 } from "./runtime.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -1323,7 +1324,7 @@ export function createServerEnvironmentAtoms<R, E>(
               const commitExit = yield* environmentRegistry
                 .run(
                   target.environmentId,
-                  request(WS_METHODS.serverCommitDesktopUpdate, {
+                  requestGuarded(WS_METHODS.serverCommitDesktopUpdate, {
                     requestId: updateResult.desktopUpdateToken,
                   }),
                 )
@@ -1404,7 +1405,7 @@ export function createServerEnvironmentAtoms<R, E>(
                   environmentRegistry
                     .run(
                       target.environmentId,
-                      request(WS_METHODS.serverCommitDesktopUpdate, {
+                      requestGuarded(WS_METHODS.serverCommitDesktopUpdate, {
                         requestId: desktopUpdateToken,
                       }),
                     )
@@ -1417,6 +1418,7 @@ export function createServerEnvironmentAtoms<R, E>(
         atomRegistry.set(stateAtom, IDLE_SERVER_UPDATE_STATE);
         return result;
       }).pipe(
+        (effect) => withRpcPermissionGuard(runtime, atomRegistry, effect),
         Effect.onExit((exit) =>
           Effect.sync(() => {
             if (Exit.isSuccess(exit)) {

@@ -6,17 +6,245 @@ import * as NodeURL from "node:url";
 import * as NodeVM from "node:vm";
 import { parse } from "acorn";
 
-const expectedDesktopBridgeApis = [
-  "getClientPlatform",
-  "getLocalEnvironmentBootstraps",
-  "getPathForFile",
-  "pickFolder",
-];
 const preloadExecutionTimeoutMs = 1_000;
 const desktopPackage = JSON.parse(
   NodeFS.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 );
 const electronVersion = desktopPackage.dependencies.electron;
+const contractsIpcUrl = new URL("../../../packages/contracts/src/ipc.ts", import.meta.url);
+
+const stripTypeScriptComments = (source) => {
+  let result = "";
+  let index = 0;
+  let quote = null;
+
+  while (index < source.length) {
+    const ch = source[index];
+    const next = source[index + 1];
+    if (quote !== null) {
+      result += ch;
+      if (ch === "\\" && index + 1 < source.length) {
+        result += next;
+        index += 2;
+        continue;
+      }
+      if (ch === quote || (ch === "\n" && quote !== "`")) {
+        quote = null;
+      }
+      index += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      result += ch;
+      index += 1;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      index += 2;
+      while (index < source.length && source[index] !== "\n") {
+        index += 1;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      index += 2;
+      while (index < source.length && !(source[index] === "*" && source[index + 1] === "/")) {
+        index += 1;
+      }
+      index += 2;
+      result += " ";
+      continue;
+    }
+    result += ch;
+    index += 1;
+  }
+
+  return result;
+};
+
+const findMatchingBrace = (source, openIndex) => {
+  let depth = 0;
+  let quote = null;
+
+  for (let index = openIndex; index < source.length; index += 1) {
+    const ch = source[index];
+    if (quote !== null) {
+      if (ch === "\\") {
+        index += 1;
+        continue;
+      }
+      if (ch === quote || (ch === "\n" && quote !== "`")) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "{") {
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return index;
+      }
+    }
+  }
+
+  return -1;
+};
+
+const parseInterfaces = (source) => {
+  const cleaned = stripTypeScriptComments(source);
+  const interfaces = new Map();
+  const headerPattern =
+    /(?:^|\n)\s*(?:export\s+)?interface\s+([A-Za-z_$][\w$]*)(?:\s*<[^>{]*>)?(?:\s+extends\s+([^{]+))?\s*\{/gu;
+
+  for (const match of cleaned.matchAll(headerPattern)) {
+    const name = match[1];
+    const extendsClause = match[2];
+    const openBraceIndex = match.index + match[0].length - 1;
+    const closeBraceIndex = findMatchingBrace(cleaned, openBraceIndex);
+    if (closeBraceIndex === -1) {
+      throw new Error(`Unterminated interface declaration: ${name}`);
+    }
+    const baseNames = extendsClause
+      ? extendsClause
+          .split(",")
+          .map((item) => item.trim().replace(/<.*>$/u, ""))
+          .filter(Boolean)
+      : [];
+    interfaces.set(name, {
+      baseNames,
+      body: cleaned.slice(openBraceIndex + 1, closeBraceIndex),
+    });
+  }
+
+  return interfaces;
+};
+
+const splitInterfaceMembers = (body) => {
+  const members = [];
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let angleDepth = 0;
+  let quote = null;
+  let start = 0;
+
+  for (let index = 0; index < body.length; index += 1) {
+    const ch = body[index];
+    if (quote !== null) {
+      if (ch === "\\") {
+        index += 1;
+        continue;
+      }
+      if (ch === quote || (ch === "\n" && quote !== "`")) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "{") braceDepth += 1;
+    else if (ch === "}") braceDepth -= 1;
+    else if (ch === "(") parenDepth += 1;
+    else if (ch === ")") parenDepth -= 1;
+    else if (ch === "[") bracketDepth += 1;
+    else if (ch === "]") bracketDepth -= 1;
+    else if (ch === "<") angleDepth += 1;
+    else if (ch === ">" && body[index - 1] !== "=") angleDepth = Math.max(0, angleDepth - 1);
+    else if (
+      (ch === ";" || ch === ",") &&
+      braceDepth === 0 &&
+      parenDepth === 0 &&
+      bracketDepth === 0 &&
+      angleDepth === 0
+    ) {
+      const member = body.slice(start, index).trim();
+      if (member.length > 0) members.push(member);
+      start = index + 1;
+    }
+  }
+
+  const trailing = body.slice(start).trim();
+  if (trailing.length > 0) members.push(trailing);
+  return members;
+};
+
+export const extractDesktopBridgeApis = (contractsSource, rootInterfaceName = "DesktopBridge") => {
+  const interfaces = parseInterfaces(contractsSource);
+  if (!interfaces.has(rootInterfaceName)) {
+    throw new Error(`Could not find interface ${rootInterfaceName} in contracts IPC source`);
+  }
+
+  const apis = [];
+  const collectBody = (body, prefix, activeInterfaces) => {
+    for (const member of splitInterfaceMembers(body)) {
+      const headerMatch = /^(?:readonly\s+)?([A-Za-z_$][\w$]*)\s*\??\s*([:(<])/u.exec(member);
+      if (headerMatch === null) continue;
+      const propertyName = headerMatch[1];
+      const delimiter = headerMatch[2];
+      const nextPrefix = [...prefix, propertyName];
+
+      if (delimiter !== ":") {
+        apis.push(nextPrefix.join("."));
+        continue;
+      }
+
+      const typeExpression = member.slice(headerMatch[0].length).trim();
+      if (typeExpression.startsWith("{") && typeExpression.endsWith("}")) {
+        collectBody(typeExpression.slice(1, -1), nextPrefix, activeInterfaces);
+        continue;
+      }
+      if (interfaces.has(typeExpression) && !activeInterfaces.has(typeExpression)) {
+        collectInterface(typeExpression, nextPrefix, activeInterfaces);
+        continue;
+      }
+      apis.push(nextPrefix.join("."));
+    }
+  };
+
+  const collectInterface = (interfaceName, prefix, activeInterfaces) => {
+    const declaration = interfaces.get(interfaceName);
+    if (declaration === undefined) return;
+    const nextActive = new Set(activeInterfaces);
+    nextActive.add(interfaceName);
+    for (const baseName of declaration.baseNames) {
+      if (interfaces.has(baseName) && !nextActive.has(baseName)) {
+        collectInterface(baseName, prefix, nextActive);
+      }
+    }
+    collectBody(declaration.body, prefix, nextActive);
+  };
+
+  collectInterface(rootInterfaceName, [], new Set());
+
+  if (apis.length === 0) {
+    throw new Error(`Extracted no APIs from interface ${rootInterfaceName}`);
+  }
+
+  return [...new Set(apis)];
+};
+
+export const expectedDesktopBridgeApis = extractDesktopBridgeApis(
+  NodeFS.readFileSync(contractsIpcUrl, "utf8"),
+);
+
+const resolveBridgePath = (root, apiPath) => {
+  let current = root;
+  for (const segment of apiPath.split(".")) {
+    if (typeof current !== "object" || current === null || !(segment in current)) {
+      return undefined;
+    }
+    current = current[segment];
+  }
+  return current;
+};
 
 const isSyntaxNode = (value) =>
   typeof value === "object" && value !== null && "type" in value && typeof value.type === "string";
@@ -59,6 +287,7 @@ const inspectBundle = (source) => {
 const createSandboxModules = (exposedGlobals) => {
   const ipcRenderer = {
     invoke: () => Promise.resolve(undefined),
+    off: () => undefined,
     on: () => undefined,
     removeListener: () => undefined,
     sendSync: () => undefined,
@@ -68,6 +297,9 @@ const createSandboxModules = (exposedGlobals) => {
       exposeInMainWorld: (name, api) => exposedGlobals.set(name, api),
     },
     ipcRenderer,
+    webFrame: {
+      getZoomFactor: () => 1,
+    },
     webUtils: {
       getPathForFile: () => "",
     },
@@ -121,7 +353,7 @@ const executeBundle = (source, sandboxModules) => {
   );
 };
 
-export const verifyPreloadBundle = (source) => {
+export const verifyPreloadBundle = (source, { expectedApis = expectedDesktopBridgeApis } = {}) => {
   const runtimeImports = inspectBundle(source);
   const exposedGlobals = new Map();
   const sandboxModules = createSandboxModules(exposedGlobals);
@@ -138,8 +370,8 @@ export const verifyPreloadBundle = (source) => {
   executeBundle(source, sandboxModules);
 
   const desktopBridge = exposedGlobals.get("desktopBridge");
-  const missingApis = expectedDesktopBridgeApis.filter(
-    (api) => typeof desktopBridge?.[api] !== "function",
+  const missingApis = expectedApis.filter(
+    (api) => typeof resolveBridgePath(desktopBridge, api) !== "function",
   );
   if (!exposedGlobals.has("desktopBridge")) missingApis.unshift("desktopBridge exposure");
 

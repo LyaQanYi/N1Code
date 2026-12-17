@@ -94,6 +94,7 @@ import {
 } from "./composer-attachment-uploads";
 import {
   appendComposerDraftAttachments,
+  type ComposerDraft,
   insertComposerDraftContext,
   clearComposerDraft,
   clearComposerDraftContent,
@@ -211,6 +212,33 @@ function activeComposerDraftKey(thread: {
   const threadKey = scopedThreadKey(thread.environmentId, thread.id);
   const edit = getQueuedRunEdit(threadKey);
   return edit === null ? threadKey : queuedEditDraftKey(threadKey, edit.runId);
+}
+
+type BeforeDispatchDraftSnapshot = Pick<
+  ComposerDraft,
+  | "text"
+  | "context"
+  | "modelSelection"
+  | "runtimeMode"
+  | "interactionMode"
+  | "orchestrationMode"
+  | "attachments"
+>;
+
+export function hasComposerDraftChangedSinceBeforeDispatch(
+  draft: BeforeDispatchDraftSnapshot,
+  current: BeforeDispatchDraftSnapshot,
+): boolean {
+  return (
+    current.text !== draft.text ||
+    JSON.stringify(current.context) !== JSON.stringify(draft.context) ||
+    JSON.stringify(current.modelSelection) !== JSON.stringify(draft.modelSelection) ||
+    current.runtimeMode !== draft.runtimeMode ||
+    current.interactionMode !== draft.interactionMode ||
+    current.orchestrationMode !== draft.orchestrationMode ||
+    current.attachments.length !== draft.attachments.length ||
+    current.attachments.some((attachment, index) => attachment.id !== draft.attachments[index]?.id)
+  );
 }
 
 export function useThreadDraftForThread(input: {
@@ -860,16 +888,7 @@ export function useThreadComposerState(input: {
       // declined, means this snapshot is no longer what the user sent.
       if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
       const current = getComposerDraftSnapshot(threadKey);
-      if (
-        current.text !== draft.text ||
-        JSON.stringify(current.context) !== JSON.stringify(draft.context) ||
-        JSON.stringify(current.modelSelection) !== JSON.stringify(draft.modelSelection) ||
-        current.runtimeMode !== draft.runtimeMode ||
-        current.interactionMode !== draft.interactionMode ||
-        current.attachments.length !== attachments.length ||
-        current.attachments.some((attachment, index) => attachment.id !== attachments[index]?.id)
-      )
-        return null;
+      if (hasComposerDraftChangedSinceBeforeDispatch(draft, current)) return null;
       if (response === "responded") {
         clearComposerDraftContent(threadKey);
         return null;

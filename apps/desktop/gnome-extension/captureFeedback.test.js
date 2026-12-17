@@ -133,3 +133,24 @@ it("activates the caller, flies its frozen capture, and retains the landed image
   expect(shell.watchers.size).toBe(0);
   expect(shell.timers.size).toBe(0);
 });
+
+it.each([
+  { width: 0, height: 800 },
+  { width: 1000, height: 0 },
+  { width: -10, height: 800 },
+])("clears actors without animating when actor dimensions are non-positive (%j)", async (dims) => {
+  const window = target();
+  shell.windows = [window];
+  const feedback = new CaptureFeedback();
+  feedback.begin(
+    ":1.23",
+    42,
+    { content: "frozen pixels", bounds, bufferBounds: { ...bounds, ...dims } },
+    { flash: false, animate: true },
+  );
+  await feedback.activate(":1.23", "T3");
+  await feedback.animate(":1.23", { x: 0.1, y: 0.8, width: 0.2, height: 0.1 });
+  const actor = shell.actors[0];
+  expect(actor.transition).toBeUndefined();
+  expect(actor.destroyed).toBe(true);
+});

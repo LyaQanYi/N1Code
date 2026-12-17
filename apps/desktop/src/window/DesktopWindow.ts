@@ -638,6 +638,102 @@ export function isSameOriginRendererNavigation(input: {
   }
 }
 
+// Keep main-window permissions minimal and default-deny; display capture only opens for PreviewManager's armed frame.
+const ALLOWED_MAIN_WINDOW_PERMISSIONS: ReadonlySet<string> = new Set([
+  "clipboard-sanitized-write",
+  "clipboard-read",
+  "fullscreen",
+  "notifications",
+]);
+
+function normalizeMainWindowPermissionOrigin(rawUrlOrOrigin: string | undefined): string | null {
+  if (!rawUrlOrOrigin) return null;
+  const parsed = URL.parse(rawUrlOrOrigin);
+  if (parsed === null || parsed.protocol === "file:" || parsed.host === "") return null;
+  if (parsed.username !== "" || parsed.password !== "") return null;
+  // Node serializes privileged custom schemes (n1code://app) as "null"; preserve scheme + host.
+  return parsed.origin !== "null"
+    ? parsed.origin
+    : `${parsed.protocol}//${parsed.host.toLowerCase()}`;
+}
+
+export interface MainWindowPermissionCheckInput {
+  readonly appOrigin: string;
+  readonly permission: string;
+  readonly requestingOrigin?: string | undefined;
+  readonly requestingUrl?: string | undefined;
+  readonly securityOrigin?: string | undefined;
+  readonly isMainFrame?: boolean | undefined;
+  readonly mediaType?: string | undefined;
+  readonly mediaTypes?: ReadonlyArray<string> | undefined;
+  readonly allowArmedDisplayCapture?: boolean | undefined;
+}
+
+export function isAllowedMainWindowPermission(input: MainWindowPermissionCheckInput): boolean {
+  const expectedOrigin = normalizeMainWindowPermissionOrigin(input.appOrigin);
+  if (expectedOrigin === null || input.isMainFrame === false) return false;
+
+  let sawOrigin = false;
+  for (const candidate of [input.requestingOrigin, input.securityOrigin, input.requestingUrl]) {
+    if (candidate === undefined) continue;
+    sawOrigin = true;
+    if (normalizeMainWindowPermissionOrigin(candidate) !== expectedOrigin) return false;
+  }
+  if (!sawOrigin) return false;
+
+  if (input.permission === "media") {
+    if (input.mediaTypes !== undefined) {
+      if (input.mediaTypes.length === 0) {
+        return input.isMainFrame === true && input.allowArmedDisplayCapture === true;
+      }
+      return (
+        input.mediaTypes.every((type) => type === "audio") &&
+        (input.mediaType === undefined || input.mediaType === "audio")
+      );
+    }
+    return input.mediaType === "audio";
+  }
+
+  return ALLOWED_MAIN_WINDOW_PERMISSIONS.has(input.permission);
+}
+
+export function configureMainWindowSessionPermissions(
+  session: Pick<Electron.Session, "setPermissionCheckHandler" | "setPermissionRequestHandler">,
+  appOrigin: string,
+  options?: {
+    readonly isDisplayCaptureArmedForFrame?: (frameTreeNodeId: number | undefined) => boolean;
+  },
+): void {
+  session.setPermissionCheckHandler((_webContents, permission, requestingOrigin, details) =>
+    isAllowedMainWindowPermission({
+      appOrigin,
+      permission,
+      requestingOrigin,
+      securityOrigin: details?.securityOrigin,
+      requestingUrl: details?.requestingUrl,
+      isMainFrame: details?.isMainFrame,
+      mediaType: details?.mediaType,
+    }),
+  );
+  session.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const allowArmedDisplayCapture =
+      details?.isMainFrame === true &&
+      options?.isDisplayCaptureArmedForFrame?.(webContents?.mainFrame?.frameTreeNodeId) === true;
+    callback(
+      isAllowedMainWindowPermission({
+        appOrigin,
+        permission,
+        requestingUrl: details?.requestingUrl,
+        securityOrigin:
+          details != null && "securityOrigin" in details ? details.securityOrigin : undefined,
+        isMainFrame: details?.isMainFrame,
+        mediaTypes: details != null && "mediaTypes" in details ? details.mediaTypes : undefined,
+        allowArmedDisplayCapture,
+      }),
+    );
+  });
+}
+
 function isRetryableDevelopmentRendererLoadFailure(input: {
   readonly applicationUrl: string;
   readonly errorCode: number;
@@ -1293,10 +1389,12 @@ export const make = Effect.gen(function* () {
       }
       return { action: "deny" };
     });
-    // Chromium asks this before handing a navigation to an OS protocol handler, and grants it
-    // when nothing answers. External links are opened through ElectronShell only.
-    window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
-      callback(permission !== "openExternal"),
+    configureMainWindowSessionPermissions(
+      window.webContents.session,
+      getDesktopOrigin(environment.isDevelopment),
+      {
+        isDisplayCaptureArmedForFrame: previewManager.isDisplayCaptureArmedForFrame,
+      },
     );
     // macOS's native checker follows the system languages; elsewhere Chromium keeps en-US.
     if (environment.platform !== "darwin") {

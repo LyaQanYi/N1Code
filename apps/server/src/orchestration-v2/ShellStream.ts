@@ -20,6 +20,7 @@ import {
 } from "@n1code/contracts";
 import { turnItemCanChangeUserWait } from "@n1code/shared/agentAwareness";
 import * as NodeSqliteClient from "@n1code/shared/nodeSqliteClient";
+import { resolveT3McpToolId } from "@n1code/shared/t3McpToolPresentation";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - a synchronous digest of a few project rows.
 import * as NodeCrypto from "node:crypto";
 import type * as Arr from "effect/Array";
@@ -550,7 +551,39 @@ const SHELL_TRANSPARENT_THREAD_EVENTS: ReadonlySet<string> = new Set<
   "context-transfer.updated",
 ]);
 
-/** Focused subagents receive these updates through their thread subscription. */
+function turnItemCanChangeThreadShell(
+  item: Extract<
+    OrchestrationV2StoredEvent["event"],
+    { readonly type: "turn-item.updated" }
+  >["payload"],
+): boolean {
+  if (turnItemCanChangeUserWait(item)) return true;
+  switch (item.type) {
+    case "approval_request":
+    case "user_input_request":
+    case "run_interrupt_request":
+      return true;
+    case "error":
+      return item.status === "failed";
+    case "command_execution":
+      return item.monitor === true;
+    case "dynamic_tool": {
+      const tool = resolveT3McpToolId(item.toolName);
+      return (
+        tool === "t3_thread_wait" ||
+        (tool === "delegate_task" &&
+          typeof item.input === "object" &&
+          item.input !== null &&
+          !Array.isArray(item.input) &&
+          Reflect.get(item.input, "mode") === "wait")
+      );
+    }
+    default:
+      return false;
+  }
+}
+
+/** Ordinary transcript deltas flow on the thread stream; shell subscriptions only track shell-derived fields. */
 export function shouldPublishShellApplicationEvent(
   stored: ApplicationStoredEvent,
   subagentThreadIds: Set<string>,
@@ -577,13 +610,16 @@ export function shouldPublishShellApplicationEvent(
   if (SHELL_TRANSPARENT_THREAD_EVENTS.has(event.type)) {
     return false;
   }
-  if (event.type === "turn-item.updated" && turnItemCanChangeUserWait(event.payload)) {
-    return true;
+  if (event.type === "turn-item.updated") {
+    if (turnItemCanChangeUserWait(event.payload)) {
+      return true;
+    }
+    if (subagentThreadIds.has(event.threadId)) {
+      return false;
+    }
+    return turnItemCanChangeThreadShell(event.payload);
   }
-  return !(
-    subagentThreadIds.has(event.threadId) &&
-    (event.type === "turn-item.updated" || event.type === "message.updated")
-  );
+  return !(subagentThreadIds.has(event.threadId) && event.type === "message.updated");
 }
 
 /** Shell updates refetch an aggregate; drop transcript bodies before retaining an event. */

@@ -1,7 +1,12 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@n1code/contracts";
+import {
+  EnvironmentId,
+  USAGE_CONTRACT_VERSION,
+  type UsageProviderCoverage,
+  type UsageProviderKind,
+} from "@n1code/contracts";
 import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
 import {
   updatingProvidersLabel,
@@ -59,7 +64,12 @@ import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
 import type { UsageChartMetric } from "./usageChartData";
-import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usageProviders";
+import {
+  enabledUnsupportedUsageProviders,
+  PROVIDER_LABEL,
+  useProviderColors,
+  useUsageMixColors,
+} from "./usageProviders";
 
 type UsageView = UsageChartMetric | "limits";
 const VIEW_OPTIONS = [
@@ -155,6 +165,12 @@ function UsageScreen(props: {
     selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
     m,
   );
+  const unsupportedProviders = enabledUnsupportedUsageProviders(
+    selectedEnvironments.map((environment) => environment.summary),
+  );
+  const unsupportedProviderNames = unsupportedProviders
+    .map((provider) => provider.displayName)
+    .join(", ");
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
@@ -227,7 +243,14 @@ function UsageScreen(props: {
     isPast24Hours,
     timeZone: window.timeZone,
   };
-  const providers = <ProviderSection merged={merged} metric={metric} compact={wide} />;
+  const providers = (
+    <ProviderSection
+      merged={merged}
+      unsupportedProviders={unsupportedProviders}
+      metric={metric}
+      compact={wide}
+    />
+  );
 
   const showEnvironmentFilter = environments.length > 0 || selectedEnvironmentIds !== null;
   const environmentMenu = {
@@ -373,6 +396,11 @@ function UsageScreen(props: {
                           {message}
                         </Text>
                       ))}
+                      {unsupportedProviders.length > 0 ? (
+                        <Text className="text-sm text-foreground-muted">
+                          {gt`Totals exclude enabled providers without historical usage tracking yet: ${{ providers: unsupportedProviderNames }}.`}
+                        </Text>
+                      ) : null}
                       <UsageUpdating dimmed={progress.dimmed} label={progress.label}>
                         {wide ? (
                           <View className="flex-row gap-6">
@@ -581,15 +609,16 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
 
 function ProviderSection(props: {
   readonly merged: MergedUsage;
+  readonly unsupportedProviders: readonly UsageProviderCoverage[];
   readonly metric: UsageChartMetric;
   /** Drops the share bar so the list fits beside the chart. */
   readonly compact: boolean;
 }) {
-  const { merged, metric } = props;
+  const { merged, unsupportedProviders, metric } = props;
   const colors = useProviderColors();
   const gt = useGT();
   const locale = useFormattingLocale();
-  if (merged.providers.length === 0) return null;
+  if (merged.providers.length === 0 && unsupportedProviders.length === 0) return null;
 
   // Hermes lacks toSorted.
   const ordered = [...merged.providers].sort((a, b) =>
@@ -657,6 +686,38 @@ function ProviderSection(props: {
           </View>
         );
       })}
+      {unsupportedProviders.map((provider, index) => (
+        <View
+          key={provider.driver}
+          className={cn(
+            props.compact ? "gap-0.5 px-4 py-3" : "gap-1.5 p-4",
+            (ordered.length > 0 || index > 0) && "border-t border-border-subtle",
+          )}
+        >
+          <View className="flex-row items-baseline justify-between gap-3">
+            <View className="flex-row items-center gap-2">
+              <View className="size-2.5 rounded-full bg-foreground-tertiary" />
+              <Text
+                className={props.compact ? "text-base text-foreground" : "text-lg text-foreground"}
+              >
+                {provider.displayName}
+              </Text>
+            </View>
+            <Text
+              className={
+                props.compact ? "text-sm text-foreground-muted" : "text-base text-foreground-muted"
+              }
+            >
+              {gt({
+                context: "provider usage status when historical tracking is unavailable",
+              })`Not tracked`}
+            </Text>
+          </View>
+          <Text className="text-sm text-foreground-muted">
+            {gt`Historical usage tracking is not yet supported.`}
+          </Text>
+        </View>
+      ))}
     </SettingsSection>
   );
 }

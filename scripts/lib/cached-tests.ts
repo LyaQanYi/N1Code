@@ -45,16 +45,41 @@ export function readRunSummary(cacheRoot: string, run: string): TaskRunSummary |
   }
 }
 
+// Plain relative test paths need no quoting on POSIX shells, Windows cmd.exe, or Vite Task's parser.
+const SAFE_UNQUOTED_ARG = /^[A-Za-z0-9._/@:+-]+$/;
+
+function formatTaskArg(filePath: string, platform: NodeJS.Platform): string {
+  const normalized = filePath.replaceAll("\\", "/");
+  if (/[\0\r\n]/.test(normalized)) {
+    throw new Error(`Invalid test path containing control characters: ${JSON.stringify(filePath)}`);
+  }
+  if (SAFE_UNQUOTED_ARG.test(normalized)) {
+    return normalized;
+  }
+  // Vite+ run.tasks takes a command string (arrays mean sequential `&&` commands, not argv).
+  // Windows cmd.exe treats single quotes literally, so quote special Windows paths with double quotes.
+  if (platform === "win32") {
+    return `"${normalized.replaceAll('"', '\\"')}"`;
+  }
+  return `'${normalized.replaceAll("'", "'\\''")}'`;
+}
+
 export function matchesTestPath(file: string, filters: Array<string>) {
+  const normalizedFile = file.replaceAll("\\", "/");
   return (
     filters.length === 0 ||
-    filters.some((filter) => filter === "" || file === filter || file.startsWith(`${filter}/`))
+    filters.some((rawFilter) => {
+      const filter = rawFilter.replaceAll("\\", "/");
+      return filter === "" || normalizedFile === filter || normalizedFile.startsWith(`${filter}/`);
+    })
   );
 }
 
 export function cachedTestTasks(
   raw: string | undefined,
   root = NodePath.resolve(import.meta.dirname, "../.."),
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- Vite loads this config helper outside an Effect runtime; tests pass the platform explicitly.
+  platform: NodeJS.Platform = process.platform,
 ): Record<string, CachedTestTask> {
   if (!raw) return {};
   const request: unknown = JSON.parse(raw);
@@ -73,10 +98,11 @@ export function cachedTestTasks(
   ) {
     throw new Error("Invalid cached test request");
   }
-  const uncached = "uncached" in request ? request.uncached : [];
-  if (!Array.isArray(uncached) || !uncached.every((file) => typeof file === "string")) {
+  const rawUncached = "uncached" in request ? request.uncached : [];
+  if (!Array.isArray(rawUncached) || !rawUncached.every((file) => typeof file === "string")) {
     throw new Error("Invalid uncached test files");
   }
+  const uncached = new Set(rawUncached.map((file) => file.replaceAll("\\", "/")));
   const files: Array<string> = [];
   for (const file of request.files) {
     if (
@@ -87,7 +113,7 @@ export function cachedTestTasks(
     ) {
       throw new Error("Cached tests must be test files inside the checkout");
     }
-    files.push(file);
+    files.push(file.replaceAll("\\", "/"));
   }
   const tasks: Record<string, CachedTestTask> = {};
   const sorted = [...new Set(files)].sort();
@@ -119,19 +145,26 @@ export function cachedTestTasks(
     if (!command.startsWith("vp test run")) {
       throw new Error(`Unsupported test command in ${directory}`);
     }
-    const cacheable = entries.filter((file) => !uncached.includes(file));
+    const cacheable = entries.filter((file) => !uncached.has(file));
     const groups: Array<Array<string>> = [];
     for (let index = 0; index < cacheable.length; index += request.groupSize) {
       groups.push(cacheable.slice(index, index + request.groupSize));
     }
-    groups.push(...entries.filter((file) => uncached.includes(file)).map((file) => [file]));
+    groups.push(...entries.filter((file) => uncached.has(file)).map((file) => [file]));
     for (const group of groups) {
       const key = NodeCrypto.createHash("sha256").update(group.join("\0")).digest("hex");
+      const formattedArgs = group
+        .map((file) =>
+          formatTaskArg(NodePath.relative(directory, NodePath.join(root, file)), platform),
+        )
+        .join(" ");
       tasks[`test-cache:${key}`] = {
         dependsOn: [runTask],
-        command: `${command} ${group.map((file) => `'${NodePath.relative(directory, NodePath.join(root, file)).replaceAll("'", "'\"'\"'")}'`).join(" ")}`,
-        ...(directory === root ? {} : { cwd: NodePath.relative(root, directory) }),
-        cache: uncached.includes(group[0]!)
+        command: `${command} ${formattedArgs}`,
+        ...(directory === root
+          ? {}
+          : { cwd: NodePath.relative(root, directory).replaceAll("\\", "/") }),
+        cache: uncached.has(group[0]!)
           ? false
           : {
               // Vitest reads and rewrites these caches while running otherwise unchanged tests.

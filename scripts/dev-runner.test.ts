@@ -15,7 +15,12 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
-import { createDevRunnerEnv, resolveModePortOffsets, runDevRunnerWithInput } from "./dev-runner.ts";
+import {
+  DEFAULT_T3_HOME,
+  createDevRunnerEnv,
+  resolveModePortOffsets,
+  runDevRunnerWithInput,
+} from "./dev-runner.ts";
 
 const emptyConfigLayer = ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }));
 const netServiceLayer = Layer.succeed(NetService.NetService, {
@@ -188,10 +193,10 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
   });
 
   describe("runDevRunnerWithInput", () => {
-    it.effect("expands a home-relative T3 home the way the server does", () =>
+    it.effect("expands a home-relative N1 home and blocks live ~/.n1 and ~/.t3 paths", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
-        const homeFor = (t3Home: string) =>
+        const homeFor = (t3Home: string, platform: NodeJS.Platform = "linux") =>
           createDevRunnerEnv({
             mode: "dev",
             baseEnv: {},
@@ -205,10 +210,17 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             port: undefined,
             devUrl: undefined,
           }).pipe(
+            Effect.provideService(HostProcess.Platform, platform),
             Effect.provideService(HostProcess.HomeDirectory, "/home/dev"),
             Effect.map((env) => env.T3CODE_HOME),
           );
 
+        assert.equal(
+          yield* DEFAULT_T3_HOME.pipe(
+            Effect.provideService(HostProcess.HomeDirectory, "/home/dev"),
+          ),
+          path.join("/home/dev", ".n1"),
+        );
         assert.equal(yield* homeFor("~/t3-dev"), path.join("/home/dev", "t3-dev"));
         assert.equal(yield* homeFor("~"), "/home/dev");
         assert.equal(yield* homeFor("~\\t3-dev"), path.join("/home/dev", "t3-dev"));
@@ -216,10 +228,117 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         assert.equal(yield* homeFor("~someone/t3-dev"), path.resolve("~someone/t3-dev"));
         assert.equal(yield* homeFor("relative/t3-dev"), path.resolve("relative/t3-dev"));
         assert.equal(yield* homeFor("/tmp/t3-dev"), path.resolve("/tmp/t3-dev"));
-        // An explicit ~/.t3 would put state in the live userdata; leaving it implicit selects ~/.t3/dev.
-        assert.equal(yield* homeFor("~/.t3"), undefined);
-        assert.equal(yield* homeFor("/home/dev/.t3/"), undefined);
+        // Worktrees and non-userdata siblings inside ~/.n1 or ~/.t3 remain isolated.
+        assert.equal(
+          yield* homeFor("~/.n1/worktrees/repo/wt/.n1"),
+          path.join("/home/dev", ".n1", "worktrees", "repo", "wt", ".n1"),
+        );
+        assert.equal(
+          yield* homeFor("~/.t3/worktrees/repo/wt/.n1"),
+          path.join("/home/dev", ".t3", "worktrees", "repo", "wt", ".n1"),
+        );
+        assert.equal(
+          yield* homeFor("~/.n1/userdata-backup"),
+          path.join("/home/dev", ".n1", "userdata-backup"),
+        );
+        // Explicit ~/.n1 or ~/.t3 roots and userdata subpaths must not reach live state.
+        for (const livePath of [
+          "~/.n1",
+          "~/.n1/",
+          "~/.n1/.",
+          "~/.n1/sub/..",
+          "/home/dev/.n1",
+          "/home/dev/.n1/",
+          "~/.n1/userdata",
+          "~/.n1/userdata/",
+          "~/.n1/userdata/nested",
+          "/home/dev/.n1/userdata",
+          "~/.t3",
+          "~/.t3/",
+          "/home/dev/.t3",
+          "/home/dev/.t3/",
+          "~/.t3/userdata",
+          "~/.t3/userdata/",
+          "~/.t3/userdata/nested",
+          "/home/dev/.t3/userdata",
+        ]) {
+          assert.equal(yield* homeFor(livePath), undefined, `expected ${livePath} to be blocked`);
+        }
+        for (const caseVariant of ["~/.N1", "~/.n1/UserData", "~/.T3", "~/.t3/USERDATA"]) {
+          assert.equal(
+            yield* homeFor(caseVariant, "darwin"),
+            undefined,
+            `expected ${caseVariant} to be blocked on darwin`,
+          );
+        }
       }),
+    );
+
+    it.effect("blocks symlinks resolving to live ~/.n1, ~/.t3, or userdata paths", () =>
+      Effect.gen(function* () {
+        const root = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n1-devrunner-sym-")),
+          ),
+          (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+        );
+        const home = NodePath.join(root, "home");
+        const liveN1 = NodePath.join(home, ".n1");
+        const liveN1Userdata = NodePath.join(liveN1, "userdata");
+        const liveT3 = NodePath.join(home, ".t3");
+        NodeFS.mkdirSync(liveN1Userdata, { recursive: true });
+        NodeFS.mkdirSync(liveT3, { recursive: true });
+
+        const linkToN1 = NodePath.join(root, "link-n1");
+        const linkToT3 = NodePath.join(root, "link-t3");
+        const linkToN1Userdata = NodePath.join(root, "link-n1-userdata");
+        const sneakyHome = NodePath.join(root, "sneaky-home");
+        NodeFS.mkdirSync(sneakyHome, { recursive: true });
+        NodeFS.symlinkSync(liveN1, linkToN1);
+        NodeFS.symlinkSync(liveT3, linkToT3);
+        NodeFS.symlinkSync(liveN1Userdata, linkToN1Userdata);
+        NodeFS.symlinkSync(liveN1Userdata, NodePath.join(sneakyHome, "userdata"));
+
+        const missingHome = NodePath.join(root, "missing-home");
+        const danglingN1 = NodePath.join(root, "dangling-n1");
+        NodeFS.symlinkSync(NodePath.join(missingHome, ".n1"), danglingN1);
+
+        const homeFor = (t3Home: string, fakeHome: string) =>
+          createDevRunnerEnv({
+            mode: "dev",
+            baseEnv: {},
+            serverOffset: 0,
+            webOffset: 0,
+            t3Home,
+            browser: undefined,
+            autoBootstrapProjectFromCwd: undefined,
+            logWebSocketEvents: undefined,
+            host: undefined,
+            port: undefined,
+            devUrl: undefined,
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HostProcess.HomeDirectory, fakeHome),
+            Effect.map((env) => env.T3CODE_HOME),
+          );
+
+        for (const candidate of [
+          linkToN1,
+          linkToT3,
+          NodePath.join(linkToT3, "userdata"),
+          linkToN1Userdata,
+          NodePath.join(linkToN1Userdata, "nested"),
+          sneakyHome,
+        ]) {
+          assert.equal(
+            yield* homeFor(candidate, home),
+            undefined,
+            `expected symlink target ${candidate} to be blocked`,
+          );
+        }
+        assert.equal(yield* homeFor(danglingN1, missingHome), undefined);
+        assert.equal(yield* homeFor(NodePath.join(danglingN1, "userdata"), missingHome), undefined);
+      }).pipe(Effect.scoped),
     );
 
     // A shared origin means a remote browser, where unbundled dev's
@@ -330,6 +449,15 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         (root) => Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
       );
 
+      const makeMainCheckout = Effect.acquireRelease(
+        Effect.sync(() => {
+          const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n1-devrunner-main-"));
+          NodeFS.mkdirSync(NodePath.join(root, ".git"));
+          return root;
+        }),
+        (root) => Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
+      );
+
       const spawnedHome = (input: {
         readonly t3Home: string | undefined;
         readonly cwd: string;
@@ -353,12 +481,13 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
             Effect.provideService(HostProcess.Platform, "linux"),
             Effect.provideService(HostProcess.WorkingDirectory, input.cwd),
-            // No ~/.t3 here, so these runs never seed from this machine's install.
+            // No ~/.n1 here, so these runs never seed from this machine's install.
             Effect.provideService(HostProcess.HomeDirectory, NodePath.join(input.cwd, "home")),
             Effect.provideService(
               HostProcess.Environment,
               input.ambientHome === undefined ? {} : { T3CODE_HOME: input.ambientHome },
             ),
+            Effect.scoped,
           );
 
           return captured?.T3CODE_HOME;
@@ -377,53 +506,110 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         }).pipe(Effect.scoped),
       );
 
-      it.effect("seeds a worktree database from ~/.t3 only when it has none", () =>
-        Effect.gen(function* () {
-          const path = yield* Path.Path;
-          const root = yield* makeWorktree;
-          const home = path.join(root, "home");
-          NodeFS.mkdirSync(path.join(home, ".t3", "userdata"), { recursive: true });
-          NodeFS.writeFileSync(path.join(home, ".t3", "userdata", "statev2.sqlite"), "");
+      it.effect(
+        "locks ~/.n1/dev by default and rejects live ~/.n1 and ~/.t3 inputs in a main checkout",
+        () =>
+          Effect.gen(function* () {
+            const path = yield* Path.Path;
+            const root = yield* makeMainCheckout;
+            const fakeHome = path.join(root, "home");
+            const expectedLockFile = path.join(fakeHome, ".n1", "dev", "dev-runner.sqlite");
 
-          const spawnedArgs = (seed: boolean | undefined) =>
-            Effect.gen(function* () {
-              const spawned: Array<ReadonlyArray<string>> = [];
-              const spawnerLayer = Layer.succeed(
-                ChildProcessSpawner.ChildProcessSpawner,
-                ChildProcessSpawner.make((command) => {
-                  spawned.push(
-                    (command as unknown as { readonly args: ReadonlyArray<string> }).args,
-                  );
-                  return Effect.succeed(mockProcess(0));
-                }),
-              );
-              yield* runDevRunnerWithInput({ ...devServerInput, t3Home: undefined, seed }).pipe(
-                Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
-                Effect.provideService(HostProcess.Platform, "linux"),
-                Effect.provideService(HostProcess.WorkingDirectory, root),
-                Effect.provideService(HostProcess.HomeDirectory, home),
-                Effect.provideService(HostProcess.Environment, {}),
-                // Each run is its own runner process, which releases the state directory lock.
-                Effect.scoped,
-              );
-              return spawned.filter((args) =>
-                args.some((arg) => arg.endsWith("migrate-dev-db.ts")),
-              );
-            });
+            assert.equal(
+              yield* spawnedHome({ t3Home: undefined, cwd: root, ambientHome: undefined }),
+              undefined,
+            );
+            assert.isTrue(NodeFS.existsSync(expectedLockFile));
+            assert.isFalse(NodeFS.existsSync(path.join(fakeHome, ".n1", "userdata")));
+            assert.isFalse(NodeFS.existsSync(path.join(fakeHome, ".t3")));
 
-          assert.deepStrictEqual(yield* spawnedArgs(false), []);
-          const [seedArgs] = yield* spawnedArgs(undefined);
-          assert.includeMembers([...(seedArgs ?? [])], ["--base-dir", path.join(root, ".n1")]);
+            const liveInputs = [
+              "~/.n1",
+              "~/.t3",
+              "~/.n1/userdata",
+              "~/.t3/userdata",
+              path.join(fakeHome, ".n1"),
+              path.join(fakeHome, ".t3"),
+              path.join(fakeHome, ".n1", "userdata"),
+              path.join(fakeHome, ".t3", "userdata"),
+            ];
+            for (const liveInput of liveInputs) {
+              assert.equal(
+                yield* spawnedHome({ t3Home: liveInput, cwd: root, ambientHome: undefined }),
+                undefined,
+                `expected --home-dir ${liveInput} to be rejected`,
+              );
+              assert.equal(
+                yield* spawnedHome({ t3Home: undefined, cwd: root, ambientHome: liveInput }),
+                undefined,
+                `expected T3CODE_HOME=${liveInput} to be rejected`,
+              );
+              assert.isTrue(NodeFS.existsSync(expectedLockFile));
+              assert.isFalse(NodeFS.existsSync(path.join(fakeHome, ".n1", "userdata")));
+              assert.isFalse(NodeFS.existsSync(path.join(fakeHome, ".t3")));
+            }
+          }).pipe(Effect.scoped),
+      );
 
-          // Either database means the worktree already has data.
-          for (const name of ["state.sqlite", "statev2.sqlite"]) {
-            const file = path.join(root, ".n1", "userdata", name);
-            NodeFS.mkdirSync(path.dirname(file), { recursive: true });
-            NodeFS.writeFileSync(file, "");
+      it.effect(
+        "seeds a worktree database from ~/.n1 only when it has none and ignores ~/.t3",
+        () =>
+          Effect.gen(function* () {
+            const path = yield* Path.Path;
+            const root = yield* makeWorktree;
+            const home = path.join(root, "home");
+            NodeFS.mkdirSync(path.join(home, ".t3", "userdata"), { recursive: true });
+            NodeFS.writeFileSync(path.join(home, ".t3", "userdata", "statev2.sqlite"), "");
+
+            const spawnedArgs = (seed: boolean | undefined) =>
+              Effect.gen(function* () {
+                const spawned: Array<ReadonlyArray<string>> = [];
+                const spawnerLayer = Layer.succeed(
+                  ChildProcessSpawner.ChildProcessSpawner,
+                  ChildProcessSpawner.make((command) => {
+                    spawned.push(
+                      (command as unknown as { readonly args: ReadonlyArray<string> }).args,
+                    );
+                    return Effect.succeed(mockProcess(0));
+                  }),
+                );
+                yield* runDevRunnerWithInput({ ...devServerInput, t3Home: undefined, seed }).pipe(
+                  Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
+                  Effect.provideService(HostProcess.Platform, "linux"),
+                  Effect.provideService(HostProcess.WorkingDirectory, root),
+                  Effect.provideService(HostProcess.HomeDirectory, home),
+                  Effect.provideService(HostProcess.Environment, {}),
+                  // Each run is its own runner process, which releases the state directory lock.
+                  Effect.scoped,
+                );
+                return spawned.filter((args) =>
+                  args.some((arg) => arg.endsWith("migrate-dev-db.ts")),
+                );
+              });
+
+            // An upstream ~/.t3 database alone must never be used to seed an N1 worktree.
             assert.deepStrictEqual(yield* spawnedArgs(undefined), []);
-            NodeFS.rmSync(file);
-          }
-        }).pipe(Effect.scoped),
+
+            const n1Source = path.join(home, ".n1", "userdata", "statev2.sqlite");
+            NodeFS.mkdirSync(path.dirname(n1Source), { recursive: true });
+            NodeFS.writeFileSync(n1Source, "");
+
+            assert.deepStrictEqual(yield* spawnedArgs(false), []);
+            const [seedArgs] = yield* spawnedArgs(undefined);
+            assert.includeMembers(
+              [...(seedArgs ?? [])],
+              ["--base-dir", path.join(root, ".n1"), "--source", n1Source],
+            );
+
+            // Either database means the worktree already has data.
+            for (const name of ["state.sqlite", "statev2.sqlite"]) {
+              const file = path.join(root, ".n1", "userdata", name);
+              NodeFS.mkdirSync(path.dirname(file), { recursive: true });
+              NodeFS.writeFileSync(file, "");
+              assert.deepStrictEqual(yield* spawnedArgs(undefined), []);
+              NodeFS.rmSync(file);
+            }
+          }).pipe(Effect.scoped),
       );
     });
   });

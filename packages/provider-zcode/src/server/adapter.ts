@@ -41,7 +41,10 @@ import {
   makeProviderFailureTurnItem,
 } from "@n1code/provider-core/server/failure";
 import * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
-import { mergeProviderInstanceEnvironment } from "@n1code/provider-core/server/instanceEnvironment";
+import {
+  AGENT_THREAD_ENV,
+  mergeProviderInstanceEnvironment,
+} from "@n1code/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@n1code/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
 import { mcpToolPresentation } from "@n1code/provider-core/server/mcpToolPresentation";
@@ -49,7 +52,10 @@ import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
 import * as ProviderAdapter from "@n1code/provider-core/server/ProviderAdapter";
 import type * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@n1code/provider-core/server/ProviderHost";
-import { buildRuntimeInstructions } from "@n1code/provider-core/server/runtimeInstructions";
+import {
+  buildRuntimeInstructions,
+  formatAppContextNotes,
+} from "@n1code/provider-core/server/runtimeInstructions";
 import { turnScopedSelectionTransition } from "@n1code/provider-core/server/selectionTransition";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import { imageMimeTypeFromBytes } from "@n1code/shared/image";
@@ -221,6 +227,11 @@ export const ZcodeProviderCapabilitiesV2 = {
     nativeTurnIds: "weak",
     nativeItemIds: "strong",
     nativeRequestIds: "strong",
+  },
+  orchestration: {
+    canRunAsWorker: true,
+    canLeadOrchestration: false,
+    degradedReason: "provider_unsupported",
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
@@ -1039,23 +1050,6 @@ function nonNegativeInt(value: unknown): number | undefined {
     : undefined;
 }
 
-function formatAppContextNotes(
-  appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"],
-  seenFingerprints: Map<string, string>,
-): string {
-  if (!appContext || appContext.length === 0) return "";
-  const fresh: string[] = [];
-  for (const entry of appContext) {
-    const fingerprint = `${entry.updatedAt ?? ""}:${entry.text}`;
-    if (seenFingerprints.get(entry.key) === fingerprint) continue;
-    seenFingerprints.set(entry.key, fingerprint);
-    if (entry.text.trim().length > 0) {
-      fresh.push(entry.text.trim());
-    }
-  }
-  return fresh.join("\n\n");
-}
-
 function resolveModelSlug(selection: ModelSelection, fallback: string): string {
   const trimmed = selection.model.trim();
   if (trimmed.length === 0 || trimmed.toLowerCase() === "default") {
@@ -1115,7 +1109,7 @@ export const makeZcodeAdapterV2 = Effect.fn("makeZcodeAdapterV2")(function* (
       const mcpSession = yield* mcpSessions.read(input.threadId);
       const serverEnv: NodeJS.ProcessEnv = {
         ...McpProviderSession.withAgentDeviceEnvironment(options.environment, mcpSession),
-        T3CODE_THREAD_ID: input.threadId,
+        [AGENT_THREAD_ENV]: input.threadId,
       };
       const configuredBinary = options.settings.binaryPath.trim();
       const effectiveBinaryPath =

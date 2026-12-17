@@ -86,11 +86,12 @@ function createDiffWorkerPool(poolSize: number) {
 }
 
 function acquireDiffWorkerPool(poolSize: number) {
+  const created = sharedWorkerPool === undefined;
   const entry = (sharedWorkerPool ??= createDiffWorkerPool(poolSize));
   clearTimeout(entry.idleTimer);
   entry.idleTimer = undefined;
   entry.consumers += 1;
-  return entry;
+  return { entry, created };
 }
 
 // Plain-text views do not queue a highlight task that could retry a blank first render.
@@ -135,8 +136,8 @@ export function useDiffWorkerPoolReady(workerPool: WorkerPoolManager | undefined
 // the shared pool on every render.
 function subscribeSharedWorkerPool(onStoreChange: () => void) {
   if (typeof window === "undefined") return () => {};
-  const entry = acquireDiffWorkerPool(resolveDiffWorkerPoolSize());
-  onStoreChange();
+  const { entry, created } = acquireDiffWorkerPool(resolveDiffWorkerPoolSize());
+  if (created) onStoreChange();
   return () => {
     entry.consumers -= 1;
     if (entry.consumers !== 0) return;

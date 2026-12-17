@@ -54,7 +54,7 @@ export class CaptureFeedback {
       }
     } catch (error) {
       this._clearActors();
-      console.warn(`T3 capture effects unavailable: ${error.message}`);
+      console.warn(`N1 capture effects unavailable: ${error.message}`);
     }
     return Boolean(this._actor);
   }
@@ -83,7 +83,7 @@ export class CaptureFeedback {
         session.pid,
         title,
       );
-    // A command-palette capture temporarily unmaps T3. Wait for its new surface, not a sleep.
+    // A command-palette capture temporarily unmaps N1 Code. Wait for its new surface, not a sleep.
     const target =
       find() ??
       (await new Promise((resolve) => {
@@ -117,7 +117,15 @@ export class CaptureFeedback {
     const session = this._owned(sender);
     if (this._flight) return this._flight;
     const actor = this._actor;
-    if (!actor || !session.target || !St.Settings.get().enable_animations) {
+    if (
+      !actor ||
+      !session.target ||
+      !St.Settings.get().enable_animations ||
+      !Number.isFinite(actor.width) ||
+      !Number.isFinite(actor.height) ||
+      actor.width <= 0 ||
+      actor.height <= 0
+    ) {
       this._clearActors();
       return;
     }

@@ -172,6 +172,34 @@ describe("resolveProjectSettings with a t3.json", () => {
     expect(fromFile.settings.defaultThreadEnvMode).toBe("worktree");
     expect(fromFile.sources.defaultThreadEnvMode).toBe("t3.json");
 
+    const fromN1File = resolveProjectSettings(
+      DEFAULT_SERVER_SETTINGS,
+      projectId,
+      null,
+      file,
+      "n1.json",
+    );
+    expect(fromN1File.settings.defaultThreadEnvMode).toBe("worktree");
+    expect(fromN1File.sources.defaultThreadEnvMode).toBe("n1.json");
+    expect(
+      resolveNewThreadEnvMode({
+        projectSettings: fromN1File,
+        workspaceRoot: "/data/projects/brand-new",
+        newProjectsRoot: "/data/projects",
+        projectHasThreads: false,
+      }),
+    ).toBe("worktree");
+
+    const fromT3File = resolveProjectSettings(
+      DEFAULT_SERVER_SETTINGS,
+      projectId,
+      null,
+      file,
+      "t3.json",
+    );
+    expect(fromT3File.settings.defaultThreadEnvMode).toBe("worktree");
+    expect(fromT3File.sources.defaultThreadEnvMode).toBe("t3.json");
+
     const builtIn = resolveProjectSettings(DEFAULT_SERVER_SETTINGS, projectId, null, null);
     expect(builtIn.settings.defaultThreadEnvMode).toBe("local");
     expect(builtIn.sources.defaultThreadEnvMode).toBe("environment");
@@ -183,11 +211,12 @@ describe("resolveProjectSettings with a t3.json", () => {
       projectId,
       null,
       file,
+      "n1.json",
     );
     expect(nullOverride.settings.defaultThreadEnvMode).toBe("worktree");
-    expect(nullOverride.sources.defaultThreadEnvMode).toBe("t3.json");
+    expect(nullOverride.sources.defaultThreadEnvMode).toBe("n1.json");
     expect(
-      resolveProjectSettings(DEFAULT_SERVER_SETTINGS, projectId, null, {}).sources
+      resolveProjectSettings(DEFAULT_SERVER_SETTINGS, projectId, null, {}, "n1.json").sources
         .defaultThreadEnvMode,
     ).toBe("environment");
   });

@@ -27,6 +27,7 @@ import {
   createEnvironmentCommand,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
+  createGuardedEnvironmentCommand,
 } from "./runtime.ts";
 import { createProject, deleteProject, updateProject } from "../operations/commands.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -123,6 +124,13 @@ export function createProjectEnvironmentAtoms<R, E>(
           : fileMetadata.rememberFile(input.cwd, result, isCurrent),
       ),
   });
+  const resolveConfig = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:projects:resolve-config",
+    tag: WS_METHODS.projectsResolveConfig,
+    // Config files (`n1.json`/`t3.json`) can change outside this client, so re-reads fetch fresh state.
+    staleTimeMs: 0,
+    idleTtlMs: 5 * 60_000,
+  });
   const projectConcurrency = {
     mode: "serial" as const,
     key: ({ environmentId, input }: { environmentId: string; input: { projectId: string } }) =>
@@ -171,36 +179,41 @@ export function createProjectEnvironmentAtoms<R, E>(
       staleTimeMs: 15_000,
     }),
     readFile,
+    resolveConfig,
     optimisticFile: (target: OptimisticProjectFileTarget) =>
       optimisticFileFamily(optimisticProjectFileKey(target)),
-    create: createEnvironmentCommand(runtime, {
+    create: createGuardedEnvironmentCommand(runtime, {
       label: "environment-data:commands:project:create",
+      tag: WS_METHODS.projectsMutate,
       execute: createProject,
       scheduler: projectScheduler,
       concurrency: projectConcurrency,
     }),
-    update: createEnvironmentCommand(runtime, {
+    update: createGuardedEnvironmentCommand(runtime, {
       label: "environment-data:commands:project:update",
+      tag: WS_METHODS.projectsMutate,
       execute: updateProject,
       scheduler: projectScheduler,
       concurrency: projectConcurrency,
     }),
-    delete: createEnvironmentCommand(runtime, {
+    delete: createGuardedEnvironmentCommand(runtime, {
       label: "environment-data:commands:project:delete",
+      tag: WS_METHODS.projectsMutate,
       execute: deleteProject,
       scheduler: projectScheduler,
       concurrency: projectConcurrency,
     }),
     // Finds or creates the environment's Scratch project and resolves once the
     // project is in the client store, since drafts key off its stored path.
-    openScratch: createEnvironmentCommand(runtime, {
+    openScratch: createGuardedEnvironmentCommand(runtime, {
       label: "environment-data:projects:open-scratch",
+      tag: WS_METHODS.projectsEnsureScratch,
       execute: (
         input: EnvironmentRpcInput<typeof WS_METHODS.projectsEnsureScratch>,
         registry,
         environmentId,
       ) =>
-        request(WS_METHODS.projectsEnsureScratch, input).pipe(
+        requestGuarded(WS_METHODS.projectsEnsureScratch, input).pipe(
           Effect.flatMap(({ projectId }) =>
             AtomRegistry.toStream(registry, options.projectAtom({ environmentId, projectId })).pipe(
               Stream.filter(Predicate.isNotNull),

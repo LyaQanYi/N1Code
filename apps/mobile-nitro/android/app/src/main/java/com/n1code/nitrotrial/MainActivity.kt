@@ -49,18 +49,22 @@ class MainActivity : NitroActivity() {
     val url = intent.dataString
     if (url != null) {
       if (
-        (url.startsWith("t3nitro://") || url.startsWith("t3nitro-dev://")) &&
+        (url.startsWith("n1nitro://") || url.startsWith("n1nitro-dev://")) &&
         HybridT3Clerk.handleOAuthCallback(url)
       ) {
         return
       }
       if (
+        url.startsWith("n1nitro://") ||
+        url.startsWith("n1nitro-dev://") ||
+        url.startsWith("n1code://") ||
+        url.startsWith("n1code-dev://") ||
+        url.startsWith("n1code-preview://") ||
         url.startsWith("t3nitro://") ||
         url.startsWith("t3nitro-dev://") ||
         url.startsWith("t3code://") ||
         url.startsWith("t3code-dev://") ||
-        url.startsWith("t3code-preview://") ||
-        url.startsWith("https://app.t3.codes")
+        url.startsWith("t3code-preview://")
       ) {
         HybridT3Platform.handleOpenURL(url)
       }

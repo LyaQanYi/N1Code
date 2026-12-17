@@ -8,6 +8,7 @@ import {
 import type { ProviderAuthController } from "@n1code/provider-core/server/auth";
 import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
 import * as ProviderAuthFlow from "@n1code/provider-core/server/providerAuthFlow";
+import * as HostProcess from "@n1code/shared/HostProcess";
 import { resolveSpawnCommand } from "@n1code/shared/shell";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -30,12 +31,13 @@ import {
   resolveKimiHomeDir,
   resolveKimiServerToken,
   resolveKimiServerUrl,
+  type KimiApiKeySource,
   type KimiSettings,
 } from "../settings.ts";
 import { resolveKimiLaunchArgs } from "./protocol.ts";
 import {
+  KimiServerError,
   makeKimiServerClient,
-  type KimiServerError,
   type KimiServerTimeoutError,
 } from "./serverClient.ts";
 
@@ -170,6 +172,20 @@ export function parseKimiRegionValue(raw: string | undefined): KimiLoginRegion |
   return undefined;
 }
 
+export function resolveKimiEffectiveHomeDir(input: {
+  readonly settings: Pick<KimiSettings, "homeDir">;
+  readonly environment: Readonly<Record<string, string | undefined>>;
+  readonly homeDirectory: string;
+}): string {
+  const configuredHomeDir = resolveKimiHomeDir(input.settings, input.environment);
+  if (configuredHomeDir !== undefined) {
+    return expandHomePath(configuredHomeDir, input.homeDirectory);
+  }
+  const baseHome =
+    input.environment.HOME?.trim() || input.environment.USERPROFILE?.trim() || input.homeDirectory;
+  return expandHomePath("~/.kimi-code", baseHome);
+}
+
 export const resolveKimiDefaultRegion = Effect.fn("KimiAuth.resolveDefaultRegion")(
   function* (input: {
     readonly settings: Pick<KimiSettings, "homeDir">;
@@ -191,11 +207,7 @@ export const resolveKimiDefaultRegion = Effect.fn("KimiAuth.resolveDefaultRegion
 
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const configuredHomeDir = resolveKimiHomeDir(input.settings, input.environment);
-    const effectiveHomeDir =
-      configuredHomeDir !== undefined
-        ? expandHomePath(configuredHomeDir, input.homeDirectory)
-        : path.join(input.homeDirectory, ".kimi-code");
+    const effectiveHomeDir = resolveKimiEffectiveHomeDir(input);
     const markerText = yield* fs
       .readFileString(path.join(effectiveHomeDir, "region"))
       .pipe(Effect.orElseSucceed(() => undefined));
@@ -219,15 +231,23 @@ const logoutKimiViaServer = Effect.fn("KimiAuth.logoutViaServer")(function* (inp
 }) {
   const serverUrl = resolveKimiServerUrl(input.settings);
   const serverToken = resolveKimiServerToken(input.settings);
-  const resolvedLaunchArgs = resolveKimiLaunchArgs(input.settings.launchArgs);
-  const launchArgs = resolvedLaunchArgs.ok ? resolvedLaunchArgs.args : [];
+  const resolvedLaunchArgs =
+    serverUrl === undefined
+      ? resolveKimiLaunchArgs(input.settings.launchArgs)
+      : ({ ok: true, args: [] } as const);
+  if (!resolvedLaunchArgs.ok) {
+    return yield* new KimiServerError({
+      operation: "launch",
+      detail: resolvedLaunchArgs.message,
+    });
+  }
 
   const client = yield* makeKimiServerClient({
     ...(serverUrl !== undefined ? { serverUrl, serverToken } : {}),
     binaryPath: resolveKimiBinaryPath(input.settings),
     env: input.environment,
     cwd: input.cwd,
-    launchArgs,
+    launchArgs: resolvedLaunchArgs.args,
     startupTimeoutMs: input.timeoutMs,
     requestTimeoutMs: input.timeoutMs,
   });
@@ -262,6 +282,7 @@ const removeLocalKimiOAuthFiles = Effect.fn("KimiAuth.removeLocalOAuthFiles")(fu
 export interface KimiAuth {
   readonly controller: ProviderAuthController;
   readonly usesApiKey: boolean;
+  readonly effectiveHomeDir: string;
 }
 
 export interface KimiAuthOptions {
@@ -272,6 +293,7 @@ export interface KimiAuthOptions {
   readonly cwd: string;
   readonly credentialBindingKey: string;
   readonly onChanged: (signedIn: boolean) => Effect.Effect<void, ProviderSetupError>;
+  readonly apiKeySource?: KimiApiKeySource | undefined;
   readonly terminalFallbackDelayMs?: number;
   readonly logoutTimeoutMs?: number;
   readonly logoutViaServer?: Effect.Effect<
@@ -284,12 +306,19 @@ export const makeKimiAuth = Effect.fn("makeKimiAuth")(function* (options: KimiAu
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
-  const hasApiKeyEnv = Boolean(options.environment[KIMI_API_KEY_ENV_VAR]?.trim());
+  const platform = yield* HostProcess.Platform;
+  const hasApiKeyEnv =
+    platform === "win32"
+      ? Object.entries(options.environment).some(
+          ([key, value]) => key.toUpperCase() === KIMI_API_KEY_ENV_VAR && Boolean(value?.trim()),
+        )
+      : Boolean(options.environment[KIMI_API_KEY_ENV_VAR]?.trim());
   const configuredHomeDir = resolveKimiHomeDir(options.settings, options.environment);
-  const effectiveHomeDir =
-    configuredHomeDir !== undefined
-      ? expandHomePath(configuredHomeDir, options.homeDirectory)
-      : pathService.join(options.homeDirectory, ".kimi-code");
+  const effectiveHomeDir = resolveKimiEffectiveHomeDir({
+    settings: options.settings,
+    environment: options.environment,
+    homeDirectory: options.homeDirectory,
+  });
   const kimiEnv = buildKimiEnvironment(
     { homeDir: configuredHomeDir !== undefined ? effectiveHomeDir : "" },
     options.environment,
@@ -322,7 +351,9 @@ export const makeKimiAuth = Effect.fn("makeKimiAuth")(function* (options: KimiAu
     if (hasApiKeyEnv) {
       return yield* failure(
         "start",
-        `Remove ${KIMI_API_KEY_ENV_VAR} from this provider's environment before using browser sign-in.`,
+        options.apiKeySource === "host-env"
+          ? `${KIMI_API_KEY_ENV_VAR} is inherited from the host environment. Disable "Inherit host KIMI_API_KEY" or unset ${KIMI_API_KEY_ENV_VAR} before using browser sign-in.`
+          : `Remove ${KIMI_API_KEY_ENV_VAR} from this provider's environment before using browser sign-in.`,
       );
     }
 
@@ -498,7 +529,9 @@ export const makeKimiAuth = Effect.fn("makeKimiAuth")(function* (options: KimiAu
     if (hasApiKeyEnv) {
       return yield* failure(
         "logout",
-        `Remove ${KIMI_API_KEY_ENV_VAR} from this provider's environment to disconnect it.`,
+        options.apiKeySource === "host-env"
+          ? `${KIMI_API_KEY_ENV_VAR} is inherited from the host environment. Disable "Inherit host KIMI_API_KEY" or unset ${KIMI_API_KEY_ENV_VAR} to disconnect it.`
+          : `Remove ${KIMI_API_KEY_ENV_VAR} from this provider's environment to disconnect it.`,
       );
     }
 
@@ -550,5 +583,6 @@ export const makeKimiAuth = Effect.fn("makeKimiAuth")(function* (options: KimiAu
   return {
     controller,
     usesApiKey: hasApiKeyEnv,
+    effectiveHomeDir,
   } satisfies KimiAuth;
 });

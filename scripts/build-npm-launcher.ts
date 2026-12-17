@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-// GitHub archives avoid npm scanning delays; output <output-dir>/t3/ and publishable t3.tgz.
+// Builds the optional zero-dependency `@n1-code/cli` npm launcher (`<output-dir>/n1/` and
+// `<output-dir>/n1.tgz`) that downloads the platform's standalone CLI archive from GitHub Releases.
+// `.github/workflows/n1-release.yml` currently publishes the bundled Node.js `@n1-code/cli` package
+// via `scripts/stage-n1-cli-npm.ts`; both packaging paths target `@n1-code/cli` with `bin: { n1 }`.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -17,7 +20,8 @@ import serverPackageJson from "../apps/server/package.json" with { type: "json" 
 
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 
-export const NPM_LAUNCHER_PACKAGE_NAME = "t3";
+export const NPM_LAUNCHER_PACKAGE_NAME = "@n1-code/cli";
+const NPM_LAUNCHER_BIN_NAME = "n1";
 
 const encodePackageJson = Schema.encodeEffect(fromJsonStringPretty(Schema.Unknown));
 
@@ -36,10 +40,11 @@ export function npmLauncherPackageManifest(version: string, databaseMigration: n
     name: NPM_LAUNCHER_PACKAGE_NAME,
     version,
     description:
-      "T3 Code CLI. Downloads the self-contained executable for this platform from the GitHub Release.",
+      "N1 Code CLI. Downloads the self-contained executable for this platform from the GitHub Release.",
     license: serverPackageJson.license,
+    publishConfig: { access: "public" },
     repository: serverPackageJson.repository,
-    bin: { t3: "./bin/t3.mjs" },
+    bin: { [NPM_LAUNCHER_BIN_NAME]: `./bin/${NPM_LAUNCHER_BIN_NAME}.mjs` },
     files: ["bin", "dist"],
     engines: { node: ">=20.11" },
     t3code: { databaseMigration },
@@ -83,16 +88,17 @@ export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: 
       npmLauncherPackageManifest(input.version, yield* latestServerMigrationId()),
     )}\n`,
   );
-  yield* fs.copyFile(path.join(sourceDir, "t3.mjs"), path.join(stageDir, "bin/t3.mjs"));
-  yield* fs.chmod(path.join(stageDir, "bin/t3.mjs"), 0o755);
+  const binTarget = path.join(stageDir, `bin/${NPM_LAUNCHER_BIN_NAME}.mjs`);
+  yield* fs.copyFile(path.join(sourceDir, "t3.mjs"), binTarget);
+  yield* fs.chmod(binTarget, 0o755);
   yield* fs.copyFile(path.join(sourceDir, "bin.mjs"), path.join(stageDir, "dist/bin.mjs"));
   const readme = yield* path.fromFileUrl(new URL("../apps/server/README.md", import.meta.url));
   if (yield* fs.exists(readme)) {
     yield* fs.copyFile(readme, path.join(stageDir, "README.md"));
   }
 
-  const packageDir = path.join(input.outputDir, NPM_LAUNCHER_PACKAGE_NAME);
-  const tarball = path.join(input.outputDir, `${NPM_LAUNCHER_PACKAGE_NAME}.tgz`);
+  const packageDir = path.join(input.outputDir, NPM_LAUNCHER_BIN_NAME);
+  const tarball = path.join(input.outputDir, `${NPM_LAUNCHER_BIN_NAME}.tgz`);
   yield* fs.remove(tarball, { force: true });
   const tar = (yield* HostProcess.Platform) === "win32" ? windowsSystemTar() : "tar";
   // npm tarballs root everything under `package/`.
@@ -121,7 +127,11 @@ const command = Command.make(
     outputDir: Flag.String("output-dir").pipe(Flag.withDefault("npm-packages")),
   },
   buildNpmLauncher,
-).pipe(Command.withDescription("Build the t3 npm launcher package."));
+).pipe(
+  Command.withDescription(
+    "Build the @n1-code/cli npm launcher package (alternative to stage-n1-cli-npm.ts).",
+  ),
+);
 
 if (import.meta.main) {
   Command.run(command, { version: "0.0.0" }).pipe(

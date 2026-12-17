@@ -1,7 +1,9 @@
 import {
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
+  type UsageProviderCoverage,
   type UsageProviderKind,
+  type UsageSummary,
 } from "@n1code/contracts";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { providerColors } from "./providerColors";
@@ -50,4 +52,17 @@ export function useUsageMixColors() {
     fast: dark ? "#838383" : "#797979",
     ultrafast: dark ? "#e6e6e6" : "#3c3c43",
   };
+}
+
+export function enabledUnsupportedUsageProviders(
+  summaries: readonly (Pick<UsageSummary, "unsupportedProviders"> | null | undefined)[],
+): readonly UsageProviderCoverage[] {
+  const byDriver = new Map<ProviderDriverKind, UsageProviderCoverage>();
+  for (const summary of summaries) {
+    for (const provider of summary?.unsupportedProviders ?? []) {
+      if (!provider.enabled || byDriver.has(provider.driver)) continue;
+      byDriver.set(provider.driver, provider);
+    }
+  }
+  return [...byDriver.values()];
 }

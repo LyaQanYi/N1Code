@@ -1,10 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  type AuthEnvironmentScope,
   AuthFilesystemWriteScope,
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   EnvironmentId,
   ProjectId,
   ProjectReadFileError,
   ProjectReadFileResult,
+  type ProjectResolveConfigResult,
   type AuthSessionState,
   type ScopedProjectRef,
   WS_METHODS,
@@ -49,6 +53,28 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
     missing: false,
     contents: "old",
   };
+  let resolvedConfigPayload: ProjectResolveConfigResult = {
+    status: "valid",
+    fileName: "n1.json",
+    filePath: "/repo/n1.json",
+    file: { defaultThreadEnvMode: "worktree" },
+    scripts: [],
+    effectiveSettings: {
+      defaultThreadEnvMode: "worktree",
+      worktreeSubmodules: "recursive",
+      newWorktreesStartFromOrigin: false,
+      defaultRuntimeMode: "full-access",
+      defaultModelSelection: null,
+    },
+    sources: {
+      defaultThreadEnvMode: "n1.json",
+      worktreeSubmodules: "environment",
+      newWorktreesStartFromOrigin: "environment",
+      defaultRuntimeMode: "environment",
+      defaultModelSelection: "environment",
+    },
+    error: null,
+  };
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: new BearerConnectionTarget({
       environmentId: ENVIRONMENT_ID,
@@ -59,6 +85,7 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
       Option.some({
         client: {
           [WS_METHODS.projectsEnsureScratch]: () => Effect.succeed({ projectId: PROJECT_ID }),
+          [WS_METHODS.projectsResolveConfig]: () => Effect.sync(() => resolvedConfigPayload),
           [WS_METHODS.projectsReadFile]: () =>
             Effect.gen(function* () {
               const byteLength = file.byteLength;
@@ -127,6 +154,7 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
   });
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+  registry.mount(sessions(ENVIRONMENT_ID));
   registry.set(
     sessions(ENVIRONMENT_ID),
     AsyncResult.success({
@@ -137,14 +165,24 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
         sessionMethods: [],
         sessionCookieName: "test",
       },
-      scopes: [AuthFilesystemWriteScope],
-      permissions: [AuthFilesystemWriteScope],
+      scopes: [AuthFilesystemWriteScope, AuthOrchestrationOperateScope],
+      permissions: [AuthFilesystemWriteScope, AuthOrchestrationOperateScope],
     }),
   );
   const openScratch = Effect.exit(
     commands.openScratch.run(registry, { environmentId: ENVIRONMENT_ID, input: {} }),
   );
-  return { registry, storedProject, openScratch, commands, metadataRequests, readResponse };
+  return {
+    registry,
+    storedProject,
+    openScratch,
+    commands,
+    metadataRequests,
+    readResponse,
+    setResolvedConfig: (next: typeof resolvedConfigPayload) => {
+      resolvedConfigPayload = next;
+    },
+  };
 });
 
 describe("readFile", () => {
@@ -229,6 +267,127 @@ describe("openScratch", () => {
       registry.set(storedProject, PROJECT);
       const result = yield* Fiber.join(opening);
       expect(result).toMatchObject({ _tag: "Success", value: PROJECT });
+    }),
+  );
+});
+
+describe("resolveConfig", () => {
+  it.effect("queries projects.resolveConfig and reflects updated config on refresh", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const query = h.commands.resolveConfig({
+        environmentId: ENVIRONMENT_ID,
+        input: { cwd: "/repo", projectId: PROJECT_ID },
+      });
+      h.registry.mount(query);
+      const read = () => AtomRegistry.getResult(h.registry, query, { suspendOnWaiting: true });
+
+      const first = yield* read();
+      expect(first.status).toBe("valid");
+      expect(first.fileName).toBe("n1.json");
+      expect(first.effectiveSettings.defaultThreadEnvMode).toBe("worktree");
+      expect(first.sources.defaultThreadEnvMode).toBe("n1.json");
+
+      h.setResolvedConfig({
+        ...first,
+        status: "invalid",
+        file: null,
+        effectiveSettings: { ...first.effectiveSettings, defaultThreadEnvMode: "local" },
+        sources: { ...first.sources, defaultThreadEnvMode: "environment" },
+        error: {
+          operation: "decode",
+          fileName: "n1.json",
+          filePath: "/repo/n1.json",
+          message: "Failed to decode project config at /repo/n1.json: Unexpected token",
+        },
+      });
+      h.registry.refresh(query);
+      const reloaded = yield* read();
+      expect(reloaded.status).toBe("invalid");
+      expect(reloaded.file).toBeNull();
+      expect(reloaded.error?.filePath).toBe("/repo/n1.json");
+    }),
+  );
+});
+
+describe("permission enforcement", () => {
+  it.effect("fails closed before hitting the RPC client when required scopes are missing", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const setScopes = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+        h.registry.set(
+          sessions(ENVIRONMENT_ID),
+          AsyncResult.success({
+            authenticated: true,
+            auth: {
+              policy: "remote-reachable" as const,
+              bootstrapMethods: [],
+              sessionMethods: [],
+              sessionCookieName: "test",
+            },
+            scopes,
+            permissions: scopes,
+          }),
+        );
+
+      setScopes([]);
+      expect(h.registry.get(h.commands.writeFile.permissionAtom(ENVIRONMENT_ID))).toBe(false);
+      expect(h.registry.get(h.commands.openScratch.permissionAtom(ENVIRONMENT_ID))).toBe(false);
+      expect(h.registry.get(h.commands.update.permissionAtom(ENVIRONMENT_ID))).toBe(false);
+
+      const writeDenied = yield* h.commands.writeFile
+        .run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { cwd: "/repo", relativePath: "foo", contents: "bar" },
+        })
+        .pipe(Effect.flip);
+      expect(writeDenied).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthFilesystemWriteScope,
+      });
+
+      const scratchDenied = yield* h.commands.openScratch
+        .run(h.registry, { environmentId: ENVIRONMENT_ID, input: {} })
+        .pipe(Effect.flip);
+      expect(scratchDenied).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthOrchestrationOperateScope,
+      });
+
+      const updateDenied = yield* h.commands.update
+        .run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { projectId: PROJECT_ID, title: "Renamed" },
+        })
+        .pipe(Effect.flip);
+      expect(updateDenied).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthOrchestrationOperateScope,
+      });
+
+      // Updating host-executed scripts also requires settings:write at the request boundary.
+      setScopes([AuthOrchestrationOperateScope]);
+      const scriptsDenied = yield* h.commands.update
+        .run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: {
+            projectId: PROJECT_ID,
+            scripts: [
+              {
+                id: "test",
+                name: "Test",
+                command: "pnpm test",
+                icon: "play",
+                runOnWorktreeCreate: false,
+              },
+            ],
+          },
+        })
+        .pipe(Effect.flip);
+      expect(scriptsDenied).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthSettingsWriteScope,
+      });
     }),
   );
 });
