@@ -314,4 +314,15 @@ describe("ConnectReachability tailscale and edge probes", () => {
       expect(counter.spawns).toBe(1);
     }),
   );
+
+  it.effect(
+    "layerDisabled returns not_linked without reading secrets or starting background probes",
+    () =>
+      Effect.gen(function* () {
+        const reachability = yield* ConnectReachability.ConnectReachability;
+        expect((yield* reachability.latest)._tag).toBe("None");
+        const result = yield* reachability.check;
+        expect(result).toMatchObject({ status: "unreachable", cause: "not_linked" });
+      }).pipe(Effect.provide(ConnectReachability.layerDisabled)),
+  );
 });

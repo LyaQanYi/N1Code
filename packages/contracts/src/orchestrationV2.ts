@@ -1238,17 +1238,18 @@ export function findActiveProviderSessionForInstance(
       : projection.providerThreads.find(
           (candidate) => candidate.id === projection.thread.activeProviderThreadId,
         );
-  if (
-    activeProviderThread !== undefined &&
-    activeProviderThread.providerInstanceId === providerInstanceId &&
-    activeProviderThread.providerSessionId !== null
-  ) {
-    const matched = projection.providerSessions.find(
-      (session) =>
-        session.id === activeProviderThread.providerSessionId &&
-        session.providerInstanceId === providerInstanceId,
-    );
-    if (matched !== undefined) return matched;
+  if (activeProviderThread !== undefined) {
+    if (activeProviderThread.providerInstanceId !== providerInstanceId) {
+      return null;
+    }
+    if (activeProviderThread.providerSessionId !== null) {
+      const matched = projection.providerSessions.find(
+        (session) =>
+          session.id === activeProviderThread.providerSessionId &&
+          session.providerInstanceId === providerInstanceId,
+      );
+      if (matched !== undefined) return matched;
+    }
   }
   for (let index = projection.providerSessions.length - 1; index >= 0; index -= 1) {
     const session = projection.providerSessions[index];

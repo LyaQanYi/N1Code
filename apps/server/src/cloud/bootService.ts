@@ -1510,17 +1510,25 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
             if (serviceStateHasPendingUpdate(previousStateText.value)) {
               const windows = platform === "win32";
               const quote = (word: string) => `'${word.replaceAll("'", windows ? "''" : "'\\''")}'`;
-              const launcher = (version: string) =>
-                quote(pinnedRuntimePaths(path, input.baseDir, version, platform).entryPath);
-              return yield* new BootServiceUpdatePendingError(
+              const recoveryCommand =
                 !currentlyInstalled && installedVersion !== undefined
-                  ? {
-                      // PowerShell has no inline variable assignment; the launcher takes a flag.
-                      recoveryCommand: windows
-                        ? `& ${launcher(installedVersion)} __service-launcher --base-dir ${quote(input.baseDir)}`
-                        : `T3CODE_HOME=${quote(input.baseDir)} ${launcher(installedVersion)} __service-launcher`,
-                    }
-                  : {},
+                  ? yield* resolvePinnedRuntimePaths({
+                      fs,
+                      path,
+                      baseDir: input.baseDir,
+                      version: installedVersion,
+                      platform,
+                    }).pipe(
+                      Effect.map(({ entryPath }) =>
+                        // PowerShell has no inline variable assignment; the launcher takes a flag.
+                        windows
+                          ? `& ${quote(entryPath)} __service-launcher --base-dir ${quote(input.baseDir)}`
+                          : `T3CODE_HOME=${quote(input.baseDir)} ${quote(entryPath)} __service-launcher`,
+                      ),
+                    )
+                  : undefined;
+              return yield* new BootServiceUpdatePendingError(
+                recoveryCommand !== undefined ? { recoveryCommand } : {},
               );
             }
             // Read the final version after stopping the launcher; a remote update may finish after the status check.

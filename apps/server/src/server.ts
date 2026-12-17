@@ -1464,7 +1464,13 @@ const layerMakeServer = Layer.unwrap(
     );
 
     return layerServerApplication.pipe(
-      Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
+      Layer.provide(
+        CloudLink.layer.pipe(
+          Layer.provideMerge(
+            hasCloudPublicConfig ? ConnectReachability.layer : ConnectReachability.layerDisabled,
+          ),
+        ),
+      ),
       Layer.provideMerge(layerRuntimeServices),
       // One gateway for the sessions that route through it and the /mcp/up route that serves them.
       Layer.provideMerge(

@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous SHA-256 credential digest for discovery cache key.
+import * as NodeCrypto from "node:crypto";
+
 import {
   ProviderDriverKind,
   type ModelCapabilities,
@@ -301,6 +304,20 @@ export interface MinimaxProviderListEntry {
   readonly active: boolean;
   readonly state: string;
   readonly detail: string;
+}
+
+function hashMinimaxDiscoveryCredentials(
+  environment: NodeJS.ProcessEnv,
+  storedCredential: { readonly region: string; readonly accessToken: string } | undefined,
+): string {
+  const apiKey = environment[MINIMAX_API_KEY_ENV_VAR]?.trim() ?? "";
+  const region = storedCredential?.region ?? "";
+  const accessToken = storedCredential?.accessToken ?? "";
+  return NodeCrypto.createHash("sha256")
+    .update(
+      `${apiKey.length}:${apiKey}\0${region.length}:${region}\0${accessToken.length}:${accessToken}`,
+    )
+    .digest("hex");
 }
 
 /** Parses `mcode provider list` output (`* minimax_oauth  active  managed login`). */
@@ -690,15 +707,14 @@ export const checkMinimaxProviderStatus = Effect.fn("MinimaxProviderStatus.check
         ? { status: "authenticated", type: "apiKey", label: "MiniMax API key" }
         : { status: "unknown" };
 
-  if (auth.status === "unknown") {
-    const storedCredential = yield* readMinimaxStoredOAuthCredential(dataDir);
-    if (storedCredential !== undefined) {
-      auth = { status: "authenticated", type: "oauth", label: "MiniMax account" };
-    }
+  const storedCredential = yield* readMinimaxStoredOAuthCredential(dataDir);
+  if (auth.status === "unknown" && storedCredential !== undefined) {
+    auth = { status: "authenticated", type: "oauth", label: "MiniMax account" };
   }
 
   const effectiveCwd = cwd ?? (yield* HostProcess.WorkingDirectory);
-  const cacheKey = `${binaryPath}\0${version ?? ""}\0${dataDir}\0${effectiveCwd}\0${settings.launchArgs}`;
+  const credentialDigest = hashMinimaxDiscoveryCredentials(probeEnv, storedCredential);
+  const cacheKey = `${binaryPath}\0${version ?? ""}\0${dataDir}\0${effectiveCwd}\0${settings.launchArgs}\0${credentialDigest}`;
 
   if (auth.status === "unauthenticated") {
     minimaxAcpDiscoveryCache.delete(cacheKey);

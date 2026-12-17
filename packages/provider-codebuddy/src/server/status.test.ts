@@ -452,6 +452,37 @@ describe("provider-codebuddy settings, ACP support, and status parsing", () => {
         expect(sessionNewCalls).toBe(1);
         expect(afterRefreshLightweight.models.map((m) => m.slug)).toEqual(["auto", "glm-5.1"]);
         expect(afterRefreshLightweight.auth.status).toBe("authenticated");
+
+        // 5. Switching API key or auth token isolates discovery cache so prior credentials' models/account are not reused.
+        const withDifferentApiKey = yield* checkCodebuddyProviderStatus(
+          BASE_SETTINGS,
+          { PATH: "", HOME: tempDir, CODEBUDDY_API_KEY: "cb-key-other" },
+          tempDir,
+          undefined,
+          undefined,
+          { mode: "lightweight" },
+        ).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(HttpClient.HttpClient, emptyHttpClient),
+          Effect.provide(SecureRandom.layerWebCrypto),
+        );
+        expect(withDifferentApiKey.models.map((m) => m.slug)).not.toEqual(["auto", "glm-5.1"]);
+        expect(withDifferentApiKey.auth.label).toBe("CodeBuddy API key");
+
+        const withDifferentAuthToken = yield* checkCodebuddyProviderStatus(
+          BASE_SETTINGS,
+          { PATH: "", HOME: tempDir, CODEBUDDY_AUTH_TOKEN: "cb-token-other" },
+          tempDir,
+          undefined,
+          undefined,
+          { mode: "lightweight" },
+        ).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(HttpClient.HttpClient, emptyHttpClient),
+          Effect.provide(SecureRandom.layerWebCrypto),
+        );
+        expect(withDifferentAuthToken.models.map((m) => m.slug)).not.toEqual(["auto", "glm-5.1"]);
+        expect(withDifferentAuthToken.auth.label).toBe("CodeBuddy token");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

@@ -556,6 +556,52 @@ describe("MiniMax Code status probe & text generation", () => {
           afterRefreshLightweight.models.map((m) => m.slug),
           ["minimax/MiniMax-M4", "minimax/MiniMax-M3.1-Flash"],
         );
+
+        // 5. Switching MINIMAX_API_KEY or stored OAuth credential isolates the discovery cache.
+        const withDifferentApiKey = yield* checkMinimaxProviderStatus(
+          settings,
+          { PATH: "", HOME: tempDir, MINIMAX_API_KEY: "mm-key-other" },
+          tempDir,
+          undefined,
+          { mode: "lightweight" },
+        ).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(HttpClient.HttpClient, emptyHttpClient),
+          Effect.provide(SecureRandom.layerWebCrypto),
+        );
+        assert.notDeepEqual(
+          withDifferentApiKey.models.map((m) => m.slug),
+          ["minimax/MiniMax-M4", "minimax/MiniMax-M3.1-Flash"],
+        );
+
+        const oauthDir = pathService.join(
+          tempDir,
+          ".minimax",
+          "auth",
+          "prod",
+          "cn",
+          "mcode-public",
+        );
+        yield* fs.makeDirectory(oauthDir, { recursive: true });
+        yield* fs.writeFileString(
+          pathService.join(oauthDir, "auth.json"),
+          JSON.stringify({ records: { main: { accessToken: "oauth-token-b" } } }),
+        );
+        const withDifferentOAuth = yield* checkMinimaxProviderStatus(
+          settings,
+          { PATH: "", HOME: tempDir },
+          tempDir,
+          undefined,
+          { mode: "lightweight" },
+        ).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(HttpClient.HttpClient, emptyHttpClient),
+          Effect.provide(SecureRandom.layerWebCrypto),
+        );
+        assert.notDeepEqual(
+          withDifferentOAuth.models.map((m) => m.slug),
+          ["minimax/MiniMax-M4", "minimax/MiniMax-M3.1-Flash"],
+        );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

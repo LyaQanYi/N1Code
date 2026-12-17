@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous SHA-256 credential digest for discovery cache key.
+import * as NodeCrypto from "node:crypto";
+
 import {
   ProviderDriverKind,
   type ModelCapabilities,
@@ -374,6 +377,14 @@ function isCodebuddyAuthRequiredCause(cause: Cause.Cause<unknown>): boolean {
   return false;
 }
 
+function hashCodebuddyDiscoveryCredentials(environment: NodeJS.ProcessEnv): string {
+  const apiKey = environment[CODEBUDDY_API_KEY_ENV_VAR]?.trim() ?? "";
+  const authToken = environment[CODEBUDDY_AUTH_TOKEN_ENV_VAR]?.trim() ?? "";
+  return NodeCrypto.createHash("sha256")
+    .update(`${apiKey.length}:${apiKey}\0${authToken.length}:${authToken}`)
+    .digest("hex");
+}
+
 export function resolveCodebuddyAuth(
   environment: NodeJS.ProcessEnv,
   discoveredModelsCount: number,
@@ -718,7 +729,8 @@ export const checkCodebuddyProviderStatus = Effect.fn("CodebuddyProviderStatus.c
   const configDir =
     resolveCodebuddyConfigDir(probeEnv) ??
     pathService.join(homeDirectory, target.isWorkbuddyLiteBundle ? ".workbuddy" : ".codebuddy");
-  const cacheKey = `${target.binaryPath}\0${version ?? ""}\0${configDir}\0${effectiveCwd}\0${settings.launchArgs}`;
+  const credentialDigest = hashCodebuddyDiscoveryCredentials(probeEnv);
+  const cacheKey = `${target.binaryPath}\0${version ?? ""}\0${configDir}\0${effectiveCwd}\0${settings.launchArgs}\0${credentialDigest}`;
 
   const deepProbe = yield* shouldRunCodebuddyDeepProbe(options?.mode ?? "auto");
   const cachedDiscovery = readCachedCodebuddyAcpDiscovery(cacheKey, nowMs);

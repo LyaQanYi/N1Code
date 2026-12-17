@@ -293,6 +293,14 @@ describe("providerPolicy orchestration capability resolution", () => {
       updatedAt: now,
       lastError: null,
     };
+    const codexSessionId = ProviderSessionId.make("ps-codex-old");
+    const codexSession: OrchestrationV2ProviderSession = {
+      ...kimiSession,
+      id: codexSessionId,
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: codexId,
+      model: "gpt-5.4",
+    };
     const projection = {
       thread: { activeProviderThreadId: kimiProviderThreadId },
       providerThreads: [
@@ -302,10 +310,25 @@ describe("providerPolicy orchestration capability resolution", () => {
           providerSessionId: kimiSessionId,
         },
       ],
-      providerSessions: [kimiSession],
+      providerSessions: [codexSession, kimiSession],
     };
 
     expect(findActiveProviderSessionForInstance(projection, kimiId)).toBe(kimiSession);
     expect(findActiveProviderSessionForInstance(projection, codexId)).toBeNull();
+
+    // When the active provider thread belongs to the requested instance but has not opened a session yet, preserve fallback.
+    const pendingKimiProjection = {
+      thread: { activeProviderThreadId: kimiProviderThreadId },
+      providerThreads: [
+        {
+          id: kimiProviderThreadId,
+          providerInstanceId: kimiId,
+          providerSessionId: null,
+        },
+      ],
+      providerSessions: [codexSession, kimiSession],
+    };
+    expect(findActiveProviderSessionForInstance(pendingKimiProjection, kimiId)).toBe(kimiSession);
+    expect(findActiveProviderSessionForInstance(pendingKimiProjection, codexId)).toBeNull();
   });
 });
