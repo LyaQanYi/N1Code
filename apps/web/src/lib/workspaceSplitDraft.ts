@@ -13,7 +13,7 @@ import {
   ThreadId,
   type ScopedProjectRef,
 } from "@n1code/contracts";
-import { resolveNewThreadEnvMode, resolveProjectSettings } from "@n1code/shared/projectSettings";
+import { resolveProjectSettings } from "@n1code/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@n1code/shared/usageLimits";
 import type { AnyRouter } from "@tanstack/react-router";
 
@@ -22,15 +22,12 @@ import { readLastUsedProjectKey, resolveDefaultProjectRef } from "../hooks/useHa
 import { getClientSettings } from "../hooks/useSettings";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readProjects, readThreadShell, readThreadShells } from "../state/entities";
-import { readUnloadedThreadCount } from "../state/olderSettledShelf";
+import { readProjects, readThreadShell } from "../state/entities";
 import { environmentServerConfigsAtom } from "../state/server";
 import { useUiStateStore } from "../uiStateStore";
 import type { SplitOpenPlacement, WorkspaceSplitTarget } from "../workspaceSplitLayout";
-import {
-  resolveNewDraftStartFromOrigin,
-  resolveNewThreadModelSelectionOverride,
-} from "./chatThreadActions";
+import { resolveNewThreadModelSelectionOverride } from "./chatThreadActions";
+import { resolveNewDraftWorkspace, trackPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { newDraftId, newThreadId } from "./utils";
 import { openThreadTargetInSplit } from "./workspaceOpenIn";
 
@@ -115,30 +112,7 @@ export function createFreshDraftTargetForSplit(
     project?.id ?? null,
     project,
   );
-  const envMode = resolveNewThreadEnvMode({
-    projectSettings: resolveProjectSettings(
-      targetServerSettings,
-      project?.id ?? null,
-      project,
-      null,
-    ),
-    workspaceRoot: project?.workspaceRoot ?? null,
-    newProjectsRoot: targetServerConfig?.newProjectsRoot,
-    projectHasThreads:
-      readThreadShells().some(
-        (thread) =>
-          thread.environmentId === projectRef.environmentId &&
-          thread.projectId === projectRef.projectId,
-      ) ||
-      readUnloadedThreadCount(
-        [{ environmentId: projectRef.environmentId, id: projectRef.projectId }],
-        [],
-      ) > 0,
-  });
-  const startFromOrigin = resolveNewDraftStartFromOrigin({
-    envMode,
-    newWorktreesStartFromOrigin: projectSettings.settings.newWorktreesStartFromOrigin,
-  });
+  const defaults = resolveNewDraftWorkspace(projectRef, project, targetServerConfig);
 
   const draftId = newDraftId();
   const threadId = newThreadId();
@@ -152,10 +126,12 @@ export function createFreshDraftTargetForSplit(
     createdAt,
     branch: null,
     worktreePath: null,
-    envMode,
-    startFromOrigin,
+    ...defaults.workspace,
     runtimeMode: projectSettings.settings.defaultRuntimeMode,
   });
+  if (defaults.pending) {
+    trackPendingWorkspaceDefault(draftId, projectRef, defaults.workspace, defaults.pending);
+  }
   store.applyStickyState(draftId);
 
   const configuredDefaultModel = projectSettings.settings.defaultModelSelection ?? null;

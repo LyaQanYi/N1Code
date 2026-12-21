@@ -55,8 +55,8 @@ const serveFakeRelease = Effect.fn("test.serveFakeRelease")(function* (
     readonly dirName?: string;
   },
 ) {
-  // Real `build-cli-archive.ts` packages the internal binary as `t3` inside `n1-*` archives.
-  const binName = options?.binName ?? "t3";
+  // Real `build-cli-archive.ts` packages the internal binary as `n1` inside `n1-*` archives.
+  const binName = options?.binName ?? "n1";
   const dirName = options?.dirName ?? "release";
   const executable =
     options?.executable ??
@@ -131,19 +131,22 @@ it.layer(NodeServices.layer)("build-npm-launcher", (it) => {
         // macOS temp directories sit under /var, a link to /private/var, and the launcher
         // reports the resolved path it runs from.
         const root = yield* fs.realPath(
-          yield* fs.makeTempDirectoryScoped({ prefix: "t3-npm-launcher-test-" }),
+          yield* fs.makeTempDirectoryScoped({ prefix: "n1-npm-launcher-test-" }),
         );
         const output = yield* buildNpmLauncher({
           version: VERSION,
           outputDir: path.join(root, "out"),
         });
 
+        assert.equal(path.basename(output.packageDir), "n1");
+        assert.equal(path.basename(output.tarball), "n1.tgz");
         const manifest = yield* decodeManifest(
           yield* fs.readFileString(path.join(output.packageDir, "package.json")),
         );
-        assert.equal(manifest.name, "t3");
+        assert.equal(manifest.name, "@n1-code/cli");
         assert.equal(manifest.version, VERSION);
-        assert.deepStrictEqual(manifest.bin, { t3: "./bin/t3.mjs" });
+        assert.deepStrictEqual(manifest.publishConfig, { access: "public" });
+        assert.deepStrictEqual(manifest.bin, { n1: "./bin/n1.mjs" });
         assert.isUndefined(manifest.dependencies);
         assert.isUndefined(manifest.optionalDependencies);
         assert.isAbove(npmReleaseDatabaseMigration(manifest) ?? 0, 0);
@@ -167,7 +170,7 @@ it.layer(NodeServices.layer)("build-npm-launcher", (it) => {
           T3CODE_TEST_CALLS: path.join(root, "calls"),
           T3CODE_RELEASE_BASE_URL: release.baseUrl,
         };
-        const launcher = path.join(packageDir, "bin/t3.mjs");
+        const launcher = path.join(packageDir, "bin/n1.mjs");
         const first = yield* run(process.execPath, [launcher, "serve", "a b"], {
           cwd: root,
           env,
@@ -198,7 +201,7 @@ it.layer(NodeServices.layer)("build-npm-launcher", (it) => {
           ["--version|", `serve a b|${launcher}`, `--version|${launcher}`],
         );
 
-        yield* fs.writeFileString(path.join(versionDir, "t3"), "#!/t3-test-missing-loader\n");
+        yield* fs.writeFileString(path.join(versionDir, "n1"), "#!/t3-test-missing-loader\n");
         for (const _attempt of [1, 2]) {
           const cached = yield* run(process.execPath, [launcher, "serve"], { cwd: root, env });
           assert.equal(cached.exitCode, 1, cached.stderr);
@@ -210,7 +213,7 @@ it.layer(NodeServices.layer)("build-npm-launcher", (it) => {
           );
         }
 
-        const ipcServer = path.join(home, "runtime/versions", VERSION, "t3");
+        const ipcServer = path.join(home, "runtime/versions", VERSION, "n1");
         yield* fs.writeFileString(
           ipcServer,
           `#!${process.execPath}\nprocess.on("SIGTERM", () => process.exit(23));\nprocess.on("message", (m) => process.send({ reply: m }));\nprocess.send({ args: process.argv.slice(2) });\n`,
@@ -385,22 +388,22 @@ fs.readFileSync = (file, ...rest) => {
           [],
         );
 
-        // An archive that already uses `n1` as the inner binary also succeeds.
-        const n1NamedRelease = yield* serveFakeRelease(root, {
-          binName: "n1",
-          dirName: "release-n1",
+        // A legacy archive that still packages `t3` printing `n1 v<ver>` also succeeds.
+        const legacyNamedRelease = yield* serveFakeRelease(root, {
+          binName: "t3",
+          dirName: "release-legacy-t3",
         });
-        const n1Home = path.join(root, "n1-named-home");
-        const n1Named = yield* run(process.execPath, [launcher, "--version"], {
+        const legacyNamedHome = path.join(root, "legacy-named-home");
+        const legacyNamed = yield* run(process.execPath, [launcher, "--version"], {
           cwd: root,
           env: {
             PATH: env.PATH,
-            T3CODE_HOME: n1Home,
-            T3CODE_RELEASE_BASE_URL: n1NamedRelease.baseUrl,
+            T3CODE_HOME: legacyNamedHome,
+            T3CODE_RELEASE_BASE_URL: legacyNamedRelease.baseUrl,
           },
         });
-        assert.equal(n1Named.exitCode, 0, n1Named.stderr);
-        assert.equal(n1Named.stdout.trim(), `n1 v${VERSION}`);
+        assert.equal(legacyNamed.exitCode, 0, legacyNamed.stderr);
+        assert.equal(legacyNamed.stdout.trim(), `n1 v${VERSION}`);
 
         // An archive containing an upstream `t3` binary (`t3 v<ver>`) is rejected without leaving `.install-complete`.
         const upstreamRelease = yield* serveFakeRelease(root, {

@@ -1,6 +1,9 @@
 import type { AgentFeedbackMode } from "@n1code/contracts";
 
-import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
+import type {
+  ProviderAdapterV2RuntimePolicy,
+  ProviderAdapterV2TurnInput,
+} from "./ProviderAdapter.ts";
 
 /** None while agent feedback is off, so users who never opt in pay no context for it. */
 const AGENT_FEEDBACK_INSTRUCTIONS = {
@@ -104,4 +107,23 @@ export function buildWorkspaceInstructions(
   return [...head, ...shown, ...(hidden > 0 ? [`- Not listed: ${hidden} more`] : []), ...tail].join(
     "\n",
   );
+}
+
+/** Formats new or updated app-context notes once per session, deduplicating by key/version/text. */
+export function formatAppContextNotes(
+  appContext: ProviderAdapterV2TurnInput["appContext"],
+  seenFingerprints: Map<string, string>,
+): string {
+  if (!appContext || appContext.length === 0) return "";
+  const fresh: Array<string> = [];
+  for (const entry of appContext) {
+    const fingerprint = `${entry.updatedAt ?? ""}:${entry.text}`;
+    if (seenFingerprints.get(entry.key) === fingerprint) continue;
+    seenFingerprints.set(entry.key, fingerprint);
+    const trimmed = entry.text.trim();
+    if (trimmed.length > 0) {
+      fresh.push(trimmed);
+    }
+  }
+  return fresh.join("\n\n");
 }

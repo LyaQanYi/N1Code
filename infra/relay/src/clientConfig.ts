@@ -93,29 +93,57 @@ export function reconcileEnvFile(
 const closesQuote = (value: string, quote: string): boolean =>
   value.length > 1 && value.slice(1).includes(quote);
 
+export class RootEnvOverwriteBlockedError extends Schema.TaggedError<RootEnvOverwriteBlockedError>()(
+  "RootEnvOverwriteBlockedError",
+  { target: Schema.String },
+) {
+  override get message(): string {
+    return (
+      `Refusing to write relay client config to repository root ${this.target} without explicit opt-in. ` +
+      "Pass --allow-write-root-env, set N1_ALLOW_PUBLISH_CLIENT_CONFIG_ENV=1, " +
+      "or point T3CODE_RELAY_CLIENT_CONFIG_ENV to a non-root file path."
+    );
+  }
+}
+
+const isRootEnvWriteOptedIn = (value: Option.Option<string>): boolean =>
+  Option.isSome(value) && (value.value === "1" || value.value.toLowerCase() === "true");
+
 export const tokenDigest = (tokens: ReadonlyArray<Redacted.Redacted<string>>): string =>
   NodeCrypto.createHash("sha256").update(tokens.map(Redacted.value).join("\n")).digest("hex");
 
 export const PublishClientConfig = Alchemy.Action(
   "PublishClientConfig",
-  Effect.gen(function* () {
+  Effect.fn(function* (input: RelayClientConfig) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const override = yield* Config.String("T3CODE_RELAY_CLIENT_CONFIG_ENV").pipe(Config.option);
-    const repoRootEnv = path.fromFileUrl(new URL("../../../.env", import.meta.url));
-    const target = Option.isSome(override) ? override.value : yield* repoRootEnv;
-    return Effect.fn(function* (input: RelayClientConfig) {
-      const url = input.url;
-      if (url === undefined) return yield* new RelayUrlUnavailableError();
-      const entries = relayClientConfigEnv({ ...input, url });
-      // Reject line breaks in provider values to prevent injected assignments.
-      for (const [name, value] of Object.entries(entries)) {
-        if (/[\r\n]/u.test(value)) return yield* new EnvValueNotSingleLineError({ key: name });
-      }
-      const existing = (yield* fs.exists(target)) ? yield* fs.readFileString(target) : "";
-      yield* fs.writeFileString(target, reconcileEnvFile(existing, entries));
-      yield* Console.log(`Wrote relay client configuration to ${target}`);
-      return { path: target };
-    });
+    const override = Option.filter(
+      yield* Config.String("T3CODE_RELAY_CLIENT_CONFIG_ENV").pipe(Config.option),
+      (value) => value.trim() !== "",
+    );
+    const allowRootEnvConfig = yield* Config.String("N1_ALLOW_PUBLISH_CLIENT_CONFIG_ENV").pipe(
+      Config.option,
+    );
+    const repoRootEnv = path.resolve(
+      yield* path.fromFileUrl(new URL("../../../.env", import.meta.url)),
+    );
+    const target = Option.isSome(override) ? override.value : repoRootEnv;
+    const writesRepoRootEnv = path.resolve(target) === repoRootEnv;
+    const allowWriteRootEnv =
+      isRootEnvWriteOptedIn(allowRootEnvConfig) || process.argv.includes("--allow-write-root-env");
+    if (writesRepoRootEnv && !allowWriteRootEnv) {
+      return yield* new RootEnvOverwriteBlockedError({ target });
+    }
+    const url = input.url;
+    if (url === undefined) return yield* new RelayUrlUnavailableError();
+    const entries = relayClientConfigEnv({ ...input, url });
+    // Reject line breaks in provider values to prevent injected assignments.
+    for (const [name, value] of Object.entries(entries)) {
+      if (/[\r\n]/u.test(value)) return yield* new EnvValueNotSingleLineError({ key: name });
+    }
+    const existing = (yield* fs.exists(target)) ? yield* fs.readFileString(target) : "";
+    yield* fs.writeFileString(target, reconcileEnvFile(existing, entries));
+    yield* Console.log(`Wrote relay client configuration to ${target}`);
+    return { path: target };
   }),
 );

@@ -37,8 +37,8 @@ import * as ProcessRunner from "../processRunner.ts";
 import {
   ensurePinnedRuntimeInstalled,
   isUnpublishedRelease,
-  pinnedRuntimePaths,
   prunePinnedRuntimes,
+  resolvePinnedRuntimePaths,
 } from "./pinnedRuntime.ts";
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
@@ -81,8 +81,14 @@ export const pruneRuntimesOnStart = Effect.fn("cloud.server_self_update.prune_on
     const path = yield* Path.Path;
     const platform = yield* HostProcess.Platform;
     const executablePath = yield* HostProcess.ExecutablePath;
-    const { entryPath } = pinnedRuntimePaths(path, input.baseDir, packageJson.version, platform);
-    // The executable path is resolved, so it names the real path of a symlinked T3 home.
+    const { entryPath } = yield* resolvePinnedRuntimePaths({
+      fs,
+      path,
+      baseDir: input.baseDir,
+      version: packageJson.version,
+      platform,
+    });
+    // The executable path is resolved, so it names the real path of a symlinked N1 home.
     const realEntryPath = yield* fs.realPath(entryPath).pipe(Effect.orElseSucceed(() => entryPath));
     if (!input.managed && executablePath !== entryPath && executablePath !== realEntryPath) {
       return [];
@@ -94,7 +100,7 @@ export const pruneRuntimesOnStart = Effect.fn("cloud.server_self_update.prune_on
         ? Option.none<string>()
         : yield* fs.readFile(unitPath).pipe(Effect.map(decodeServiceUnit), Effect.option);
     const program = Option.flatMapNullishOr(unit, bootServiceProgramOf);
-    // The unit may name it through another spelling of a symlinked T3 home.
+    // The unit may name it through another spelling of a symlinked N1 home.
     const references = Option.isNone(program)
       ? []
       : [
@@ -107,7 +113,7 @@ export const pruneRuntimesOnStart = Effect.fn("cloud.server_self_update.prune_on
       references,
     });
     if (removed.length > 0) {
-      yield* Effect.logInfo("Removed unused t3 runtimes.", { versions: removed });
+      yield* Effect.logInfo("Removed unused n1 runtimes.", { versions: removed });
     }
     return removed;
   },

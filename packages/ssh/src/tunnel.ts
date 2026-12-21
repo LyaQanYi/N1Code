@@ -488,7 +488,7 @@ if [ -n "$T3_NODE_SCRIPT_PATH" ]; then
 fi
 T3_ARCHIVE_VERSION=@@T3_ARCHIVE_VERSION@@
 if [ -z "$T3_ARCHIVE_VERSION" ]; then
-  printf 'No t3 release version was provided for the remote runtime.\\n' >&2
+  printf 'No n1 release version was provided for the remote runtime.\\n' >&2
   exit 1
 fi
 T3_SYSTEM_EXECUTABLE="$(command -v n1 2>/dev/null || true)"
@@ -498,12 +498,27 @@ if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE
   exec "$T3_SYSTEM_EXECUTABLE" "$@"
 fi
 # Self-contained release archive: no Node, npm, or compiler on the remote.
-# Unpacked into the pinned-runtime layout so \`t3 service install\` reuses it.
+# Unpacked into the pinned-runtime layout so \`n1 service install\` reuses it.
 T3_RELEASE_BASE_URL=@@T3_RELEASE_BASE_URL@@
 T3_RELEASE_BASE_URL_SHOWN=@@T3_RELEASE_BASE_URL_SHOWN@@
 T3_RUNTIME_DIR="$HOME/${DEFAULT_BASE_DIR_NAME}/runtime/versions/$T3_ARCHIVE_VERSION"
+n1_runtime_bin() {
+  if [ -f "$1/n1" ] && [ -x "$1/n1" ]; then
+    printf '%s' "$1/n1"
+  elif [ -f "$1/t3" ] && [ -x "$1/t3" ]; then
+    printf '%s' "$1/t3"
+  else
+    printf '%s' "$1/n1"
+  fi
+}
 t3_runtime_ready() {
-  [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]
+  [ -f "$T3_RUNTIME_DIR/.install-complete" ] || return 1
+  [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null || true)" = "$T3_ARCHIVE_VERSION" ] || return 1
+  T3_CACHED_BIN="$(n1_runtime_bin "$T3_RUNTIME_DIR")"
+  [ -f "$T3_CACHED_BIN" ] && [ -x "$T3_CACHED_BIN" ] || return 1
+  T3_CACHED_STATUS=0
+  T3_CACHED_VERSION="$("$T3_CACHED_BIN" --version 2>/dev/null)" || T3_CACHED_STATUS=$?
+  [ "$T3_CACHED_STATUS" -eq 0 ] && [ "$T3_CACHED_VERSION" = "n1 v$T3_ARCHIVE_VERSION" ]
 }
 if ! t3_runtime_ready; then
   mkdir -p "$HOME/${DEFAULT_BASE_DIR_NAME}/runtime/versions"
@@ -528,7 +543,7 @@ if ! t3_runtime_ready; then
       fi
     fi
     if [ "$T3_LOCK_WAITED" -ge @@T3_ARCHIVE_LOCK_WAIT_SECONDS@@ ]; then
-      printf 'Another t3 %s installation has held %s for too long.\\n' "$T3_ARCHIVE_VERSION" "$T3_LOCK" >&2
+      printf 'Another n1 %s installation has held %s for too long.\\n' "$T3_ARCHIVE_VERSION" "$T3_LOCK" >&2
       exit 1
     fi
     sleep 1
@@ -542,7 +557,7 @@ if ! t3_runtime_ready; then
     "Darwin arm64") T3_PLATFORM_KEY="darwin-arm64" ;;
     "Linux arm64" | "Linux aarch64") T3_PLATFORM_KEY="linux-arm64" ;;
     "Linux x86_64" | "Linux amd64") T3_PLATFORM_KEY="linux-x64" ;;
-    *) printf 'Remote host %s has no t3 release archive.\\n' "$(uname -s) $(uname -m)" >&2; exit 1 ;;
+    *) printf 'Remote host %s has no n1 release archive (supported SSH hosts: darwin-arm64, linux-arm64, linux-x64).\\n' "$(uname -s) $(uname -m)" >&2; exit 1 ;;
   esac
   T3_ARCHIVE="n1-$T3_ARCHIVE_VERSION-$T3_PLATFORM_KEY.tar.gz"
   if ! command -v tar >/dev/null 2>&1; then
@@ -550,7 +565,8 @@ if ! t3_runtime_ready; then
     exit 1
   fi
   T3_STAGING="$(mktemp -d "$HOME/${DEFAULT_BASE_DIR_NAME}/runtime/versions/.staging-XXXXXX")"
-  trap 'rm -rf "$T3_STAGING" "$T3_LOCK"' EXIT
+  T3_BACKUP=""
+  trap 'if [ -n "$T3_BACKUP" ] && [ -e "$T3_BACKUP" ] && [ ! -e "$T3_RUNTIME_DIR" ]; then mv "$T3_BACKUP" "$T3_RUNTIME_DIR" 2>/dev/null || true; fi; rm -rf "$T3_STAGING" "$T3_BACKUP" "$T3_LOCK"' EXIT
   t3_fetch() {
     if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time "$3" "$1" -o "$2"
     elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
@@ -561,14 +577,18 @@ if ! t3_runtime_ready; then
     }
   }
   t3_fetch "$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/SHA256SUMS" "$T3_STAGING/SHA256SUMS" @@T3_ARCHIVE_CHECKSUMS_SECONDS@@
-  t3_fetch "$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/$T3_ARCHIVE" "$T3_STAGING/$T3_ARCHIVE" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@
   T3_EXPECTED="$(grep " \\*\\{0,1\\}$T3_ARCHIVE$" "$T3_STAGING/SHA256SUMS" | cut -d' ' -f1)"
+  if [ -z "$T3_EXPECTED" ]; then
+    printf 'Remote host %s has no n1 %s release archive in SHA256SUMS (%s).\\n' "$T3_PLATFORM_KEY" "$T3_ARCHIVE_VERSION" "$T3_ARCHIVE" >&2
+    exit 1
+  fi
+  t3_fetch "$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/$T3_ARCHIVE" "$T3_STAGING/$T3_ARCHIVE" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@
   if command -v sha256sum >/dev/null 2>&1; then
     T3_ACTUAL="$(sha256sum < "$T3_STAGING/$T3_ARCHIVE" | cut -d' ' -f1)"
   else
     T3_ACTUAL="$(shasum -a 256 < "$T3_STAGING/$T3_ARCHIVE" | cut -d' ' -f1)"
   fi
-  if [ -z "$T3_EXPECTED" ] || [ "$T3_ACTUAL" != "$T3_EXPECTED" ]; then
+  if [ "$T3_ACTUAL" != "$T3_EXPECTED" ]; then
     printf 'Checksum mismatch for %s.\\n' "$T3_ARCHIVE" >&2; exit 1
   fi
   if ! T3_TAR_ERROR="$(tar -xzf "$T3_STAGING/$T3_ARCHIVE" -C "$T3_STAGING" --strip-components=1 2>&1)"; then
@@ -580,19 +600,38 @@ if ! t3_runtime_ready; then
   fi
   rm -f "$T3_STAGING/$T3_ARCHIVE" "$T3_STAGING/SHA256SUMS"
   # Prove the binary runs here and identifies as N1 Code (n1 v<version>) before marking it ready.
-  T3_STAGED_VERSION="$("$T3_STAGING/t3" --version 2>/dev/null || true)"
-  if [ "$T3_STAGED_VERSION" != "n1 v$T3_ARCHIVE_VERSION" ]; then
+  T3_STAGED_BIN="$(n1_runtime_bin "$T3_STAGING")"
+  if [ ! -f "$T3_STAGED_BIN" ] || [ ! -x "$T3_STAGED_BIN" ]; then
+    printf 'The downloaded n1 %s archive does not contain an executable n1 binary.\\n' "$T3_ARCHIVE_VERSION" >&2; exit 1
+  fi
+  T3_STAGED_STATUS=0
+  T3_STAGED_VERSION="$("$T3_STAGED_BIN" --version 2>/dev/null)" || T3_STAGED_STATUS=$?
+  if [ "$T3_STAGED_STATUS" -ne 0 ] || [ "$T3_STAGED_VERSION" != "n1 v$T3_ARCHIVE_VERSION" ]; then
     printf 'The n1 %s executable failed runtime identity verification on this host (got "%s").\\n' "$T3_ARCHIVE_VERSION" "$T3_STAGED_VERSION" >&2; exit 1
   fi
   printf '%s\\n' "$T3_ARCHIVE_VERSION" > "$T3_STAGING/.install-complete"
-  rm -rf "$T3_RUNTIME_DIR"
-  mv "$T3_STAGING" "$T3_RUNTIME_DIR"
+  if [ -e "$T3_RUNTIME_DIR" ] || [ -L "$T3_RUNTIME_DIR" ]; then
+    T3_BACKUP="$T3_STAGING.backup"
+    mv "$T3_RUNTIME_DIR" "$T3_BACKUP"
+  fi
+  if mv "$T3_STAGING" "$T3_RUNTIME_DIR"; then
+    if [ -n "$T3_BACKUP" ]; then
+      rm -rf "$T3_BACKUP"
+      T3_BACKUP=""
+    fi
+  else
+    if [ -n "$T3_BACKUP" ] && [ -e "$T3_BACKUP" ] && [ ! -e "$T3_RUNTIME_DIR" ]; then
+      mv "$T3_BACKUP" "$T3_RUNTIME_DIR" 2>/dev/null || true
+    fi
+    exit 1
+  fi
 fi
 if [ -n "\${T3_LOCK:-}" ]; then
   rm -rf "$T3_LOCK"
   trap - EXIT
 fi
-exec "$T3_RUNTIME_DIR/t3" "$@"
+T3_RUNTIME_BIN="$(n1_runtime_bin "$T3_RUNTIME_DIR")"
+exec "$T3_RUNTIME_BIN" "$@"
 `;
 
 // kill -0 also passes for a zombie, a thread ID, and for root any account's process, so a PID

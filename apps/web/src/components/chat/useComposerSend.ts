@@ -1966,14 +1966,49 @@ export function useComposerSend(input: ComposerSendInput) {
     if (draftStatus === "edited") reportDraftChangedBeforeSend();
     return { result, draftReady: draftStatus === "ready", sameRoute };
   };
+  const sendWithWorkspaceDefault = async (...args: Parameters<typeof onSend>) => {
+    // Validate the final destination too: a restored or re-routed draft may never have gone
+    // through the new-thread handler on this machine.
+    const pending =
+      draftId && isLocalDraftThread && !sendInFlightRef.current
+        ? readPendingWorkspaceDefault(draftId, activeProject)
+        : null;
+    if (pending !== null) {
+      const { result, draftReady, sameRoute } = await waitBeforeSend(pending);
+      if (result === false || result === "moved" || !draftReady) return;
+      if (!args[4]) return sameRoute ? onSendLatest(...args) : undefined;
+    }
+    // Detached dictation only has the captured render. Never send that render's provisional
+    // local workspace if the read resolved to a worktree while the user was away.
+    if (args[4] && draftId && isLocalDraftThread) {
+      const current = useComposerDraftStore.getState().getDraftSession(draftId);
+      if (
+        !current ||
+        current.environmentId !== environmentId ||
+        current.projectId !== activeProject?.id ||
+        current.envMode !== draftThread?.envMode ||
+        current.worktreePath !== draftThread.worktreePath
+      ) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(msg("Draft changed while preparing this message. Review it and send again.")),
+          }),
+        );
+        return;
+      }
+    }
+    return onSend(...args);
+  };
+  const sendWithWorkspaceDefaultLatest = useStableCallback(sendWithWorkspaceDefault);
   const sendWithEnvironmentRefresh = async (...args: Parameters<typeof onSend>) => {
     const refresh =
       args[3] || sendInFlightRef.current || readPendingEnvironmentChange() !== null
         ? null
         : refreshBeforeSend();
-    if (refresh === null) return onSend(...args);
+    if (refresh === null) return sendWithWorkspaceDefault(...args);
     const { result: ready, draftReady } = await waitBeforeSend(refresh);
-    if (ready && draftReady) return onSendLatest(...args);
+    if (ready && draftReady) return sendWithWorkspaceDefaultLatest(...args);
   };
   const sendWithEnvironmentRefreshLatest = useStableCallback(sendWithEnvironmentRefresh);
   const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {
@@ -1988,6 +2023,6 @@ export function useComposerSend(input: ComposerSendInput) {
   };
   // No load-balancing refresh: it bails once the draft is no longer displayed, which is the
   // only time a detached send runs, so the draft keeps the environment it was dictated for.
-  const captureDetachedSend = useStableCallback(() => onSend);
+  const captureDetachedSend = useStableCallback(() => sendWithWorkspaceDefault);
   return { onSend: onSendWithRouting, captureDetachedSend };
 }

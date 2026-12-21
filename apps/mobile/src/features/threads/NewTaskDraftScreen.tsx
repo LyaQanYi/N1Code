@@ -13,6 +13,7 @@ import { scopedProjectKey } from "../../lib/scopedEntities";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { AppBar } from "../../components/ui/AppBar";
+import { Button } from "../../components/ui/Button";
 import { ThreadId } from "@n1code/contracts";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -1027,7 +1028,21 @@ export function NewTaskDraftScreen(props: {
         </View>
       ) : null}
       {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
-      {flow.canChooseWorkspace ? workspaceControls : null}
+      {flow.projectConfigError !== null ? (
+        <View className="flex-row items-center gap-2 px-3">
+          <Text className="flex-1 text-sm text-danger-foreground" numberOfLines={3} selectable>
+            {flow.projectConfigError}
+          </Text>
+          <Button
+            label={gt`Retry`}
+            size="compact"
+            loading={flow.projectConfigPending}
+            onPress={flow.refreshProjectConfig}
+          />
+        </View>
+      ) : flow.canChooseWorkspace ? (
+        workspaceControls
+      ) : null}
     </View>
   );
 
@@ -1088,7 +1103,9 @@ export function NewTaskDraftScreen(props: {
           content: heroViewport,
           controls: draftControls,
           editorRef: promptInputRef,
-          sendBlockedReason: setupBlockReason,
+          sendBlockedReason: flow.projectConfigBlocked
+            ? (flow.projectConfigError ?? gt`Loading…`)
+            : setupBlockReason,
           interactionLocked: isComposerInteractionLocked,
         }}
         canOperateThread={canOperate}

@@ -245,6 +245,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
             isBrowserPartition: () => {
               throw new Error("unexpected browser partition lookup");
             },
+            isDisplayCaptureArmedForFrame: () => false,
           }),
           stub.fileSystem,
           Layer.mock(

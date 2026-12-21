@@ -206,6 +206,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@n1code/provider-core/server/pathExpansion";
+import { AGENT_THREAD_ENV } from "@n1code/provider-core/server/instanceEnvironment";
 import { spawnAndCollect } from "@n1code/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@n1code/provider-core/server/processGroup";
 import {
@@ -1790,25 +1791,43 @@ export const layerQueryRunner: Layer.Layer<
         ).pipe(Effect.map((marked) => marked.flat()));
       }
       // macOS `ps -E` appends each process's launch environment to its argv with spaces.
-      return processRunner
-        .run({
-          command: "ps",
-          args: ["-E", "-ww", "-o", "pid=,command=", "-p", rows.map((row) => row.pid).join(",")],
-          timeout: "5 seconds",
-          maxOutputBytes: 8 * 1024 * 1024,
-        })
-        .pipe(
-          Effect.map((result) => {
-            const marked = new Set(
-              result.stdout.split("\n").flatMap((line) => {
-                const [pid, ...words] = line.trim().split(/\s+/);
-                return words.includes(marker) ? [Number(pid)] : [];
+      const batches: Array<ReadonlyArray<ClaudeProcessRow>> = [];
+      for (let index = 0; index < rows.length; index += 64) {
+        batches.push(rows.slice(index, index + 64));
+      }
+      return Effect.forEach(
+        batches,
+        (batch) =>
+          processRunner
+            .run({
+              command: "ps",
+              args: [
+                "-E",
+                "-ww",
+                "-o",
+                "pid=,command=",
+                "-p",
+                batch.map((row) => row.pid).join(","),
+              ],
+              env: { LC_ALL: "C" },
+              timeout: "5 seconds",
+              maxOutputBytes: 8 * 1024 * 1024,
+              outputMode: "truncate",
+            })
+            .pipe(
+              Effect.map((result) => {
+                const marked = new Set(
+                  result.stdout.split("\n").flatMap((line) => {
+                    const [pid, ...words] = line.trim().split(/\s+/);
+                    return words.includes(marker) ? [Number(pid)] : [];
+                  }),
+                );
+                return batch.filter((row) => marked.has(row.pid));
               }),
-            );
-            return rows.filter((row) => marked.has(row.pid));
-          }),
-          Effect.orElseSucceed(() => []),
-        );
+              Effect.orElseSucceed(() => []),
+            ),
+        { concurrency: 4 },
+      ).pipe(Effect.map((matched) => matched.flat()));
     };
     const trackDescendants = (cliPid: number, marker: string) => {
       const tracker = descendantPoll.track(cliPid);
@@ -1885,7 +1904,7 @@ export const layerQueryRunner: Layer.Layer<
                 CLAUDE_CODE_RESUME_REASON: "user_resume",
               }
             : {}),
-          [PortScanner.AGENT_THREAD_ENV]: input.threadId,
+          [AGENT_THREAD_ENV]: input.threadId,
           // Claude keys task lists by session, so /clear would start an empty one.
           CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
             sdkOptions.env ?? hostEnvironment,

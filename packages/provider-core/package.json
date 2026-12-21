@@ -7,6 +7,10 @@
       "types": "./src/client.ts",
       "import": "./src/client.ts"
     },
+    "./launchArgs": {
+      "types": "./src/launchArgs.ts",
+      "import": "./src/launchArgs.ts"
+    },
     "./modelShortName": {
       "types": "./src/modelShortName.ts",
       "import": "./src/modelShortName.ts"
@@ -90,6 +94,10 @@
     "./server/nativeProtocolLogging": {
       "types": "./src/server/nativeProtocolLogging.ts",
       "import": "./src/server/nativeProtocolLogging.ts"
+    },
+    "./server/ndjsonFramer": {
+      "types": "./src/server/ndjsonFramer.ts",
+      "import": "./src/server/ndjsonFramer.ts"
     },
     "./server/notification": {
       "types": "./src/server/notification.ts",

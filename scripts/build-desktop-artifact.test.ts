@@ -24,6 +24,7 @@ import {
   DESKTOP_FILE_EXCLUSIONS,
   packWindowsServerAsar,
   renderMacPasskeyEntitlements,
+  resolveDesktopProductName,
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
@@ -64,7 +65,7 @@ const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const contentRoot = path.join(input.root, "content");
   const members = [
-    `${input.stem}/t3`,
+    `${input.stem}/n1`,
     `${input.stem}/client/index.html`,
     `${input.stem}/node_modules/node-pty/package.json`,
     `${input.stem}/node_modules/node-pty/build/Release/pty.node`,
@@ -140,7 +141,7 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
         ? yield* makeLinuxCliArchiveFixture({
             root: path.join(tempDir, "wsl-runtime"),
             stem: "apps",
-            omitMembers: ["apps/t3", "apps/client/index.html"],
+            omitMembers: ["apps/n1", "apps/client/index.html"],
             extraMembers: ["apps/server/dist/bin.mjs", "node_modules/node-pty/package.json"],
           })
         : yield* makeLinuxCliArchiveFixture({
@@ -411,6 +412,54 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       ),
     ),
+  );
+
+  it.effect("keeps Windows NSIS and Linux packaging identities aligned on N1 Code / n1code", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const repoRoot = path.join(import.meta.dirname, "..");
+
+      const stableProduct = resolveDesktopProductName("0.1.0");
+      const nightlyProduct = resolveDesktopProductName("0.1.0-nightly.20261213.1");
+      assert.strictEqual(stableProduct, "N1 Code");
+      assert.strictEqual(nightlyProduct, "N1 Code (Nightly)");
+
+      const installerNsh = yield* fs.readFileString(
+        path.join(repoRoot, "apps/desktop/resources/installer.nsh"),
+      );
+      assert.include(installerNsh, `'${stableProduct}'`);
+      assert.include(installerNsh, `"${stableProduct}"`);
+      assert.include(installerNsh, `'${nightlyProduct}'`);
+      assert.include(installerNsh, `"${nightlyProduct}"`);
+      assert.include(installerNsh, "N1CODE_INSTALL_DIR");
+      assert.include(installerNsh, "$n1AppWasRunning");
+      assert.notInclude(installerNsh, "T3CODE_INSTALL_DIR");
+      assert.notInclude(installerNsh, "$t3AppWasRunning");
+
+      const linuxConfig = yield* createBuildConfig(
+        "linux",
+        "AppImage",
+        "0.1.0",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      const linux = linuxConfig.linux as {
+        readonly executableName: string;
+        readonly desktop: { readonly entry: Record<string, string> };
+      };
+      assert.strictEqual(linux.executableName, "n1code");
+      assert.strictEqual(linux.desktop.entry.StartupWMClass, "com.n1code.N1Code");
+      assert.isUndefined(linux.desktop.entry.Exec);
+
+      const metainfo = yield* fs.readFileString(
+        path.join(repoRoot, "apps/desktop/resources/linux/com.n1code.n1code.metainfo.xml"),
+      );
+      assert.include(metainfo, `<icon type="stock">${linux.executableName}</icon>`);
+      assert.include(metainfo, `<binary>${linux.executableName}</binary>`);
+    }),
   );
 
   // pnpm writes "set this to true or false" placeholders into allowBuilds when a

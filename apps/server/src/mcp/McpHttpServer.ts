@@ -369,7 +369,10 @@ const makeOrchestrationModeSync = Effect.gen(function* () {
       ? Effect.andThen(
           Option.isNone(cache)
             ? Effect.void
-            : cache.value.set(event.threadId, event.payload.orchestrationMode ?? null),
+            : cache.value.set(
+                event.threadId,
+                McpInvocationContext.threadOrchestrationMode(event.payload),
+              ),
           announce,
         )
       : Effect.void,

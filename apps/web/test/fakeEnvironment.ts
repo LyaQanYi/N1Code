@@ -30,6 +30,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
+  type ProjectResolveConfigResult,
   type TerminalMetadataStreamEvent,
   type ResolvedKeybindingsConfig,
 } from "@n1code/contracts";
@@ -41,6 +42,7 @@ import type {
 } from "@n1code/client-runtime/connection";
 import type { WsRpcProtocolClient } from "@n1code/client-runtime/rpc";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@n1code/shared/keybindings";
+import { resolveProjectSettings } from "@n1code/shared/projectSettings";
 import { APP_VERSION } from "~/branding";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -522,6 +524,25 @@ const handlers: Record<string, (input: never) => unknown> = {
       };
     }),
   [WS_METHODS.subscribeServerConfig]: subscribeConfig,
+  [WS_METHODS.projectsResolveConfig]: ({ projectId }: { readonly projectId?: ProjectId }) => {
+    const target = projects.find((candidate) => candidate.id === projectId);
+    const { settings, sources } = resolveProjectSettings(
+      serverConfig().settings,
+      projectId ?? null,
+      target,
+      null,
+    );
+    return Effect.succeed({
+      status: "missing",
+      fileName: null,
+      filePath: null,
+      file: null,
+      scripts: [],
+      effectiveSettings: settings,
+      sources,
+      error: null,
+    } satisfies ProjectResolveConfigResult);
+  },
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.

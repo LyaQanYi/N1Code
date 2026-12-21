@@ -2,11 +2,18 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId, ProviderSetupError, type ProviderAuthState } from "@n1code/contracts";
+import * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
+import * as ProviderLatestVersions from "@n1code/provider-core/server/ProviderLatestVersions";
+import * as TestProviderHost from "@n1code/provider-testing/TestProviderHost";
+import * as HostProcess from "@n1code/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -25,6 +32,7 @@ import {
   parseQoderLoginUrl,
   resolveQoderCredentialFilePath,
 } from "./auth.ts";
+import { QoderDriver } from "./driver.ts";
 import { checkQoderProviderStatus } from "./status.ts";
 
 const INSTANCE_ID = ProviderInstanceId.make("qoder-test");
@@ -490,5 +498,214 @@ describe("Qoder provider setup.canAuthenticate toggling", () => {
         assert.deepEqual(missingBinary.setup, { canAuthenticate: false, canInstall: false });
         assert.equal(missingBinary.auth.canLogout, false);
       }).pipe(Effect.provide(testServicesLayer)),
+  );
+
+  it.effect(
+    "isolates dual Global and CN credentials and blocks login/logout on binaryPath vs edition mismatch",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const pathService = yield* Path.Path;
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "qoder-dual-home-" });
+        const globalCred = pathService.join(fakeHome, ".qoder", ".auth", "user");
+        const cnCred = pathService.join(fakeHome, ".qoder-cn", ".auth", "user");
+        yield* fs.makeDirectory(pathService.dirname(globalCred), { recursive: true });
+        yield* fs.makeDirectory(pathService.dirname(cnCred), { recursive: true });
+        yield* fs.writeFileString(globalCred, "global-account-cred");
+        yield* fs.writeFileString(cnCred, "cn-account-cred");
+
+        let spawnedCount = 0;
+        const neverExpectSpawn = ChildProcessSpawner.make(() => {
+          spawnedCount += 1;
+          return Effect.die("Mismatched Qoder config must never spawn CLI");
+        });
+
+        // 1. Mismatched Global edition + qoderclicn binary blocks login & logout without touching either credential file.
+        const mismatchGlobal = yield* makeQoderAuth({
+          instanceId: ProviderInstanceId.make("qoder-mismatch-global"),
+          settings: { ...GLOBAL_SETTINGS, binaryPath: "qoderclicn" },
+          environment: { HOME: fakeHome },
+          cwd: fakeHome,
+          credentialBindingKey: "qoder:edition:global",
+          onChanged: () => Effect.void,
+        }).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, fakeHome),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, neverExpectSpawn),
+        );
+        assert.isTrue(mismatchGlobal.hasEditionMismatch);
+
+        const mismatchStartFailed = yield* awaitPhase(
+          mismatchGlobal.controller.subscribe,
+          "failed",
+        ).pipe(Effect.forkChild);
+        yield* mismatchGlobal.controller.start("owner");
+        const startFailure = yield* Fiber.join(mismatchStartFailed);
+        assert.include(startFailure.message ?? "", "qoderclicn");
+        assert.include(startFailure.message ?? "", "Edition");
+
+        const mismatchLogout = yield* mismatchGlobal.controller
+          .logout(Effect.void)
+          .pipe(Effect.result);
+        assert.equal(mismatchLogout._tag, "Failure");
+        if (mismatchLogout._tag === "Failure") {
+          assert.isTrue(isSetupError(mismatchLogout.failure));
+          assert.include(mismatchLogout.failure.detail, "qoderclicn");
+        }
+
+        // 2. Reverse mismatch (CN edition + /usr/local/bin/qodercli) also blocks logout.
+        const mismatchCn = yield* makeQoderAuth({
+          instanceId: ProviderInstanceId.make("qoder-mismatch-cn"),
+          settings: { ...CN_SETTINGS, binaryPath: "/usr/local/bin/qodercli" },
+          environment: { HOME: fakeHome },
+          cwd: fakeHome,
+          credentialBindingKey: "qoder:edition:cn",
+          onChanged: () => Effect.void,
+        }).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, fakeHome),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, neverExpectSpawn),
+        );
+        const reverseLogout = yield* mismatchCn.controller.logout(Effect.void).pipe(Effect.result);
+        assert.equal(reverseLogout._tag, "Failure");
+
+        // Status probe fails closed with warning, disabled auth actions, and resolved runtimePaths.
+        const mismatchStatus = yield* checkQoderProviderStatus(
+          { ...GLOBAL_SETTINGS, binaryPath: "qoderclicn" },
+          { HOME: fakeHome },
+        ).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, fakeHome),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, neverExpectSpawn),
+        );
+        assert.equal(mismatchStatus.status, "warning");
+        assert.deepEqual(mismatchStatus.setup, { canAuthenticate: false, canInstall: false });
+        assert.equal(mismatchStatus.auth.canLogout, false);
+        assert.include(mismatchStatus.message ?? "", "qoderclicn");
+        assert.equal(mismatchStatus.runtimePaths?.homePath, pathService.join(fakeHome, ".qoder"));
+        assert.equal(spawnedCount, 0);
+
+        // Both credential files must remain completely intact after blocked mismatch operations.
+        assert.equal(yield* fs.readFileString(globalCred), "global-account-cred");
+        assert.equal(yield* fs.readFileString(cnCred), "cn-account-cred");
+
+        // 3. Matching CN instance logout clears ONLY ~/.qoder-cn/.auth/user, keeping Global intact.
+        const cnAuth = yield* makeQoderAuth({
+          instanceId: ProviderInstanceId.make("qoder-cn"),
+          settings: CN_SETTINGS,
+          environment: { HOME: fakeHome },
+          cwd: fakeHome,
+          credentialBindingKey: "qoder:edition:cn",
+          onChanged: () => Effect.void,
+        }).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, fakeHome),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, neverExpectSpawn),
+        );
+        const cnLoggedOut = yield* cnAuth.controller.logout(Effect.void);
+        assert.equal(cnLoggedOut.phase, "idle");
+        assert.isFalse(yield* fs.exists(cnCred));
+        assert.equal(yield* fs.readFileString(globalCred), "global-account-cred");
+
+        // 4. Matching Global instance logout clears ~/.qoder/.auth/user.
+        const globalAuth = yield* makeQoderAuth({
+          instanceId: ProviderInstanceId.make("qoder-global"),
+          settings: GLOBAL_SETTINGS,
+          environment: { HOME: fakeHome },
+          cwd: fakeHome,
+          credentialBindingKey: "qoder:edition:global",
+          onChanged: () => Effect.void,
+        }).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, fakeHome),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, neverExpectSpawn),
+        );
+        const globalLoggedOut = yield* globalAuth.controller.logout(Effect.void);
+        assert.equal(globalLoggedOut.phase, "idle");
+        assert.isFalse(yield* fs.exists(globalCred));
+      }).pipe(Effect.scoped, Effect.provide(testServicesLayer)),
+  );
+
+  it.effect(
+    "reports QoderDriver runtimePaths and PAT auth source without exposing secret plaintext",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const pathService = yield* Path.Path;
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "qoder-driver-home-" });
+        const driverLayer = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
+          Layer.provideMerge(testServicesLayer),
+          Layer.provideMerge(IdAllocator.layer),
+          Layer.provideMerge(McpProviderSessions.layer),
+          Layer.provideMerge(
+            Layer.succeed(
+              ProviderEventLoggers.ProviderEventLoggers,
+              ProviderEventLoggers.NoOpProviderEventLoggers,
+            ),
+          ),
+          Layer.provideMerge(ProviderLatestVersions.layer),
+          Layer.provideMerge(
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make(() => Effect.die("Unexpected HTTP request in QoderDriver test")),
+            ),
+          ),
+        );
+
+        const installedSpawner = ChildProcessSpawner.make((command) => {
+          const args = ChildProcess.isStandardCommand(command) ? command.args : [];
+          if (args.includes("--version")) {
+            return Effect.succeed(makeSimpleProcessHandle({ stdout: "1.1.108\n" }));
+          }
+          if (args.includes("--list-models")) {
+            return Effect.succeed(makeSimpleProcessHandle({ stdout: "MODEL\nAuto\n" }));
+          }
+          return Effect.succeed(makeSimpleProcessHandle({ exitCode: 1 }));
+        });
+
+        const hostPatInstance = yield* QoderDriver.create({
+          instanceId: ProviderInstanceId.make("qoder"),
+          displayName: "Qoder Global",
+          environment: [],
+          enabled: true,
+          config: GLOBAL_SETTINGS,
+        }).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, fakeHome),
+          Effect.provideService(HostProcess.Environment, {
+            HOME: fakeHome,
+            QODER_PERSONAL_ACCESS_TOKEN: "super-secret-global-pat",
+          }),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, installedSpawner),
+          Effect.provide(driverLayer),
+        );
+        const hostSnap = yield* hostPatInstance.snapshot.refresh;
+        assert.equal(hostSnap.runtimePaths?.homePath, pathService.join(fakeHome, ".qoder"));
+        assert.equal(hostSnap.auth.type, "accessToken");
+        assert.equal(hostSnap.auth.label, "Host env (QODER_PERSONAL_ACCESS_TOKEN)");
+        assert.notInclude(JSON.stringify(hostSnap), "super-secret-global-pat");
+
+        const cnInstance = yield* QoderDriver.create({
+          instanceId: ProviderInstanceId.make("qoder-cn"),
+          displayName: "Qoder CN",
+          environment: [
+            {
+              name: "QODERCN_PERSONAL_ACCESS_TOKEN",
+              value: "super-secret-cn-pat",
+              sensitive: true,
+            },
+          ],
+          enabled: true,
+          config: CN_SETTINGS,
+        }).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, fakeHome),
+          Effect.provideService(HostProcess.Environment, {
+            HOME: fakeHome,
+            QODER_PERSONAL_ACCESS_TOKEN: "super-secret-global-pat",
+          }),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, installedSpawner),
+          Effect.provide(driverLayer),
+        );
+        const cnSnap = yield* cnInstance.snapshot.refresh;
+        assert.equal(cnSnap.runtimePaths?.homePath, pathService.join(fakeHome, ".qoder-cn"));
+        assert.equal(cnSnap.auth.type, "accessToken");
+        assert.equal(cnSnap.auth.label, "Instance env (QODERCN_PERSONAL_ACCESS_TOKEN)");
+        assert.notInclude(JSON.stringify(cnSnap), "super-secret-cn-pat");
+        assert.notInclude(JSON.stringify(cnSnap), "super-secret-global-pat");
+      }).pipe(Effect.scoped, Effect.provide(testServicesLayer)),
   );
 });

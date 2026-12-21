@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId, type ProviderAuthState } from "@n1code/contracts";
 import { writeFakeCli } from "@n1code/provider-testing/fakeCli";
+import * as HostProcess from "@n1code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -157,6 +158,7 @@ describe("makeZcodeAuth", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const pathService = yield* Path.Path;
+        const hostEnv = yield* HostProcess.Environment;
         const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "zcode-auth-ok-" });
         const gateFile = pathService.join(tempDir, "complete.flag");
         const binaryPath = writeFakeCli({
@@ -170,6 +172,7 @@ describe("makeZcodeAuth", () => {
           instanceId: INSTANCE_ID,
           settings: decodeZcodeSettings({ enabled: true, binaryPath }),
           environment: {
+            PATH: hostEnv.PATH,
             HOME: tempDir,
             ZCODE_DATA_BASE_DIR: tempDir,
             FAKE_ZCODE_GATE_FILE: gateFile,
@@ -226,6 +229,7 @@ describe("makeZcodeAuth", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const pathService = yield* Path.Path;
+      const hostEnv = yield* HostProcess.Environment;
       const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "zcode-auth-cancel-" });
       const pidFile = pathService.join(tempDir, "login.pid");
       const binaryPath = writeFakeCli({
@@ -238,6 +242,7 @@ describe("makeZcodeAuth", () => {
         instanceId: INSTANCE_ID,
         settings: decodeZcodeSettings({ enabled: true, binaryPath }),
         environment: {
+          PATH: hostEnv.PATH,
           HOME: tempDir,
           ZCODE_DATA_BASE_DIR: tempDir,
           FAKE_ZCODE_LOGIN_MODE: "hang",
@@ -268,6 +273,7 @@ describe("makeZcodeAuth", () => {
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
+        const hostEnv = yield* HostProcess.Environment;
         const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "zcode-auth-err-" });
         const binaryPath = writeFakeCli({
           directory: tempDir,
@@ -280,6 +286,7 @@ describe("makeZcodeAuth", () => {
           instanceId: INSTANCE_ID,
           settings: decodeZcodeSettings({ enabled: true, binaryPath }),
           environment: {
+            PATH: hostEnv.PATH,
             HOME: tempDir,
             ZCODE_DATA_BASE_DIR: tempDir,
             FAKE_ZCODE_LOGIN_MODE: "fail",
@@ -302,7 +309,7 @@ describe("makeZcodeAuth", () => {
         const okController = yield* makeZcodeAuth({
           instanceId: INSTANCE_ID,
           settings: decodeZcodeSettings({ enabled: true, binaryPath }),
-          environment: { HOME: tempDir, ZCODE_DATA_BASE_DIR: tempDir },
+          environment: { PATH: hostEnv.PATH, HOME: tempDir, ZCODE_DATA_BASE_DIR: tempDir },
           homeDirectory: tempDir,
           cwd: tempDir,
           dataBaseDir: tempDir,
@@ -321,6 +328,7 @@ describe("makeZcodeAuth", () => {
           instanceId: INSTANCE_ID,
           settings: decodeZcodeSettings({ enabled: true, binaryPath }),
           environment: {
+            PATH: hostEnv.PATH,
             HOME: tempDir,
             ZCODE_DATA_BASE_DIR: tempDir,
             BIGMODEL_API_KEY: "bm-env-key",

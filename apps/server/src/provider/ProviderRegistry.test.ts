@@ -2934,6 +2934,144 @@ it.layer(
       }),
     );
 
+    it.effect(
+      "stamps multi-dimensional orchestrationCapabilities from adapter getCapabilities onto ServerProvider snapshots",
+      () =>
+        Effect.gen(function* () {
+          const stepInstanceId = ProviderInstanceId.make("step");
+          const codexInstanceId = ProviderInstanceId.make("codex");
+          const stepProvider: ServerProvider = {
+            instanceId: stepInstanceId,
+            driver: ProviderDriverKind.make("step"),
+            displayName: "Step Code",
+            enabled: true,
+            installed: true,
+            version: "1.0.0",
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            models: [],
+            slashCommands: [],
+            skills: [],
+          };
+          const codexProvider: ServerProvider = {
+            instanceId: codexInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            displayName: "Codex",
+            enabled: true,
+            installed: true,
+            version: "1.0.0",
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            models: [],
+            slashCommands: [],
+            skills: [],
+          };
+          const makeInstance = (
+            provider: ServerProvider,
+            capabilities: {
+              readonly tools: { readonly supportsMcpTools: boolean };
+              readonly orchestration?: {
+                readonly canRunAsWorker: boolean;
+                readonly canLeadOrchestration: boolean;
+                readonly degradedReason?: "provider_unsupported" | "mcp_unavailable" | null;
+              };
+            },
+          ): ProviderInstance => ({
+            instanceId: provider.instanceId,
+            driverKind: provider.driver,
+            continuationIdentity: {
+              driverKind: provider.driver,
+              continuationKey: `${provider.driver}:test`,
+            },
+            displayName: provider.displayName,
+            enabled: true,
+            snapshot: {
+              resolveMaintenance: () =>
+                Effect.succeed(
+                  makeManualOnlyProviderMaintenanceCapabilities({
+                    provider: provider.driver,
+                    packageName: null,
+                  }),
+                ),
+              getSnapshot: Effect.succeed(provider),
+              refresh: Effect.succeed(provider),
+              streamChanges: Stream.empty,
+              applyUsageLimits: () => Effect.void,
+            },
+            orchestrationAdapter: {
+              getCapabilities: () => Effect.succeed(capabilities),
+            } as unknown as ProviderInstance["orchestrationAdapter"],
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          });
+
+          const stepInstance = makeInstance(stepProvider, {
+            tools: { supportsMcpTools: false },
+            orchestration: {
+              canRunAsWorker: true,
+              canLeadOrchestration: false,
+              degradedReason: "provider_unsupported",
+            },
+          });
+          const codexInstance = makeInstance(codexProvider, {
+            tools: { supportsMcpTools: true },
+          });
+          const layerInstanceRegistry = Layer.succeed(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            {
+              getInstance: (instanceId) =>
+                Effect.succeed(
+                  instanceId === stepInstanceId
+                    ? stepInstance
+                    : instanceId === codexInstanceId
+                      ? codexInstance
+                      : undefined,
+                ),
+              listInstances: Effect.succeed([codexInstance, stepInstance]),
+              listUnavailable: Effect.succeed([]),
+              streamChanges: Stream.empty,
+              subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), (pubsub) =>
+                PubSub.subscribe(pubsub),
+              ),
+            },
+          );
+          const scope = yield* Scope.make();
+          yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+          const runtimeServices = yield* Layer.build(
+            ProviderRegistry.layer.pipe(
+              Layer.provide(layerUnusedMutator),
+              Layer.provideMerge(layerInstanceRegistry),
+              Layer.provideMerge(
+                ServerConfig.layerTest(process.cwd(), {
+                  prefix: "t3-provider-registry-orchestration-caps-",
+                }),
+              ),
+              Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
+              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ).pipe(Scope.provide(scope));
+
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            const providers = yield* registry.getProviders;
+            const resolvedStep = providers.find((p) => p.instanceId === stepInstanceId);
+            const resolvedCodex = providers.find((p) => p.instanceId === codexInstanceId);
+
+            assert.deepStrictEqual(resolvedStep?.orchestrationCapabilities, {
+              canRunAsWorker: true,
+              canLeadOrchestration: false,
+              degradedReason: "provider_unsupported",
+            });
+            assert.deepStrictEqual(resolvedCodex?.orchestrationCapabilities, {
+              canRunAsWorker: true,
+              canLeadOrchestration: true,
+              degradedReason: null,
+            });
+          }).pipe(Effect.provide(runtimeServices));
+        }),
+    );
+
     describe("update results across refreshes", () => {
       const instanceId = ProviderInstanceId.make("codex");
 

@@ -7,6 +7,8 @@ import {
   QODER_DEFAULT_TEXT_GENERATION_MODEL,
   QODER_EDITION_BRANDS,
   QoderSettings,
+  detectQoderEditionBinaryMismatch,
+  inferQoderEditionFromBinaryPath,
   resolveQoderAuthPayload,
   resolveQoderBinaryPath,
   resolveQoderBrand,
@@ -134,6 +136,47 @@ describe("Qoder settings & client metadata", () => {
         ["QODER_PERSONAL_ACCESS_TOKEN", true],
         ["QODERCN_PERSONAL_ACCESS_TOKEN", true],
       ],
+    );
+  });
+
+  it("detects binaryPath vs edition mismatches without false positives on generic wrappers", () => {
+    assert.isUndefined(inferQoderEditionFromBinaryPath(""));
+    assert.isUndefined(inferQoderEditionFromBinaryPath("/tmp/mock-qoder.mjs"));
+    assert.isUndefined(inferQoderEditionFromBinaryPath("/usr/local/bin/my-qoder-wrapper"));
+    assert.equal(inferQoderEditionFromBinaryPath("qodercli"), "global");
+    assert.equal(inferQoderEditionFromBinaryPath("qoderclicn"), "cn");
+    assert.equal(
+      inferQoderEditionFromBinaryPath("C:\\Users\\alice\\AppData\\Roaming\\npm\\qoderclicn.cmd"),
+      "cn",
+    );
+    assert.equal(
+      inferQoderEditionFromBinaryPath("/opt/node_modules/@qodercn-ai/qoderclicn/cli.js"),
+      "cn",
+    );
+    assert.equal(
+      inferQoderEditionFromBinaryPath("/opt/node_modules/@qoder-ai/qodercli/cli.js"),
+      "global",
+    );
+
+    assert.isUndefined(detectQoderEditionBinaryMismatch({ edition: "global", binaryPath: "" }));
+    assert.isUndefined(
+      detectQoderEditionBinaryMismatch({ edition: "cn", binaryPath: "/usr/local/bin/qoderclicn" }),
+    );
+    assert.deepEqual(
+      detectQoderEditionBinaryMismatch({ edition: "global", binaryPath: "qoderclicn" }),
+      {
+        configuredEdition: "global",
+        inferredEdition: "cn",
+        binaryPath: "qoderclicn",
+      },
+    );
+    assert.deepEqual(
+      detectQoderEditionBinaryMismatch({ edition: "cn", binaryPath: "/usr/local/bin/qodercli" }),
+      {
+        configuredEdition: "cn",
+        inferredEdition: "global",
+        binaryPath: "/usr/local/bin/qodercli",
+      },
     );
   });
 });

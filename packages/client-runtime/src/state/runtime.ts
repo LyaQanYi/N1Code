@@ -30,6 +30,7 @@ import {
   type EnvironmentRpcFailure,
   type EnvironmentRpcStreamFailure,
   type EnvironmentRpcStreamValue,
+  type EnvironmentRpcTag,
   type EnvironmentSubscriptionRpcTag,
   type EnvironmentUnaryRpcTag,
   EnvironmentRpcUnavailableError,
@@ -459,6 +460,16 @@ export const awaitAtomResult = <A, E>(
       });
     }),
   );
+
+/** Read the last answer without mounting a stale query or starting a new RPC. */
+export function peekAtomQuery<A, E>(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+): A | null {
+  const cached: Option.Option<AsyncResult.AsyncResult<A, E>> =
+    registry.getNodes().get(atom)?.valueOption() ?? Option.none();
+  return Option.getOrNull(Option.flatMap(cached, AsyncResult.value));
+}
 
 /** Reads a query atom from outside Effect. Effect callers yield `awaitAtomResult` instead. */
 export function executeAtomQuery<A, E>(
@@ -1186,6 +1197,47 @@ export function createEnvironmentRpcCommand<
         Effect.onExit((exit) => options.onSettled?.(target, registry, exit) ?? Effect.void),
       );
     },
+  });
+  return {
+    ...command,
+    requiredScopes: permissions.requiredScopes,
+    permissionAtom: permissions.permissionAtom,
+  };
+}
+
+export function withRpcPermissionGuard<R, E, A, E2, R2>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, E>,
+  registry: AtomRegistry.AtomRegistry,
+  effect: Effect.Effect<A, E2, R2>,
+) {
+  return Effect.provideService(effect, RpcPermissionGuard, {
+    authorize: (id, method, payload) =>
+      createCommandPermissions(runtime, method).authorize(registry, id, payload),
+  });
+}
+
+export function createGuardedEnvironmentCommand<R, ER, Input, A, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
+  options: EnvironmentCommandAtomOptions<
+    Input,
+    A,
+    E,
+    EnvironmentSupervisor.EnvironmentSupervisor | EnvironmentRegistry.EnvironmentRegistry | R
+  > & {
+    readonly tag: EnvironmentRpcTag;
+  },
+) {
+  const permissions = createCommandPermissions(runtime, options.tag);
+  const command = createEnvironmentCommand(runtime, {
+    ...options,
+    execute: (input, registry, environmentId) =>
+      withRpcPermissionGuard(
+        runtime,
+        registry,
+        permissions
+          .authorize(registry, environmentId)
+          .pipe(Effect.andThen(() => options.execute(input, registry, environmentId))),
+      ),
   });
   return {
     ...command,

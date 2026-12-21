@@ -1,17 +1,20 @@
-import type {
-  ProviderApprovalOption,
-  ProviderInteractionMode,
-  RuntimeMode,
+import {
+  ProviderDriverKind,
+  type ProviderApprovalOption,
+  type ProviderInteractionMode,
+  type RuntimeMode,
 } from "@n1code/contracts";
 import * as AcpSessionRuntime from "@n1code/provider-acp/server/AcpSessionRuntime";
 import {
-  acpPermissionDisposition,
+  acpAllowOnceOrAskPermissionDisposition,
+  acpStandardApprovalOptions,
   type AcpPermissionDisposition,
   type AcpRuntimePolicy,
 } from "@n1code/provider-acp/server/clientPolicy";
+import * as ProviderAdapter from "@n1code/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import type * as EffectAcpSchema from "effect-acp/compat";
-import type * as EffectAcpErrors from "effect-acp/errors";
+import * as EffectAcpErrors from "effect-acp/errors";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -256,27 +259,14 @@ export const stripCodebuddyStdoutNoise: NonNullable<
 export function codebuddyApprovalOptions(
   request: EffectAcpSchema.RequestPermissionRequest,
 ): ReadonlyArray<ProviderApprovalOption> {
-  const has = (kind: EffectAcpSchema.PermissionOption["kind"]) =>
-    request.options.some((option) => option.kind === kind && option.optionId.trim().length > 0);
-  return [
-    ...(has("allow_once") ? [{ decision: "accept", label: "Allow once" } as const] : []),
-    ...(has("allow_always")
-      ? [{ decision: "acceptForSession", label: "Allow for session" } as const]
-      : []),
-    ...(has("reject_once") ? [{ decision: "decline", label: "Deny" } as const] : []),
-    { decision: "cancel", label: "Cancel" },
-  ];
+  return acpStandardApprovalOptions(request);
 }
 
 export function codebuddyPermissionDisposition(
   policy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionDisposition {
-  const disposition = acpPermissionDisposition(policy, request);
-  const offersOnce = request.options.some(
-    (option) => option.kind === "allow_once" && option.optionId.trim().length > 0,
-  );
-  return disposition === "allow" && !offersOnce ? "ask" : disposition;
+  return acpAllowOnceOrAskPermissionDisposition(policy, request);
 }
 
 type CodebuddyAcpRuntimeSettings = Pick<CodebuddySettings, "binaryPath" | "launchArgs">;
@@ -304,7 +294,15 @@ export const makeCodebuddyAcpRuntime = Effect.fn("CodebuddyAcpSupport.makeAcpRun
   const { settings, environment, homeDirectory, ...runtimeOptions } = input;
   const target = yield* resolveCodebuddyLaunchTarget(settings, environment, homeDirectory);
   const resolvedLaunch = resolveCodebuddyLaunchArgs(settings?.launchArgs ?? "");
-  const extraArgs = resolvedLaunch.ok ? resolvedLaunch.args : [];
+  if (!resolvedLaunch.ok) {
+    return yield* new EffectAcpErrors.AcpSpawnError({
+      command: target.binaryPath,
+      cause: new ProviderAdapter.ProviderAdapterProtocolError({
+        driver: ProviderDriverKind.make("codebuddy"),
+        detail: resolvedLaunch.message,
+      }),
+    });
+  }
   const spawnEnv: NodeJS.ProcessEnv = {
     ...(environment ?? process.env),
     ...target.envOverrides,
@@ -315,7 +313,7 @@ export const makeCodebuddyAcpRuntime = Effect.fn("CodebuddyAcpSupport.makeAcpRun
       transformStdout: stripCodebuddyStdoutNoise,
       spawn: {
         command: target.binaryPath,
-        args: buildCodebuddyAcpArgs(target, extraArgs),
+        args: buildCodebuddyAcpArgs(target, resolvedLaunch.args),
         cwd: input.cwd,
         env: spawnEnv,
       },

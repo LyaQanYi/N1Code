@@ -261,3 +261,127 @@ it.effect.each(["provider-session", "thread", "all"] as const)(
       expect(yield* registry.resolve(token)).toBeUndefined();
     }),
 );
+
+it.effect("lazily evicts expired sessions past the grace window and reclaims their memory", () =>
+  Effect.gen(function* () {
+    let timestamp = 1_000;
+    const inspectable = yield* McpSessionRegistry.__testing
+      .makeInspectable({
+        now: () => timestamp,
+        livenessWindowMs: 100,
+        expiredGraceWindowMs: 200,
+      })
+      .pipe(
+        Effect.provideService(HttpServer.HttpServer, fakeHttpServer),
+        Effect.provideService(ServerEnvironment.ServerEnvironment, fakeEnvironment),
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+    const { registry } = inspectable;
+
+    const expiredTokens: Array<{ readonly threadId: ThreadId; readonly token: string }> = [];
+    for (let i = 0; i < 20; i++) {
+      const threadId = ThreadId.make(`thread-stale-${i}`);
+      const issued = yield* registry.issue({
+        threadId,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        capabilities: new Set(["preview"]),
+      });
+      expiredTokens.push({
+        threadId,
+        token: issued.config.authorizationHeader.replace(/^Bearer\s+/, ""),
+      });
+    }
+    expect(yield* inspectable.recordCount).toBe(20);
+    expect(yield* inspectable.threadIndexCount).toBe(20);
+
+    // Past livenessWindowMs (100) but still inside expiredGraceWindowMs (200): retained & revivable by touch.
+    timestamp += 150;
+    expect(yield* registry.resolve(expiredTokens[0]!.token)).toBeUndefined();
+    expect(yield* inspectable.recordCount).toBe(20);
+    yield* registry.touch(expiredTokens[0]!.threadId);
+    expect((yield* registry.resolve(expiredTokens[0]!.token))?.thread.threadId).toBe(
+      expiredTokens[0]!.threadId,
+    );
+
+    // Past livenessWindowMs + expiredGraceWindowMs for the other 19 untouched sessions: lazy eviction reclaims them.
+    timestamp += 250;
+    const fresh = yield* registry.issue({
+      threadId: ThreadId.make("thread-fresh"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      capabilities: new Set(["preview"]),
+    });
+    expect(yield* inspectable.recordCount).toBe(2); // touched token 0 (within grace) + fresh
+    expect(yield* inspectable.threadIndexCount).toBe(2);
+
+    // Touch cannot revive an already-evicted session.
+    yield* registry.touch(expiredTokens[1]!.threadId);
+    expect(yield* registry.resolve(expiredTokens[1]!.token)).toBeUndefined();
+
+    // Advance past grace window for all remaining sessions; resolve reclaims them down to 0.
+    timestamp += 500;
+    expect(
+      yield* registry.resolve(fresh.config.authorizationHeader.replace(/^Bearer\s+/, "")),
+    ).toBeUndefined();
+    expect(yield* inspectable.recordCount).toBe(0);
+    expect(yield* inspectable.threadIndexCount).toBe(0);
+  }),
+);
+
+it.effect("throttles lastAlive writes and avoids O(N) Map cloning on high-frequency resolve", () =>
+  Effect.gen(function* () {
+    let timestamp = 1_000;
+    const inspectable = yield* McpSessionRegistry.__testing
+      .makeInspectable({
+        now: () => timestamp,
+        livenessWindowMs: 24 * 60 * 60 * 1_000,
+        aliveUpdateThrottleMs: 60_000,
+      })
+      .pipe(
+        Effect.provideService(HttpServer.HttpServer, fakeHttpServer),
+        Effect.provideService(ServerEnvironment.ServerEnvironment, fakeEnvironment),
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+    const { registry } = inspectable;
+
+    let hotToken = "";
+    for (let i = 0; i < 100; i++) {
+      const issued = yield* registry.issue({
+        threadId: ThreadId.make(`thread-bulk-${i}`),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        capabilities: new Set(["preview"]),
+      });
+      if (i === 0) {
+        hotToken = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+      }
+    }
+
+    const OriginalMap = globalThis.Map;
+    let mapClones = 0;
+    const InstrumentedMap = new Proxy(OriginalMap, {
+      construct(target, argArray, newTarget) {
+        if (argArray.length > 0 && argArray[0] instanceof OriginalMap) {
+          mapClones += 1;
+        }
+        return Reflect.construct(target, argArray, newTarget);
+      },
+    });
+    globalThis.Map = InstrumentedMap;
+    try {
+      for (let i = 0; i < 200; i++) {
+        timestamp += 100; // 20s total, well within 60s throttle
+        const scope = yield* registry.resolve(hotToken);
+        expect(scope?.thread.threadId).toBe("thread-bulk-0");
+      }
+      expect(mapClones).toBe(0);
+      expect(yield* inspectable.lastAliveWriteCount).toBe(0);
+
+      // Crossing the 60s throttle performs a single in-place lastAlive write with 0 Map clones.
+      timestamp += 50_000;
+      expect((yield* registry.resolve(hotToken))?.thread.threadId).toBe("thread-bulk-0");
+      expect(mapClones).toBe(0);
+      expect(yield* inspectable.lastAliveWriteCount).toBe(1);
+    } finally {
+      globalThis.Map = OriginalMap;
+    }
+  }),
+);

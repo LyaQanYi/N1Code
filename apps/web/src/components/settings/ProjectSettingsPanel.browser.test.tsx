@@ -127,6 +127,7 @@ vi.mock(import("./ProjectActionsSettings"), async (original) => ({
 vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
   ...(await original()),
   getProjectFileQueryAtom: () => missingProjectFile,
+  getProjectConfigQueryAtom: () => missingProjectFile,
 }));
 
 import { scopeProjectRef } from "@n1code/client-runtime/environment";

@@ -1,4 +1,4 @@
-import type { UsageProviderKind } from "@n1code/contracts";
+import type { UsageProviderCoverage, UsageProviderKind, UsageSummary } from "@n1code/contracts";
 
 import { PROVIDER_DISPLAY_NAMES, ProviderDriverKind } from "@n1code/contracts";
 
@@ -83,4 +83,17 @@ export function rankProvidersByMetric(
   const value = (provider: UsageProviderKind) =>
     totals.find((entry) => entry.provider === provider)?.[field] ?? 0;
   return providers.toSorted((left, right) => value(right) - value(left));
+}
+
+export function enabledUnsupportedUsageProviders(
+  summaries: readonly (Pick<UsageSummary, "unsupportedProviders"> | null | undefined)[],
+): readonly UsageProviderCoverage[] {
+  const byDriver = new Map<ProviderDriverKind, UsageProviderCoverage>();
+  for (const summary of summaries) {
+    for (const provider of summary?.unsupportedProviders ?? []) {
+      if (!provider.enabled || byDriver.has(provider.driver)) continue;
+      byDriver.set(provider.driver, provider);
+    }
+  }
+  return [...byDriver.values()];
 }

@@ -523,6 +523,7 @@ export interface ShellSnapshotOptions {
   readonly location?: "active" | "archive";
   readonly projectId?: ProjectId;
   readonly unsettledOnly?: boolean;
+  readonly nonTerminalRunsOnly?: boolean;
   /**
    * Only the threads sharing this thread's `lineage.rootThreadId`: the root, its forks, and their
    * subagent trees. The thread may be deleted: forks keep a deleted source's root.
@@ -705,7 +706,10 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadShell: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadShell | null, ProjectionStoreV2Error>;
-  /** The thread's orchestration mode without the shell's multi-query transaction; null when the thread is missing or deleted. */
+  /**
+   * The thread's mode for MCP gating without the shell's multi-query transaction: side chats read
+   * as Solo whatever mode they copied at fork. Null when the thread is missing or deleted.
+   */
   readonly getThreadOrchestrationMode: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationMode | null, ProjectionStoreV2Error>;
@@ -3360,6 +3364,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json,
                 inline_work_output = excluded.inline_work_output
+              WHERE orchestration_v2_projection_turn_items.payload_json IS NOT excluded.payload_json
+                OR orchestration_v2_projection_turn_items.inline_work_output IS NOT excluded.inline_work_output
             `;
               break;
             }
@@ -9068,6 +9074,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         location,
         projectId,
         unsettledOnly = false,
+        nonTerminalRunsOnly = false,
         familyOf,
         worktreePath,
         threadIds,
@@ -9286,6 +9293,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }${
               unsettledOnly
                 ? sql` AND json_extract(t.payload_json, '$.settledAt') IS NULL AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'`
+                : sql``
+            }${
+              nonTerminalRunsOnly
+                ? sql` AND EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs AS live
+                    WHERE live.thread_id = t.thread_id
+                      AND live.status IN ('queued','preparing','starting','running','waiting')
+                  )`
                 : sql``
             }${
               familyOf === undefined
@@ -10688,7 +10703,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       threadId,
     ) =>
       sql<{ readonly orchestration_mode: string | null }>`
-        SELECT json_extract(payload_json, '$.orchestrationMode') AS orchestration_mode
+        SELECT
+          CASE
+            WHEN json_extract(payload_json, '$.lineage.sideChat') = 1
+              OR json_extract(payload_json, '$.lineage.relationshipToParent') = 'subagent'
+              THEN 'solo'
+            ELSE json_extract(payload_json, '$.orchestrationMode')
+          END AS orchestration_mode
         FROM orchestration_v2_projection_threads
         WHERE thread_id = ${threadId} AND deleted_at IS NULL
       `.pipe(

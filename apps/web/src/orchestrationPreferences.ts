@@ -19,7 +19,7 @@ export type OrchestrationPreferences = typeof OrchestrationPreferencesSchema.Typ
 export const DEFAULT_ORCHESTRATION_PREFERENCES: OrchestrationPreferences = {
   defaultMode: DEFAULT_ORCHESTRATION_MODE,
   defaultMergeStrategy: "squash",
-  cleanupWorktreeAfterMerge: true,
+  cleanupWorktreeAfterMerge: false,
 };
 
 function readInitialOrchestrationPreferences(): OrchestrationPreferences {

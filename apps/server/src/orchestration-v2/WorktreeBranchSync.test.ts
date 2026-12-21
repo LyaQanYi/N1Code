@@ -108,3 +108,74 @@ it.effect.each([true])(
     );
   },
 );
+
+it.effect("clears stale worktree branch metadata to null when HEAD becomes detached", () => {
+  const reconciled = Deferred.makeUnsafe<void>();
+  const commands: OrchestrationV2ServerCommand[] = [];
+  const thread = (id: string, branch: string | null, worktreePath: string | null) =>
+    ({ id: ThreadId.make(id), branch, worktreePath }) as OrchestrationV2ThreadShell;
+  const snapshot = {
+    schemaVersion: 2,
+    snapshotSequence: 0,
+    threads: [
+      thread("stale", "worker/old-branch", "/worktree"),
+      thread("already-detached", null, "/worktree"),
+      thread("root", "main", null),
+    ],
+    archivedThreads: [thread("archived-stale", "worker/archived-branch", "/worktree")],
+  };
+  return Effect.gen(function* () {
+    yield* Layer.build(WorktreeBranchSync.layer);
+    yield* Deferred.await(reconciled);
+    assert.deepEqual(
+      commands.map((command) => {
+        assert.equal(command.type, "thread.metadata.update");
+        if (command.type !== "thread.metadata.update") throw new Error("Unexpected command");
+        return [
+          command.threadId,
+          command.branch,
+          command.expectedBranch,
+          command.expectedWorktreePath,
+        ];
+      }),
+      [
+        ["stale", null, "worker/old-branch", "/worktree"],
+        ["archived-stale", null, "worker/archived-branch", "/worktree"],
+      ],
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        FileSystem.layerNoop({
+          realPath: (path) => Effect.succeed(path),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadWorktreePaths: () =>
+            Effect.succeed(
+              [...snapshot.threads, ...snapshot.archivedThreads].flatMap((entry) =>
+                entry.worktreePath === null
+                  ? []
+                  : [{ threadId: entry.id, worktreePath: entry.worktreePath }],
+              ),
+            ),
+        }),
+        Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
+          streamBranchChanges: Stream.fromIterable([{ cwd: "/worktree", refName: null }]).pipe(
+            Stream.ensuring(Deferred.succeed(reconciled, undefined)),
+          ),
+        }),
+        Layer.mock(GitWorkflowService.GitWorkflowService)({
+          currentBranch: () => Effect.succeed(null),
+        }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getShellSnapshot: () => Effect.succeed(snapshot),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              commands.push(command);
+              return { sequence: commands.length, storedEvents: [] };
+            }),
+        }),
+      ),
+    ),
+  );
+});

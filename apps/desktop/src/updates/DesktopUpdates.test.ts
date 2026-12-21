@@ -3,9 +3,11 @@ import { DESKTOP_UPDATE_RESTART_MARKER_FILE, DesktopUpdateStateSchema } from "@n
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as References from "effect/References";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -805,4 +807,104 @@ describe("DesktopUpdates under a managed policy", () => {
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+});
+
+describe("DesktopUpdates under production DesktopUpdatePolicy.layer", () => {
+  const debFileSystem = FileSystem.layerNoop({
+    readFileString: (path) =>
+      path === "/missing/resources/package-type"
+        ? Effect.succeed("deb\n")
+        : Effect.fail(
+            PlatformError.systemError({
+              module: "FileSystem",
+              method: "readFileString",
+              _tag: "NotFound",
+              pathOrDescriptor: path,
+            }),
+          ),
+    exists: () => Effect.succeed(true),
+    makeDirectory: () => Effect.void,
+    writeFileString: () => Effect.void,
+    rename: () => Effect.void,
+    remove: () => Effect.void,
+  });
+
+  it.effect(
+    "keeps updates permanently disabled even on packaged .deb installs with mock env",
+    () => {
+      const harness = makeHarness({
+        platform: "linux",
+        packageType: "deb\n",
+        env: { T3CODE_DESKTOP_MOCK_UPDATES: "true" },
+      });
+      // Layer.fresh prevents Effect's MemoMap from reusing harness.layer's mode:"auto" instance.
+      const productionLayer = Layer.fresh(DesktopUpdates.layer).pipe(
+        Layer.provideMerge(DesktopUpdatePolicy.layer),
+        Layer.provideMerge(Layer.fresh(DesktopState.layer)),
+        Layer.provide(debFileSystem),
+        Layer.provide(harness.layer),
+      );
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+          assert.equal(policy.mode, "off");
+          assert.isUndefined(policy.feedUrl);
+          assert.isFalse(policy.allowNightly);
+          assert.equal(
+            policy.message,
+            "Remote auto-updates are disabled in N1 Code local-only mode.",
+          );
+
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          const desktopState = yield* DesktopState.DesktopState;
+          yield* updates.configure;
+          yield* TestClock.adjust("2 hours");
+
+          const state = yield* updates.getState;
+          assert.isFalse(state.enabled);
+          assert.equal(state.status, "disabled");
+          assert.equal(state.message, policy.message);
+          assert.isFalse(yield* Ref.get(desktopState.canInstallUpdates));
+          assert.deepEqual(yield* updates.disabledReason, Option.some(policy.message!));
+          assert.equal(harness.checkCount(), 0);
+          assert.equal(harness.listenerCount(), 0);
+
+          const manualCheck = yield* updates.check("menu");
+          assert.isFalse(manualCheck.checked);
+          assert.equal(manualCheck.state.status, "disabled");
+          assert.equal(harness.checkCount(), 0);
+
+          const download = yield* updates.download;
+          assert.isFalse(download.accepted);
+          assert.isFalse(download.completed);
+
+          const install = yield* updates.install;
+          assert.isFalse(install.accepted);
+          assert.isFalse(install.completed);
+
+          const channelError = yield* updates.setChannel("nightly").pipe(Effect.flip);
+          assert.equal(channelError._tag, "DesktopUpdateChannelManagedError");
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), productionLayer)));
+    },
+  );
+
+  it.effect("fails closed across production ElectronUpdater.layer operations", () =>
+    Effect.gen(function* () {
+      const updater = yield* ElectronUpdater.ElectronUpdater;
+      assert.isFalse(yield* updater.allowDowngrade);
+
+      const checkError = yield* updater.checkForUpdates.pipe(Effect.flip);
+      assert.equal(checkError._tag, "ElectronUpdaterCheckForUpdatesError");
+
+      const downloadError = yield* updater.downloadUpdate.pipe(Effect.flip);
+      assert.equal(downloadError._tag, "ElectronUpdaterDownloadUpdateError");
+
+      const installError = yield* updater
+        .quitAndInstall({ isSilent: true, isForceRunAfter: true })
+        .pipe(Effect.flip);
+      assert.equal(installError._tag, "ElectronUpdaterQuitAndInstallError");
+    }).pipe(Effect.provide(ElectronUpdater.layer)),
+  );
 });

@@ -154,6 +154,10 @@ type NewTaskFlowContextValue = {
   readonly selectedProjectKey: string | null;
   readonly selectedModelKey: string | null;
   readonly workspaceMode: WorkspaceMode;
+  readonly projectConfigError: string | null;
+  readonly projectConfigPending: boolean;
+  readonly projectConfigBlocked: boolean;
+  readonly refreshProjectConfig: () => void;
   readonly isGitRepo: boolean;
   readonly isGitRepoKnown: boolean;
   /** The project tracks a Git folder, so a worktree is possible without a Git project folder. */
@@ -438,6 +442,12 @@ export function NewTaskFlowProvider(
       branches: allBranchRefs,
       projectCwd: selectedProject?.workspaceRoot ?? null,
     });
+  const configBlocksSend = (selection: ComposerDraftWorkspaceSelection | undefined) =>
+    projectDefaults.projectConfigError !== null ||
+    (selection === undefined &&
+      (isGitRepo || tracksGitRepositories) &&
+      !projectDefaults.defaultWorkspaceModeSettled);
+  const projectConfigBlocked = configBlocksSend(selectedProjectDraft.workspaceSelection);
   const workspaceSelection = resolveWorkspaceSelection(selectedProjectDraft.workspaceSelection);
   const workspaceMode = workspaceSelection.mode;
   const selectedBranchName = workspaceSelection.branch;
@@ -812,10 +822,9 @@ export function NewTaskFlowProvider(
     metadata: TurnCommandMetadata,
     options?: { readonly currentCheckoutBranch?: string | null },
   ): QueuedThreadMessage | null => {
-    if (!selectedProject || !selectedProjectDraftKey) {
-      return null;
-    }
+    if (!selectedProject || !selectedProjectDraftKey) return null;
     const draft = getComposerDraftSnapshot(selectedProjectDraftKey);
+    if (configBlocksSend(draft.workspaceSelection)) return null;
     const text = draft.text.trim();
     const draftModelSelection =
       resolveSelectableModelSelection(
@@ -966,6 +975,12 @@ export function NewTaskFlowProvider(
     selectedProjectKey,
     selectedModelKey,
     workspaceMode,
+    projectConfigBlocked,
+    projectConfigError: projectConfigBlocked
+      ? (projectDefaults.projectConfigError ?? projectDefaults.projectConfigReadError)
+      : null,
+    projectConfigPending: projectDefaults.projectConfigPending,
+    refreshProjectConfig: projectDefaults.refreshProjectConfig,
     isGitRepo,
     isGitRepoKnown: knownIsGitRepo !== null,
     tracksGitRepositories,

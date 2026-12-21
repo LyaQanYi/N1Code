@@ -42,13 +42,17 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
+  detectQoderEditionBinaryMismatch,
+  formatQoderEditionMismatchMessage,
   resolveQoderAuthPayload,
   resolveQoderBinaryPath,
   resolveQoderBrand,
   resolveQoderConfigDir,
   type QoderEdition,
+  type QoderPatSource,
   type QoderSettings,
 } from "../settings.ts";
+import { resolveQoderEffectiveConfigDir } from "./auth.ts";
 import {
   openQoderSingleSession,
   QoderDaemonError,
@@ -322,8 +326,9 @@ function mergeAuthWithAccount(
 export function withQoderAuthSetup(
   draft: ServerProviderDraft,
   hasApiKeyEnv: boolean,
+  hasEditionMismatch = false,
 ): ServerProviderDraft {
-  const canAuthenticate = !hasApiKeyEnv && draft.installed;
+  const canAuthenticate = !hasApiKeyEnv && !hasEditionMismatch && draft.installed;
   return {
     ...draft,
     setup: { canAuthenticate, canInstall: false },
@@ -339,15 +344,29 @@ export const checkQoderProviderStatus = Effect.fn("QoderProviderStatus.check")(f
   environment: NodeJS.ProcessEnv = process.env,
   cwd?: string,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
+  options?: { readonly patSource?: QoderPatSource | undefined },
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const homeDirectory = yield* HostProcess.HomeDirectory;
   const brand = resolveQoderBrand(settings.edition);
   const presentation = qoderPresentation(settings.edition);
   const fallbackModels = qoderModelsFromSettings(settings.customModels);
   const probeEnv = providerProbeEnvironment(environment);
+  const effectiveConfigDir = resolveQoderEffectiveConfigDir({
+    settings,
+    environment: probeEnv,
+    homeDirectory,
+  });
+  const editionMismatch = detectQoderEditionBinaryMismatch(settings);
   const authPayload = resolveQoderAuthPayload(settings.edition, probeEnv);
   const hasApiKeyEnv = authPayload.type === "accessToken";
-  const finalize = (draft: ServerProviderDraft) => withQoderAuthSetup(draft, hasApiKeyEnv);
+  const finalize = (draft: ServerProviderDraft): ServerProviderDraft => ({
+    ...withQoderAuthSetup(draft, hasApiKeyEnv, editionMismatch !== undefined),
+    runtimePaths: {
+      homePath: effectiveConfigDir,
+      shadowHomePath: null,
+    },
+  });
 
   if (!settings.enabled) {
     return finalize(
@@ -362,6 +381,25 @@ export const checkQoderProviderStatus = Effect.fn("QoderProviderStatus.check")(f
           status: "warning",
           auth: { status: "unknown" },
           message: `${brand.displayName} is disabled in N1 Code settings.`,
+        },
+      }),
+    );
+  }
+
+  if (editionMismatch !== undefined) {
+    return finalize(
+      buildServerProvider({
+        presentation,
+        enabled: true,
+        checkedAt,
+        models: fallbackModels,
+        slashCommands: [COMPACT_SLASH_COMMAND],
+        probe: {
+          installed: true,
+          version: null,
+          status: "warning",
+          auth: { status: "unknown" },
+          message: formatQoderEditionMismatchMessage(editionMismatch, effectiveConfigDir),
         },
       }),
     );
@@ -515,10 +553,16 @@ export const checkQoderProviderStatus = Effect.fn("QoderProviderStatus.check")(f
 
   let auth: ServerProviderAuth;
   if (authPayload.type === "accessToken") {
+    const patLabel =
+      options?.patSource === "host-env"
+        ? `Host env (${brand.accessTokenEnv})`
+        : options?.patSource === "instance-env"
+          ? `Instance env (${brand.accessTokenEnv})`
+          : "Personal Access Token";
     auth = {
       status: "authenticated",
       type: "accessToken",
-      label: "Personal Access Token",
+      label: patLabel,
     };
   } else if (parsedStatus !== undefined) {
     if (!parsedStatus.loggedIn) {

@@ -3,29 +3,29 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 
+import { CLI_COMMAND_NAME, CLI_NPM_PACKAGE_NAME } from "@n1code/shared/cliRelease";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
 import * as BootService from "../cloud/bootService.ts";
 import {
-  findPosixLauncher,
-  generatedWindowsShimTarget,
-  isVersionExecutable,
+  findOwnedLauncher,
+  findRecordedLaunchers,
+  ownsLauncher,
   pinnedRuntimeVersionsDir,
-  readPosixLauncherTarget,
   resolveLauncherPath,
-} from "../cloud/pinnedRuntime.ts";
+} from "../cloud/pinnedRuntimeLaunchers.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
 import { awaitDetachedSpawn } from "../process/windowsVerbatimSpawn.ts";
 import { windowsSystem32Path } from "@n1code/shared/windowsSystem";
-import { findWindowsShim } from "./update.ts";
+
+export { findOwnedLauncher, findRecordedLaunchers };
 
 export class CliUninstallError extends Schema.TaggedError<CliUninstallError>()(
   "CliUninstallError",
@@ -39,7 +39,7 @@ export class CliUninstallError extends Schema.TaggedError<CliUninstallError>()(
 export interface UninstallPlan {
   readonly service: boolean;
   readonly otherHomeService: string | undefined;
-  /** The unit of an installed service whose T3 home could not be read. */
+  /** The unit of an installed service whose N1 home could not be read. */
   readonly unknownHomeService: string | undefined;
   readonly versionsDir: string;
   readonly launchers: ReadonlyArray<string>;
@@ -47,90 +47,8 @@ export interface UninstallPlan {
   readonly userdataDir: string;
 }
 
-/** Delete only launchers targeting this home's runtime/versions. */
-export const findOwnedLauncher = Effect.fn("cli.uninstall.find_launcher")(function* (input: {
-  readonly launchedAs: string | undefined;
-  readonly versionsDir: string;
-}) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const platform = yield* HostProcess.Platform;
-  if (input.launchedAs === undefined) return undefined;
-  if (platform === "win32") {
-    const shimPath = yield* findWindowsShim(input.launchedAs);
-    if (shimPath === undefined) return undefined;
-    const contents = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    const target = Option.isSome(contents) ? generatedWindowsShimTarget(contents.value) : undefined;
-    return target !== undefined && isVersionExecutable(path, input.versionsDir, target)
-      ? shimPath
-      : undefined;
-  }
-  return yield* findPosixLauncher({ launchedAs: input.launchedAs, versionsDir: input.versionsDir });
-});
-
-/** Whether `launcher` is a link, unedited `t3` script, or unedited `t3.cmd` into this home's runtime/versions. */
-const ownsLauncher = Effect.fn("cli.uninstall.owns_launcher")(function* (
-  launcher: string,
-  versionsDir: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const platform = yield* HostProcess.Platform;
-  const realVersionsDir = yield* fs
-    .realPath(versionsDir)
-    .pipe(Effect.orElseSucceed(() => versionsDir));
-  const scriptTarget = platform === "win32" ? undefined : yield* readPosixLauncherTarget(launcher);
-  // The link or script text keeps a pruned (dangling) target; the real path sees through a
-  // symlinked T3 home.
-  const targets =
-    platform === "win32"
-      ? [
-          yield* fs.readFileString(launcher).pipe(
-            Effect.map(generatedWindowsShimTarget),
-            Effect.orElseSucceed(() => undefined),
-          ),
-        ]
-      : [
-          yield* fs.readLink(launcher).pipe(
-            Effect.map((link) => path.resolve(path.dirname(launcher), link)),
-            Effect.orElseSucceed(() => undefined),
-          ),
-          yield* fs.realPath(launcher).pipe(Effect.orElseSucceed(() => undefined)),
-          scriptTarget,
-          scriptTarget !== undefined
-            ? yield* fs.realPath(scriptTarget).pipe(Effect.orElseSucceed(() => undefined))
-            : undefined,
-        ];
-  return targets.some(
-    (target) =>
-      target !== undefined &&
-      (isVersionExecutable(path, versionsDir, target) ||
-        isVersionExecutable(path, realVersionsDir, target)),
-  );
-});
-
-/**
- * Launchers recorded in `runtime/launchers` by the install scripts and `t3 install` that still
- * point into this home's runtime/versions. npx can run a different version than the installed
- * one, so the launcher this process started from does not always name them.
- */
-export const findRecordedLaunchers = Effect.fn("cli.uninstall.find_recorded_launchers")(function* (
-  versionsDir: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const recorded = yield* fs
-    .readFileString(path.join(path.dirname(versionsDir), "launchers"))
-    .pipe(Effect.orElseSucceed(() => ""));
-  const owned: Array<string> = [];
-  for (const launcher of recorded.split(/\r?\n/).filter(Boolean)) {
-    if (yield* ownsLauncher(launcher, versionsDir)) owned.push(launcher);
-  }
-  return owned;
-});
-
 // cmd.exe needs verbatim quoting and literal paths, with delayed expansion disabled. The shell
-// starts in System32 and runs ping from there, whatever directory `t3 uninstall` was run in.
+// starts in System32 and runs ping from there, whatever directory `n1 uninstall` was run in.
 // Detached, it has no console, so ping would open a window of its own without headless conhost.
 export function spawnWindowsRemoval(environment: NodeJS.ProcessEnv, dir: string) {
   const ping = windowsSystem32Path(environment, "ping.exe");
@@ -207,7 +125,7 @@ export const uninstallCommand = Command.make("uninstall", {
   ),
 }).pipe(
   Command.withDescription(
-    "Remove t3 from this machine: the background service, the launcher, and every downloaded version. Your projects and threads are kept.",
+    `Remove ${CLI_COMMAND_NAME} from this machine: the background service, the launcher, and every downloaded version. Your projects and threads are kept.`,
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -223,7 +141,7 @@ export const uninstallCommand = Command.make("uninstall", {
 const logLeftService = (plan: UninstallPlan) =>
   plan.unknownHomeService !== undefined
     ? Console.log(
-        `A N1 Code service definition was found, but its T3 home could not be determined, so it was not removed. Check ${plan.unknownHomeService}.`,
+        `A N1 Code service definition was found, but its N1 home could not be determined, so it was not removed. Check ${plan.unknownHomeService}.`,
       )
     : plan.otherHomeService === undefined
       ? Effect.void
@@ -242,10 +160,12 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   const plan = yield* planUninstall({ baseDir: input.baseDir });
 
   if (!plan.service && plan.launchers.length === 0 && plan.runtimeDir === undefined) {
-    yield* Console.log(`Nothing to remove: t3 is not installed for ${input.baseDir}.`);
+    yield* Console.log(
+      `Nothing to remove: ${CLI_COMMAND_NAME} is not installed for ${input.baseDir}.`,
+    );
     if (!(yield* HostProcess.IsExecutable)) {
       yield* Console.log(
-        "  This t3 runs from a Node script, so it was installed by npm or built from source. Remove it the same way (`npm uninstall -g t3`, or delete the checkout).",
+        `  This ${CLI_COMMAND_NAME} runs from a Node script, so it was installed by npm or built from source. Remove it the same way (\`npm uninstall -g ${CLI_NPM_PACKAGE_NAME}\`, or delete the checkout).`,
       );
     }
     yield* logLeftService(plan);
@@ -270,7 +190,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
       });
     }
     const confirmed = yield* Prompt.run(
-      Prompt.Confirm({ message: "Remove t3 from this machine?", initial: false }),
+      Prompt.Confirm({ message: `Remove ${CLI_COMMAND_NAME} from this machine?`, initial: false }),
     ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
     if (!confirmed) {
       yield* Console.log("Left as is.");
@@ -280,14 +200,14 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
 
   // The prompt can wait a long time; keep a service or launcher that changed hands meanwhile.
   if (plan.service && (yield* service.status).otherBaseDir !== undefined) {
-    yield* Console.log("Left the background service: it now serves another T3 home.");
+    yield* Console.log("Left the background service: it now serves another N1 home.");
   } else if (plan.service) {
     yield* service.uninstall;
     yield* Console.log("Removed the background service.");
   }
   for (const launcher of plan.launchers) {
     if (!(yield* ownsLauncher(launcher, plan.versionsDir))) {
-      yield* Console.log(`Left ${launcher}: it no longer runs this t3.`);
+      yield* Console.log(`Left ${launcher}: it no longer runs this ${CLI_COMMAND_NAME}.`);
       continue;
     }
     yield* fs
@@ -310,7 +230,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
       yield* awaitDetachedSpawn(() => spawnWindowsRemoval(environment, runtimeDir)).pipe(
         Effect.mapError(notScheduled),
       );
-      yield* Console.log(`${runtimeDir} will be removed once t3 exits.`);
+      yield* Console.log(`${runtimeDir} will be removed once ${CLI_COMMAND_NAME} exits.`);
     } else {
       yield* fs
         .remove(plan.runtimeDir, { recursive: true, force: true })
@@ -323,6 +243,6 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
     }
   }
   yield* Console.log("");
-  yield* Console.log("t3 is uninstalled. Thanks for trying N1 Code.");
+  yield* Console.log(`${CLI_COMMAND_NAME} is uninstalled. Thanks for trying N1 Code.`);
   yield* logLeftService(plan);
 });

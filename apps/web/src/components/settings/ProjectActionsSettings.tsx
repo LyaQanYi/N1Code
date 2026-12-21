@@ -10,7 +10,7 @@ import {
 } from "@n1code/client-runtime/state/runtime";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@n1code/shared/keybindings";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
 import { useEnvironments } from "../../state/environments";
@@ -75,6 +75,7 @@ export function ProjectActionsSettings() {
   const t3File = useT3ProjectFileState(
     representativeMember?.environmentId ?? EnvironmentId.make("none"),
     representativeMember?.workspaceRoot ?? null,
+    representativeMember?.id,
   );
   const importableScripts = t3File.scripts.filter(
     (fileScript) =>
@@ -145,7 +146,9 @@ export function ProjectActionsSettings() {
                 <MenuPopup align="end">
                   <MenuGroup>
                     <MenuGroupLabel>
-                      <T>Import from t3.json</T>
+                      <T>
+                        Import from <Var>{t3File.fileName ?? "n1.json"}</Var>
+                      </T>
                     </MenuGroupLabel>
                     <p className="px-2 pb-2 text-pretty text-sm text-muted-foreground">
                       <T>Add actions declared by this checkout without editing them first.</T>
@@ -196,8 +199,11 @@ export function ProjectActionsSettings() {
       )}
       {t3File.status === "invalid" ? (
         <SettingsRow
-          title={gt`t3.json is invalid`}
-          description={gt`A t3.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.`}
+          title={gt`${{ fileName: t3File.fileName ?? "n1.json" }} is invalid`}
+          description={
+            t3File.error?.message ??
+            gt`${{ fileName: t3File.fileName ?? "n1.json" }} exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and schema values.`
+          }
           className="text-warning"
         />
       ) : null}

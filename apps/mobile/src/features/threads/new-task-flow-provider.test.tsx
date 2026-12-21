@@ -7,6 +7,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
+  type ProjectResolveConfigResult,
   type VcsListRefsResult,
 } from "@n1code/contracts";
 import * as Effect from "effect/Effect";
@@ -24,7 +25,7 @@ const mocks = vi.hoisted(() => ({
   projects: vi.fn(),
   status: vi.fn(),
   refs: vi.fn(),
-  readFile: vi.fn(),
+  resolveConfig: vi.fn(),
   session: vi.fn(),
   presentation: vi.fn(),
   registry: vi.fn(),
@@ -44,6 +45,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
     get: (atom: Atom.Atom<unknown>) => mocks.registry().get(atom),
+    getNodes: () => mocks.registry().getNodes(),
     set: (atom: Atom.Writable<unknown, unknown>, value: unknown) =>
       mocks.registry().set(atom, value),
   },
@@ -59,10 +61,11 @@ vi.mock("../../state/vcs", () => ({
 }));
 vi.mock("../../state/filesystem", () => ({ filesystemEnvironment: {} }));
 vi.mock("../../state/projects", () => ({
-  projectEnvironment: { readFile: mocks.readFile, openScratch: {} },
+  projectEnvironment: { resolveConfig: mocks.resolveConfig, openScratch: {} },
 }));
 vi.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: mocks.session },
+  useEnvironmentScopeDenied: () => false,
 }));
 vi.mock("../../state/presentation", () => ({
   useEnvironmentPresentation: mocks.presentation,
@@ -142,7 +145,7 @@ function project(environment: string, id: string): EnvironmentProject {
   };
 }
 
-function setup() {
+function setup(readConfig?: () => Partial<ProjectResolveConfigResult>) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   vi.clearAllMocks();
@@ -208,8 +211,32 @@ function setup() {
     AsyncResult.success({ authenticated: true, scopes: [AuthFilesystemReadScope] }),
   );
   mocks.session.mockReturnValue(session);
-  const file = Atom.make(AsyncResult.success({ exists: true, contents: "{}" }));
-  mocks.readFile.mockReturnValue(file);
+  const resolvedConfig = Atom.make(() =>
+    AsyncResult.success({
+      status: "missing" as const,
+      fileName: null,
+      filePath: null,
+      file: null,
+      scripts: [],
+      effectiveSettings: {
+        defaultThreadEnvMode: DEFAULT_SERVER_SETTINGS.defaultThreadEnvMode,
+        worktreeSubmodules: DEFAULT_SERVER_SETTINGS.worktreeSubmodules,
+        newWorktreesStartFromOrigin: DEFAULT_SERVER_SETTINGS.newWorktreesStartFromOrigin,
+        defaultRuntimeMode: DEFAULT_SERVER_SETTINGS.defaultRuntimeMode,
+        defaultModelSelection: DEFAULT_SERVER_SETTINGS.defaultModelSelection,
+      },
+      sources: {
+        defaultThreadEnvMode: "environment" as const,
+        worktreeSubmodules: "environment" as const,
+        newWorktreesStartFromOrigin: "environment" as const,
+        defaultRuntimeMode: "environment" as const,
+        defaultModelSelection: "environment" as const,
+      },
+      error: null,
+      ...readConfig?.(),
+    }),
+  );
+  mocks.resolveConfig.mockReturnValue(resolvedConfig);
 
   const empty: ComposerDraft = { text: "", attachments: [] };
   const drafts = Atom.make<Record<string, ComposerDraft>>({}).pipe(Atom.keepAlive);
@@ -308,6 +335,105 @@ it("keeps the draft on a project the screen picks as it mounts", async () => {
   });
 });
 
+const metadata = {
+  commandId: "command-1",
+  messageId: "message-1",
+  threadId: "thread-1",
+  createdAt: "2026-10-26T00:00:00Z",
+};
+
+it("blocks the outbox for an invalid project file until a retry clears the error", async () => {
+  let invalid = true;
+  using screen = setup(() =>
+    invalid ? { status: "invalid", fileName: "n1.json", filePath: "/a/n1.json" } : {},
+  );
+  mocks.serverConfig.mockReturnValue(null);
+  mocks.projects.mockReturnValue([{ ...screen.projects[0]!, defaultThreadEnvMode: "local" }]);
+  await screen.render(true);
+  act(() =>
+    mocks.writeSettings(screen.current.draftKey, {
+      text: "Fix the build",
+      modelSelection: { instanceId: "codex", model: "test-model" },
+    }),
+  );
+  act(() => screen.current.setWorkspaceMode("local"));
+  expect(screen.current.projectConfigError).toContain("n1.json");
+  expect(screen.current.projectConfigBlocked).toBe(true);
+  expect(screen.current.buildPendingTaskMessage(metadata)).toBeNull();
+
+  invalid = false;
+  act(() => screen.current.refreshProjectConfig());
+  expect(screen.current.projectConfigError).toBeNull();
+  expect(screen.current.buildPendingTaskMessage(metadata)?.creation?.workspaceMode).toBe("local");
+});
+
+it("queues a cached worktree default when the session lookup fails offline", async () => {
+  using screen = setup(() => ({
+    status: "valid",
+    fileName: "n1.json",
+    file: { defaultThreadEnvMode: "worktree" },
+  }));
+  mocks.serverConfig.mockReturnValue(null);
+  mocks.projects.mockReturnValue([{ ...screen.projects[0]!, defaultThreadEnvMode: null }]);
+  const access = { authenticated: true, scopes: [AuthFilesystemReadScope] };
+  const session = Atom.make<AsyncResult.AsyncResult<typeof access, Error>>(
+    AsyncResult.success(access),
+  );
+  mocks.session.mockReturnValue(session);
+  await screen.render(true);
+  act(() =>
+    mocks.writeSettings(screen.current.draftKey, {
+      text: "Continue offline",
+      modelSelection: { instanceId: "codex", model: "test-model" },
+    }),
+  );
+  act(() => mocks.registry().set(session, AsyncResult.fail(new Error("offline"))));
+  expect(screen.current.projectConfigBlocked).toBe(false);
+  expect(screen.current.buildPendingTaskMessage(metadata)?.creation?.workspaceMode).toBe(
+    "worktree",
+  );
+});
+
+it("queues an explicit workspace while reconnecting without guessing the unread default", async () => {
+  using screen = setup();
+  mocks.serverConfig.mockReturnValue(null);
+  mocks.projects.mockReturnValue([{ ...screen.projects[0]!, defaultThreadEnvMode: null }]);
+  mocks.presentation.mockReturnValue({
+    isReady: true,
+    presentation: { connection: { phase: "reconnecting", error: null } },
+  });
+  const access = { authenticated: true, scopes: [AuthFilesystemReadScope] };
+  const session = Atom.make<AsyncResult.AsyncResult<typeof access>>(AsyncResult.initial(true));
+  mocks.session.mockReturnValue(session);
+  mocks.resolveConfig.mockReturnValue(Atom.make(AsyncResult.fail(new Error("Connection lost"))));
+  await screen.render(true);
+  act(() =>
+    mocks.writeSettings(screen.current.draftKey, {
+      text: "Fix the build",
+      modelSelection: { instanceId: "codex", model: "test-model" },
+    }),
+  );
+  expect(screen.current.projectConfigPending).toBe(true);
+  expect(screen.current.projectConfigBlocked).toBe(true);
+  expect(screen.current.buildPendingTaskMessage(metadata)).toBeNull();
+
+  act(() => screen.current.setWorkspaceMode("worktree"));
+  expect(screen.current.projectConfigBlocked).toBe(false);
+  expect(screen.current.buildPendingTaskMessage(metadata)?.creation).toMatchObject({
+    workspaceMode: "worktree",
+    branch: "main",
+  });
+
+  screen.clearWorkspace(screen.current.draftKey!);
+  act(() => mocks.registry().set(session, AsyncResult.success(access)));
+  expect(screen.current.projectConfigError).toBe("Connection lost");
+  expect(screen.current.buildPendingTaskMessage(metadata)).toBeNull();
+
+  await screen.emit("/a", "main", false);
+  expect(screen.current.projectConfigBlocked).toBe(false);
+  expect(screen.current.buildPendingTaskMessage(metadata)?.creation?.workspaceMode).toBe("local");
+});
+
 it("does not send a saved draft to another project after its project is removed", async () => {
   using screen = setup();
   mocks.serverConfig.mockReturnValue({
@@ -339,12 +465,6 @@ it("does not send a saved draft to another project after its project is removed"
   expect(screen.current.selectedProject).toEqual(originalProject);
   act(() => screen.current.setProject(project));
   expect(screen.current.selectedProject).toEqual(project);
-  const metadata = {
-    commandId: "command-1",
-    messageId: "message-1",
-    threadId: "thread-1",
-    createdAt: "2026-10-26T00:00:00Z",
-  };
   expect(screen.current.buildPendingTaskMessage(metadata)?.creation?.projectId).toBe(project.id);
 
   mocks.projects.mockReturnValue(screen.projects.filter((candidate) => candidate !== project));

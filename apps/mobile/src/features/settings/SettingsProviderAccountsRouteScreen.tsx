@@ -135,8 +135,24 @@ function managedProviders(
 
 function canManageProvider(provider: ServerProvider) {
   return Boolean(
-    provider.setup?.canAuthenticate || (provider.driver === "acpRegistry" && provider.installed),
+    provider.setup?.canAuthenticate ||
+    (provider.driver === "acpRegistry" && provider.installed) ||
+    ((provider.driver === "qoder" || provider.driver === "kimi") && provider.enabled),
   );
+}
+
+function providerCredentialsDirectory(provider: ServerProvider): string | undefined {
+  const homePath = provider.runtimePaths?.homePath?.trim();
+  if (!homePath) return undefined;
+  if (provider.driver === "qoder") {
+    const trimmed = homePath.replace(/[\\/]+$/, "");
+    const sep = trimmed.includes("\\") && !trimmed.includes("/") ? "\\" : "/";
+    return `${trimmed}${sep}.auth`;
+  }
+  if (provider.driver === "kimi") {
+    return homePath;
+  }
+  return undefined;
 }
 
 function ProviderAccount({
@@ -257,22 +273,30 @@ function ProviderAccount({
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
+  const isQoderOrKimi = provider.driver === "qoder" || provider.driver === "kimi";
+  const credentialsDir = providerCredentialsDirectory(provider);
+  const signedInLabel =
+    isQoderOrKimi && provider.auth.label?.trim()
+      ? `${gt`Signed in`} · ${provider.auth.label.trim()}`
+      : gt`Signed in`;
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
       : !provider.enabled
         ? gt`Turned off`
         : signedIn
-          ? gt`Signed in`
-          : isDiscovering
-            ? gt`Discovering sign-in methods…`
-            : needsExternalSetup
-              ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
-              : !provider.installed
-                ? gt`Not installed`
-                : usesCredentials
-                  ? gt`Connect to load models`
-                  : gt`Not signed in`;
+          ? signedInLabel
+          : isQoderOrKimi && provider.status === "warning" && provider.message
+            ? provider.message
+            : isDiscovering
+              ? gt`Discovering sign-in methods…`
+              : needsExternalSetup
+                ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
+                : !provider.installed
+                  ? gt`Not installed`
+                  : usesCredentials
+                    ? gt`Connect to load models`
+                    : gt`Not signed in`;
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,
@@ -427,7 +451,13 @@ function ProviderAccount({
             : "min-h-16 flex-row items-center gap-3 px-4 py-3"
         }
       >
-        <ProviderAccountSummary key={email} name={name} status={status} email={email} />
+        <ProviderAccountSummary
+          key={email}
+          name={name}
+          status={status}
+          email={email}
+          credentialsDir={credentialsDir}
+        />
         {trailing}
       </View>
       {interaction?.type === "deviceCode" ||
@@ -536,10 +566,12 @@ function ProviderAccountSummary({
   name,
   status,
   email,
+  credentialsDir,
 }: {
   readonly name: string;
   readonly status: string | null | undefined;
   readonly email: string | undefined;
+  readonly credentialsDir: string | undefined;
 }) {
   const gt = useGT();
   const [revealed, setRevealed] = useState(false);
@@ -551,13 +583,18 @@ function ProviderAccountSummary({
       <Text accessibilityLiveRegion="polite" textRole="footnote" className="text-foreground-muted">
         {email ? `${status} · ${revealed ? email : "••••••@••••••"}` : status}
       </Text>
+      {credentialsDir ? (
+        <Text textRole="footnote" className="font-mono text-foreground-muted" numberOfLines={1}>
+          {credentialsDir}
+        </Text>
+      ) : null}
     </>
   );
   if (!email) {
     return (
       <View
         accessible
-        accessibilityLabel={[name, status].filter(Boolean).join(", ")}
+        accessibilityLabel={[name, status, credentialsDir].filter(Boolean).join(", ")}
         className="min-w-0 shrink grow gap-0.5"
       >
         {content}
@@ -567,7 +604,9 @@ function ProviderAccountSummary({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={[name, status, revealed ? email : null].filter(Boolean).join(", ")}
+      accessibilityLabel={[name, status, revealed ? email : null, credentialsDir]
+        .filter(Boolean)
+        .join(", ")}
       accessibilityHint={revealed ? gt`Hides the account email` : gt`Reveals the account email`}
       onPress={() => setRevealed((value) => !value)}
       className="min-w-0 shrink grow gap-0.5"

@@ -17,7 +17,7 @@ All telemetry and cloud-service disablements are enforced in code and verified b
 N1 Code sends **no telemetry, no usage events, and no user/install identifiers**. For full transparency, two read-only public `GET` requests to public GitHub metadata files remain in the server:
 
 1. **Model catalog manifest (`apps/server/src/provider/ModelManifest.ts`)**
-   - **Endpoint:** `https://raw.githubusercontent.com/pingdotgg/t3code/main/apps/server/src/provider/model-manifest.json`
+   - **Endpoint:** `https://raw.githubusercontent.com/LyaQanYi/N1Code/main/apps/server/src/provider/model-manifest.json`
    - **When it runs:** Refreshes model metadata (1-hour TTL, cached to disk; falls back to the bundled `model-manifest.json` offline) when **Provider update checks** (`enableProviderUpdateChecks`) is enabled (defaults to `true`).
    - **How to disable:** Turn off **Settings → Maintenance → Provider update checks** (or set `"enableProviderUpdateChecks": false` in `settings.json`).
 2. **Token pricing table (`apps/server/src/usage/UsageService.ts`)**

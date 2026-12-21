@@ -11,6 +11,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { matchesCliRuntimeVersionOutput } from "@n1code/shared/cliRelease";
+import { DEFAULT_BASE_DIR_NAME } from "@n1code/shared/devHome";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import { buildRemoteNodeEnvScript } from "@n1code/ssh/tunnel";
 import { satisfiesSemverRange } from "@n1code/shared/semver";
@@ -43,6 +45,7 @@ export interface WslRuntimeArchive {
   readonly windowsPath: string;
   readonly runtimeId: string;
   readonly sha256: string;
+  readonly expectedVersion?: string;
 }
 
 export type PrepareWslRuntimeResult =
@@ -106,7 +109,7 @@ export class DesktopWslEnvironment extends Context.Service<
     readonly getUserHome: (distro: string | null) => Effect.Effect<Option.Option<string>>;
     // Use the distro IP to avoid unreliable wslhost localhost forwarding.
     readonly getDistroIp: (distro: string | null) => Effect.Effect<Option.Option<string>>;
-    // A null t3Home means the distro's login shell has no absolute T3CODE_HOME, so ~/.t3 applies.
+    // A null t3Home means the distro's login shell has no absolute T3CODE_HOME, so ~/.n1 applies.
     readonly prepareRuntime: (
       distro: string | null,
       archive: WslRuntimeArchive,
@@ -265,15 +268,15 @@ const runWslShell = (
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
-const WSL_RUNTIME_READY_MARKER = ".t3code-wsl-runtime-ready";
-const WSL_RUNTIME_SELECTED_MARKER = ".t3code-wsl-runtime-selected";
+const WSL_RUNTIME_READY_MARKER = ".n1code-wsl-runtime-ready";
+const WSL_RUNTIME_SELECTED_MARKER = ".n1code-wsl-runtime-selected";
 const WSL_RUNTIME_SELECTION_GRACE_MINUTES = 5;
 
 const sanitizeWslRuntimeId = (value: string): string => value.replace(/[^A-Za-z0-9._-]/g, "_");
 
 const runtimeParentAssignment = (t3Home: string | null): string =>
   t3Home === null
-    ? 'runtime_parent="$HOME/.t3/wsl-runtime"'
+    ? `runtime_parent="$HOME/${DEFAULT_BASE_DIR_NAME}/wsl-runtime"`
     : `runtime_parent=${shellQuote(`${t3Home}/wsl-runtime`)}`;
 
 // A null archive path asks for a staging directory to copy the archive into, unless the cache is ready.
@@ -282,6 +285,7 @@ export const buildWslRuntimeInstallScript = (
   runtimeId: string,
   archiveSha256: string,
   t3Home: string | null,
+  expectedVersion?: string,
 ): string => {
   const safeRuntimeId = sanitizeWslRuntimeId(runtimeId);
   const readyCheck = [
@@ -289,16 +293,35 @@ export const buildWslRuntimeInstallScript = (
     runtimeParentAssignment(t3Home),
     `runtime_root="$runtime_parent/${safeRuntimeId}"`,
     `ready_marker="$runtime_root/${WSL_RUNTIME_READY_MARKER}"`,
-    "runtime_entry_runs() {",
-    '  [ -x "$1/t3" ] && "$1/t3" --version >/dev/null',
-    "}",
+    `expected_runtime_version=${shellQuote(expectedVersion ?? "")}`,
+    "runtime_entry_version() (",
+    '  [ -x "$1/n1" ] || exit 1',
+    '  out=$("$1/n1" --version 2>/dev/null) || exit 1',
+    `  out=$(printf '%s' "$out" | tr -d '\\r')`,
+    '  case "$out" in',
+    "    *'",
+    "'*) exit 1 ;;",
+    "  esac",
+    "  IFS=' \t'",
+    "  set -f",
+    "  set -- $out",
+    '  [ "$#" -eq 2 ] && [ "$1" = "n1" ] || exit 1',
+    '  case "$2" in',
+    "    v[0-9]*) ;;",
+    "    *) exit 1 ;;",
+    "  esac",
+    '  if [ -n "$expected_runtime_version" ] && [ "$2" != "v$expected_runtime_version" ]; then',
+    "    exit 1",
+    "  fi",
+    `  printf '%s %s\\n' "$1" "$2"`,
+    ")",
     // Hash the entry to detect a swapped or partially written executable, even if it still runs.
     "runtime_server_entry_digest() {",
-    `  sha256sum "$1/t3" 2>/dev/null | cut -d ' ' -f 1`,
+    `  sha256sum "$1/n1" 2>/dev/null | cut -d ' ' -f 1`,
     "}",
     "runtime_is_ready() {",
     '  [ -f "$ready_marker" ] &&',
-    '    runtime_entry_runs "$runtime_root" 2>/dev/null &&',
+    '    runtime_verified_version=$(runtime_entry_version "$runtime_root" 2>/dev/null) &&',
     `    recorded_entry_digest=$(tr -d '[:space:]' < "$ready_marker" 2>/dev/null) &&`,
     '    [ -n "$recorded_entry_digest" ] &&',
     '    [ "$recorded_entry_digest" = "$(runtime_server_entry_digest "$runtime_root")" ]',
@@ -311,6 +334,7 @@ export const buildWslRuntimeInstallScript = (
     "if runtime_is_ready; then",
     `  touch "$runtime_root/${WSL_RUNTIME_SELECTED_MARKER}"`,
     `  printf 'runtimeRoot:%s\\n' "$runtime_root"`,
+    `  printf 'runtimeVersion:%s\\n' "$runtime_verified_version"`,
     "  exit 0",
     "fi",
   ];
@@ -356,8 +380,8 @@ export const buildWslRuntimeInstallScript = (
     'cleanup_runtime_install() { rm -rf "$runtime_tmp"; }',
     "trap cleanup_runtime_install EXIT",
     `tar -xzf ${shellQuote(linuxArchivePath)} -C "$runtime_tmp" --strip-components=1`,
-    'if ! runtime_entry_runs "$runtime_tmp"; then',
-    "  printf 'WSL runtime archive does not contain a working t3 executable\\n' >&2",
+    'if ! runtime_verified_version=$(runtime_entry_version "$runtime_tmp"); then',
+    "  printf 'WSL runtime archive does not contain a working n1 executable\\n' >&2",
     "  exit 1",
     "fi",
     'installed_entry_digest=$(runtime_server_entry_digest "$runtime_tmp")',
@@ -376,6 +400,7 @@ export const buildWslRuntimeInstallScript = (
     "fi",
     `touch "$runtime_root/${WSL_RUNTIME_SELECTED_MARKER}"`,
     `printf 'runtimeRoot:%s\\n' "$runtime_root"`,
+    `printf 'runtimeVersion:%s\\n' "$runtime_verified_version"`,
   ].join("\n");
 };
 
@@ -443,6 +468,25 @@ const parseAbsolutePathField = (stdout: string, field: string): string | null =>
 export const parseWslRuntimeRoot = (stdout: string): string | null =>
   parseAbsolutePathField(stdout, "runtimeRoot");
 
+export const parseWslRuntimeVersion = (stdout: string): string | null => {
+  const prefix = "runtimeVersion:";
+  const line = stdout.split("\n").find((candidate) => candidate.startsWith(prefix));
+  if (line === undefined) return null;
+  const value = line.slice(prefix.length).replace(/\r$/, "").trim();
+  return value.length > 0 ? value : null;
+};
+
+export const matchesWslRuntimeVersionOutput = (
+  stdout: string,
+  expectedVersion?: string,
+): boolean => {
+  if (expectedVersion !== undefined) {
+    return matchesCliRuntimeVersionOutput(stdout, expectedVersion);
+  }
+  const match = /^n1\s+v([0-9]\S*)\s*$/.exec(stdout.trim());
+  return match?.[1] !== undefined && matchesCliRuntimeVersionOutput(stdout, match[1]);
+};
+
 const NODE_PTY_BINARY_MISSING_EXIT_CODE = 4;
 
 const formatNodePtyProbeFailureReason = (exitCode: number): string | null =>
@@ -487,7 +531,7 @@ require("node-pty");
 NODE`;
 
 // Resolve version-managed Node for providers without making runtime readiness depend on it.
-// The install script already ran the staged t3, so running it again here only adds a second startup.
+// The install script already ran the staged n1, so running it again here only adds a second startup.
 export const buildWslRuntimeProbeScript = () =>
   `bash -lc ${shellQuote(`${buildWslNodeEnvPreamble()}${RESOLVED_PATH_LINE}\n${T3_HOME_LINE}`)} 2>/dev/null || ${RESOLVED_PATH_LINE}`;
 
@@ -805,7 +849,13 @@ const runWslRuntimeInstall = Effect.fn("desktop.wsl.runRuntimeInstall")(function
 ): Effect.fn.Return<WslRuntimeInstallOutcome, never, ChildProcessSpawner.ChildProcessSpawner> {
   const install = yield* runWslShell(
     distro,
-    buildWslRuntimeInstallScript(linuxArchivePath, archive.runtimeId, archive.sha256, t3Home),
+    buildWslRuntimeInstallScript(
+      linuxArchivePath,
+      archive.runtimeId,
+      archive.sha256,
+      t3Home,
+      archive.expectedVersion,
+    ),
     RUNTIME_INSTALL_TIMEOUT,
     { resolveNode: false },
   );
@@ -828,15 +878,26 @@ const runWslRuntimeInstall = Effect.fn("desktop.wsl.runRuntimeInstall")(function
   return { ok: true, stdout: install.stdout } as const;
 });
 
-const toPrepareWslRuntimeResult = (outcome: WslRuntimeInstallOutcome): PrepareWslRuntimeResult => {
+export const toPrepareWslRuntimeResult = (
+  outcome: WslRuntimeInstallOutcome,
+  expectedVersion?: string,
+): PrepareWslRuntimeResult => {
   if (!outcome.ok) return outcome;
   const linuxAppRoot = parseWslRuntimeRoot(outcome.stdout);
-  return linuxAppRoot === null
-    ? {
-        ok: false,
-        reason: "WSL runtime installation completed without reporting its cache path.",
-      }
-    : { ok: true, linuxAppRoot };
+  if (linuxAppRoot === null) {
+    return {
+      ok: false,
+      reason: "WSL runtime installation completed without reporting its cache path.",
+    };
+  }
+  const runtimeVersion = parseWslRuntimeVersion(outcome.stdout);
+  if (runtimeVersion === null || !matchesWslRuntimeVersionOutput(runtimeVersion, expectedVersion)) {
+    return {
+      ok: false,
+      reason: `WSL runtime did not identify itself as N1 Code (${expectedVersion ? `expected n1 v${expectedVersion}` : "expected n1 v<version>"}).`,
+    };
+  }
+  return { ok: true, linuxAppRoot };
 };
 
 // Without drive mounts (`[automount] enabled=false`) wslpath cannot reach the archive, so copy it in over stdin.
@@ -849,7 +910,7 @@ const installWslRuntimeFromHostCopy = Effect.fn("desktop.wsl.installRuntimeFromH
   ): Effect.fn.Return<PrepareWslRuntimeResult, never, ChildProcessSpawner.ChildProcessSpawner> {
     const staged = yield* runWslRuntimeInstall(distro, archive, t3Home, null);
     if (!staged.ok || parseWslRuntimeRoot(staged.stdout) !== null) {
-      return toPrepareWslRuntimeResult(staged);
+      return toPrepareWslRuntimeResult(staged, archive.expectedVersion);
     }
     const stage = parseAbsolutePathField(staged.stdout, "archiveStage");
     if (stage === null) {
@@ -889,6 +950,7 @@ const installWslRuntimeFromHostCopy = Effect.fn("desktop.wsl.installRuntimeFromH
       }
       return toPrepareWslRuntimeResult(
         yield* runWslRuntimeInstall(distro, archive, t3Home, linuxArchivePath),
+        archive.expectedVersion,
       );
     });
 
@@ -927,6 +989,7 @@ const prepareWslRuntimeImpl = Effect.fn("desktop.wsl.prepareRuntimeImpl")(functi
   }
   return toPrepareWslRuntimeResult(
     yield* runWslRuntimeInstall(distro, archive, t3Home, linuxArchivePath.value),
+    archive.expectedVersion,
   );
 });
 

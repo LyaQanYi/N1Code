@@ -6,6 +6,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@n1code/client-runtime/state/runtime";
+import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { isElectron } from "../../env";
 import { m } from "../../i18n/messages";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -22,9 +23,11 @@ import {
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateIdleTooltip,
   getDesktopUpdateInstallConfirmationMessage,
+  hasDesktopUpdateCapability,
   installDesktopUpdate,
   isDesktopUpdateButtonDisabled,
   resolveDesktopUpdateButtonAction,
+  shouldMountSidebarUpdateControl,
   shouldShowArm64IntelBuildWarning,
   shouldToastDesktopUpdateActionResult,
 } from "../desktopUpdate.logic";
@@ -197,12 +200,32 @@ export async function installLocalUpdate(
   }
 }
 
-export function SidebarUpdatePill() {
-  return <SidebarUpdateControl />;
+function hasDesktopBridgeRuntime(): boolean {
+  return typeof window !== "undefined" && window.desktopBridge !== undefined;
 }
 
-function SidebarUpdateControl() {
+export function SidebarUpdatePill() {
+  const hasDesktopBridge = hasDesktopBridgeRuntime();
+  if ((!isElectron || !hasDesktopBridge) && !hasCloudPublicConfig()) return null;
+  return <SidebarUpdatePillGate hasDesktopBridge={hasDesktopBridge} />;
+}
+
+function SidebarUpdatePillGate({ hasDesktopBridge }: { readonly hasDesktopBridge: boolean }) {
   const state = useDesktopUpdateState();
+  if (
+    !shouldMountSidebarUpdateControl({
+      isElectron,
+      state,
+      hasCloudConfig: hasCloudPublicConfig(),
+      hasDesktopBridge,
+    })
+  ) {
+    return null;
+  }
+  return <SidebarUpdateControl state={state} />;
+}
+
+function SidebarUpdateControl({ state }: { readonly state: DesktopUpdateState | null }) {
   const gt = useGT();
   const messages = useMessages();
   // The desktop updates this machine, whose policy the primary environment reports.
@@ -439,7 +462,7 @@ function SidebarUpdateControl() {
   );
 
   let control: ReactNode = null;
-  if (isElectron || runsEverything || isRunningEverything) {
+  if ((isElectron && hasDesktopUpdateCapability(state)) || runsEverything || isRunningEverything) {
     const statusIcon = (
       <DesktopUpdateStatusIcon
         key={showCheckIcon ? checkAnimationKey : iconStatus}

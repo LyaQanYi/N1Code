@@ -56,10 +56,15 @@ export type CommandAvailabilityChecker = (
 ) => Effect.Effect<boolean, never, FileSystem.FileSystem | Path.Path>;
 
 const WINDOWS_SHELL_META_CHARS = /([()\][%!^"`<>&|;, *?])/g;
+const WINDOWS_SHELL_LINE_BREAK_TEST = /[\r\n]/;
+const WINDOWS_SHELL_LINE_BREAKS = /\r\n|[\r\n]/g;
 
 // Escape dynamic arguments for both cmd.exe and the target's CommandLineToArgvW parsing.
 function escapeWindowsShellArg(arg: string): string {
-  let escaped = arg.replace(/(\\*)"/g, '$1$1\\"');
+  // cmd.exe terminates or splits commands on CR/LF regardless of quoting or caret escaping;
+  // collapse line breaks so the fallback path can never truncate or inject a second command.
+  let escaped = arg.replace(WINDOWS_SHELL_LINE_BREAKS, " ");
+  escaped = escaped.replace(/(\\*)"/g, '$1$1\\"');
   // Double up trailing backslashes so the closing quote is not escaped away.
   escaped = escaped.replace(/(\\*)$/, "$1$1");
   escaped = `"${escaped}"`;
@@ -1156,7 +1161,7 @@ export function gitForWindowsBash(
     .find(isFile);
 }
 
-// npm cmd-shim format for native executables.
+// npm cmd-shim formats for native executables and Node.js entrypoints.
 const NPM_EXECUTABLE_SHIM_PREFIX = [
   "@ECHO off",
   "GOTO start",
@@ -1169,6 +1174,97 @@ const NPM_EXECUTABLE_SHIM_PREFIX = [
 ];
 const NPM_EXECUTABLE_SHIM_RUN = /^"%dp0%\\([^"%]+\.exe)" +%\*$/;
 
+const NPM_NODE_SHIM_PREFIX = [
+  ...NPM_EXECUTABLE_SHIM_PREFIX,
+  'IF EXIST "%dp0%\\node.exe" (',
+  '  SET "_prog=%dp0%\\node.exe"',
+  ") ELSE (",
+  '  SET "_prog=node"',
+  "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+  ")",
+];
+const NPM_NODE_SHIM_RUN =
+  /^(?:endLocal & goto #_undefined_# 2>NUL \|\| title %COMSPEC% & )?"%_prog%"((?: +[^"%&|<>^;\s]+)*) +"%dp0%\\([^"%]+)" +%\*$/;
+const NPM_LEGACY_NODE_SHIM_IF_RUN =
+  /^  "%~dp0\\node\.exe"((?: +[^"%&|<>^;\s]+)*) +"%~dp0\\([^"%]+)" +%\*$/;
+const NPM_LEGACY_NODE_SHIM_ELSE_RUN = /^  node((?: +[^"%&|<>^;\s]+)*) +"%~dp0\\([^"%]+)" +%\*$/;
+
+function isWindowsBatchShimPath(filePath: string): boolean {
+  const extension = NodePath.win32.extname(filePath).toLowerCase();
+  return extension === ".cmd" || extension === ".bat";
+}
+
+function joinShimRelativePath(shimPath: string, relativeTarget: string): string {
+  // POSIX temp paths appear in non-Windows tests simulating win32; keep POSIX separators there.
+  if (shimPath.startsWith("/") && !shimPath.includes("\\")) {
+    return NodePath.posix.join(
+      NodePath.posix.dirname(shimPath),
+      relativeTarget.replaceAll("\\", "/"),
+    );
+  }
+  return NodePath.win32.join(NodePath.win32.dirname(shimPath), relativeTarget);
+}
+
+function parseNpmShimLines(
+  shimPath: string,
+  readFile: (filePath: string) => string | undefined,
+): ReadonlyArray<string> | undefined {
+  if (!isWindowsBatchShimPath(shimPath)) return undefined;
+  return readFile(shimPath)
+    ?.split(/\r?\n/)
+    .filter((line) => line.length > 0);
+}
+
+function splitShimNodeArgs(rawArgs: string): ReadonlyArray<string> {
+  const trimmed = rawArgs.trim();
+  return trimmed.length === 0 ? [] : trimmed.split(/ +/);
+}
+
+function extractNpmNodeShimTarget(
+  lines: ReadonlyArray<string>,
+): { readonly nodeArgs: ReadonlyArray<string>; readonly relativeTarget: string } | undefined {
+  if (
+    lines.length === NPM_NODE_SHIM_PREFIX.length + 1 &&
+    NPM_NODE_SHIM_PREFIX.every((expected, index) => lines[index] === expected)
+  ) {
+    const match = NPM_NODE_SHIM_RUN.exec(lines.at(-1)!);
+    if (match?.[2] !== undefined) {
+      return {
+        nodeArgs: splitShimNodeArgs(match[1] ?? ""),
+        relativeTarget: match[2],
+      };
+    }
+    return undefined;
+  }
+
+  // Legacy npm/pnpm cmd-shim format (`@IF EXIST "%~dp0\node.exe" ... ELSE ...`).
+  const body = lines[0] === "@SETLOCAL" ? lines.slice(1) : lines;
+  const hasInnerSetlocal = body[3] === "  @SETLOCAL";
+  const elseStart = hasInnerSetlocal ? 4 : 3;
+  if (
+    body.length === elseStart + 3 &&
+    body[0] === '@IF EXIST "%~dp0\\node.exe" (' &&
+    body[2] === ") ELSE (" &&
+    body[elseStart] === "  @SET PATHEXT=%PATHEXT:;.JS;=;%" &&
+    body[elseStart + 2] === ")"
+  ) {
+    const ifMatch = NPM_LEGACY_NODE_SHIM_IF_RUN.exec(body[1]!);
+    const elseMatch = NPM_LEGACY_NODE_SHIM_ELSE_RUN.exec(body[elseStart + 1]!);
+    if (
+      ifMatch?.[2] !== undefined &&
+      elseMatch?.[2] !== undefined &&
+      ifMatch[1] === elseMatch[1] &&
+      ifMatch[2] === elseMatch[2]
+    ) {
+      return {
+        nodeArgs: splitShimNodeArgs(ifMatch[1] ?? ""),
+        relativeTarget: ifMatch[2],
+      };
+    }
+  }
+  return undefined;
+}
+
 function readFileSyncOrUndefined(filePath: string): string | undefined {
   try {
     return NodeFS.readFileSync(filePath, "utf8");
@@ -1177,26 +1273,58 @@ function readFileSyncOrUndefined(filePath: string): string | undefined {
   }
 }
 
+export type NpmShimTarget =
+  | { readonly kind: "executable"; readonly executable: string }
+  | {
+      readonly kind: "node";
+      readonly scriptPath: string;
+      readonly nodeArgs: ReadonlyArray<string>;
+      readonly siblingNodeExecutable: string | undefined;
+    };
+
 /** Resolve shims that only launch native executables so direct spawning keeps them in libuv's kill-on-close job. */
 export function npmShimExecutable(
   shimPath: string,
   readFile: (filePath: string) => string | undefined = readFileSyncOrUndefined,
   isFile: (filePath: string) => boolean = isFileSync,
 ): string | undefined {
-  const path = NodePath.win32;
-  if (path.extname(shimPath).toLowerCase() !== ".cmd") return undefined;
   // Match exactly because preserved SET whitespace can select a different file.
-  const lines = readFile(shimPath)
-    ?.split(/\r?\n/)
-    .filter((line) => line.length > 0);
+  const lines = parseNpmShimLines(shimPath, readFile);
   if (lines?.length !== NPM_EXECUTABLE_SHIM_PREFIX.length + 1) return undefined;
   if (NPM_EXECUTABLE_SHIM_PREFIX.some((expected, index) => lines[index] !== expected)) {
     return undefined;
   }
   const target = NPM_EXECUTABLE_SHIM_RUN.exec(lines.at(-1)!)?.[1];
   if (target === undefined) return undefined;
-  const executable = path.join(path.dirname(shimPath), target);
+  const executable = joinShimRelativePath(shimPath, target);
   return isFile(executable) ? executable : undefined;
+}
+
+/** Resolve standard npm .cmd/.bat shims to either a native executable or a direct Node.js script launch. */
+export function npmShimTarget(
+  shimPath: string,
+  readFile: (filePath: string) => string | undefined = readFileSyncOrUndefined,
+  isFile: (filePath: string) => boolean = isFileSync,
+): NpmShimTarget | undefined {
+  const executable = npmShimExecutable(shimPath, readFile, isFile);
+  if (executable !== undefined) {
+    return { kind: "executable", executable };
+  }
+  const lines = parseNpmShimLines(shimPath, readFile);
+  if (lines === undefined) return undefined;
+  const nodeTarget = extractNpmNodeShimTarget(lines);
+  if (nodeTarget === undefined) return undefined;
+  const scriptPath = joinShimRelativePath(shimPath, nodeTarget.relativeTarget);
+  const scriptExt = NodePath.win32.extname(scriptPath).toLowerCase();
+  if (scriptExt === ".exe" || scriptExt === ".cmd" || scriptExt === ".bat") return undefined;
+  if (!isFile(scriptPath)) return undefined;
+  const siblingNode = joinShimRelativePath(shimPath, "node.exe");
+  return {
+    kind: "node",
+    scriptPath,
+    nodeArgs: nodeTarget.nodeArgs,
+    siblingNodeExecutable: isFile(siblingNode) ? siblingNode : undefined,
+  };
 }
 
 export type XcodeGitLocator = (env: NodeJS.ProcessEnv) => string | undefined;
@@ -1374,15 +1502,50 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
     }
   }
   const resolvedCommand = resolvedExecutable ?? command;
-  const extension = NodePath.win32.extname(resolvedCommand).toLowerCase();
-  if (extension !== ".cmd" && extension !== ".bat") {
+  if (!isWindowsBatchShimPath(resolvedCommand)) {
     return { command: resolvedCommand, args: [...args], shell: false };
   }
-  const shimExecutable = options.bypassNpmShim ? npmShimExecutable(resolvedCommand) : undefined;
-  if (shimExecutable !== undefined) {
-    return { command: shimExecutable, args: [...args], shell: false };
+  const shouldBypassNpmShim =
+    options.bypassNpmShim ?? args.some((arg) => WINDOWS_SHELL_LINE_BREAK_TEST.test(arg));
+  const shimTarget = shouldBypassNpmShim ? npmShimTarget(resolvedCommand) : undefined;
+  if (shimTarget?.kind === "executable") {
+    return { command: shimTarget.executable, args: [...args], shell: false };
+  }
+  if (shimTarget?.kind === "node") {
+    let nodeCommand = shimTarget.siblingNodeExecutable;
+    let nodeUnusable = false;
+    if (nodeCommand === undefined) {
+      const resolvedNode = yield* Effect.promise(async () =>
+        resolveExecutable("node", platform, env),
+      );
+      if (resolvedNode === undefined) {
+        nodeCommand = "node";
+      } else if (!isWindowsBatchShimPath(resolvedNode)) {
+        nodeCommand = resolvedNode;
+      } else {
+        const unwrappedNode = npmShimExecutable(resolvedNode);
+        if (unwrappedNode !== undefined) {
+          nodeCommand = unwrappedNode;
+        } else {
+          nodeUnusable = true;
+        }
+      }
+    }
+    if (!nodeUnusable && nodeCommand !== undefined) {
+      return {
+        command: nodeCommand,
+        args: [...shimTarget.nodeArgs, shimTarget.scriptPath, ...args],
+        shell: false,
+      };
+    }
   }
 
+  if (args.some((arg) => WINDOWS_SHELL_LINE_BREAK_TEST.test(arg))) {
+    yield* Effect.logWarning(
+      "Collapsing line breaks in arguments: this command only runs through cmd.exe",
+      { command: resolvedCommand },
+    );
+  }
   // Build the escaped command line without separate args to avoid Node DEP0190 with shell:true.
   return {
     command: [resolvedCommand, ...args].map(escapeWindowsShellArg).join(" "),

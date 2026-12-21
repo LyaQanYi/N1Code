@@ -92,7 +92,10 @@ export const makeMinimaxTextGeneration = Effect.fn("makeMinimaxTextGeneration")(
       fullPrompt,
     ];
 
-    const spawnCommand = yield* resolveSpawnCommand(binaryPath, args, { env: environment }).pipe(
+    const spawnCommand = yield* resolveSpawnCommand(binaryPath, args, {
+      env: environment,
+      bypassNpmShim: true,
+    }).pipe(
       Effect.mapError(
         (cause) =>
           new TextGenerationError({

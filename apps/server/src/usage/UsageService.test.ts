@@ -3027,4 +3027,173 @@ describe("UsageService", () => {
         );
       }),
   );
+
+  it.effect(
+    "reports supportedProviders and unsupportedProviders accurately for built-in and fork-native providers",
+    () =>
+      Effect.gen(function* () {
+        const { home } = yield* setup;
+        const forkDrivers = ["zcode", "step", "qoder", "kimi", "minimax", "codebuddy"] as const;
+
+        // Default settings: codex + claudeAgent enabled in supportedProviders; fork providers listed in unsupportedProviders as disabled.
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const summary = yield* service.readSummary(WINDOW);
+
+          const supported = summary.supportedProviders ?? [];
+          const unsupported = summary.unsupportedProviders ?? [];
+          const supportedByDriver = new Map(supported.map((entry) => [entry.driver, entry]));
+          const unsupportedByDriver = new Map(unsupported.map((entry) => [entry.driver, entry]));
+
+          for (const driver of [
+            "codex",
+            "claudeAgent",
+            "cursor",
+            "opencode",
+            "antigravity",
+            "pi",
+            "muse",
+          ] as const) {
+            const kind = ProviderDriverKind.make(driver);
+            assert.isDefined(
+              supportedByDriver.get(kind),
+              `expected ${driver} in supportedProviders`,
+            );
+            assert.isUndefined(
+              unsupportedByDriver.get(kind),
+              `did not expect ${driver} in unsupportedProviders`,
+            );
+          }
+          assert.strictEqual(
+            supportedByDriver.get(ProviderDriverKind.make("codex"))?.enabled,
+            true,
+          );
+          assert.strictEqual(
+            supportedByDriver.get(ProviderDriverKind.make("claudeAgent"))?.enabled,
+            true,
+          );
+          assert.strictEqual(
+            supportedByDriver.get(ProviderDriverKind.make("codex"))?.usageProvider,
+            "codex",
+          );
+          assert.strictEqual(
+            supportedByDriver.get(ProviderDriverKind.make("claudeAgent"))?.usageProvider,
+            "claude",
+          );
+
+          for (const driver of [...forkDrivers, "fx", "kiro", "acpRegistry"] as const) {
+            const kind = ProviderDriverKind.make(driver);
+            const entry = unsupportedByDriver.get(kind);
+            assert.isDefined(entry, `expected ${driver} in unsupportedProviders`);
+            assert.strictEqual(entry?.enabled, false, `expected ${driver} disabled by default`);
+            assert.isUndefined(entry?.usageProvider);
+          }
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-coverage-default",
+              home,
+              settings: { providerInstances: {} },
+            }),
+          ),
+        );
+
+        // Enabled fork providers, named instances, disabled default codex, and enabled legacy grok.
+        const customSettings: Parameters<typeof ServerSettings.layerTest>[0] = {
+          providerInstances: {
+            [ProviderInstanceId.make("codex")]: {
+              driver: ProviderDriverKind.make("codex"),
+              enabled: false,
+            },
+            [ProviderInstanceId.make("zcode")]: {
+              driver: ProviderDriverKind.make("zcode"),
+              enabled: true,
+            },
+            [ProviderInstanceId.make("kimi-cn")]: {
+              driver: ProviderDriverKind.make("kimi"),
+              enabled: true,
+            },
+            [ProviderInstanceId.make("step")]: {
+              driver: ProviderDriverKind.make("step"),
+              enabled: true,
+            },
+            [ProviderInstanceId.make("qoder")]: {
+              driver: ProviderDriverKind.make("qoder"),
+              enabled: true,
+            },
+            [ProviderInstanceId.make("minimax")]: {
+              driver: ProviderDriverKind.make("minimax"),
+              enabled: true,
+            },
+            [ProviderInstanceId.make("codebuddy")]: {
+              driver: ProviderDriverKind.make("codebuddy"),
+              enabled: true,
+            },
+            [ProviderInstanceId.make("acp-disabled")]: {
+              driver: ProviderDriverKind.make("acpRegistry"),
+              enabled: false,
+            },
+            [ProviderInstanceId.make("grok")]: {
+              driver: ProviderDriverKind.make("grok"),
+              enabled: true,
+              usageAccess: "allowed",
+            },
+          },
+        };
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const summary = yield* service.readSummary(WINDOW);
+
+          const supportedByDriver = new Map(
+            (summary.supportedProviders ?? []).map((entry) => [entry.driver, entry]),
+          );
+          const unsupportedByDriver = new Map(
+            (summary.unsupportedProviders ?? []).map((entry) => [entry.driver, entry]),
+          );
+
+          assert.strictEqual(
+            supportedByDriver.get(ProviderDriverKind.make("codex"))?.enabled,
+            false,
+          );
+          assert.strictEqual(supportedByDriver.get(ProviderDriverKind.make("grok"))?.enabled, true);
+          assert.strictEqual(
+            supportedByDriver.get(ProviderDriverKind.make("grok"))?.usageProvider,
+            "grok",
+          );
+
+          for (const driver of forkDrivers) {
+            const entry = unsupportedByDriver.get(ProviderDriverKind.make(driver));
+            assert.isDefined(entry, `expected ${driver} in unsupportedProviders`);
+            assert.strictEqual(entry?.enabled, true, `expected ${driver} enabled`);
+          }
+          assert.strictEqual(
+            unsupportedByDriver.get(ProviderDriverKind.make("step"))?.displayName,
+            "Step Code",
+          );
+          assert.strictEqual(
+            unsupportedByDriver.get(ProviderDriverKind.make("codebuddy"))?.displayName,
+            "CodeBuddy",
+          );
+          assert.strictEqual(
+            unsupportedByDriver.get(ProviderDriverKind.make("fx"))?.enabled,
+            false,
+          );
+          assert.strictEqual(
+            unsupportedByDriver.get(ProviderDriverKind.make("acpRegistry"))?.enabled,
+            false,
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-coverage-enabled",
+              home,
+              settings: customSettings,
+            }),
+          ),
+        );
+      }),
+  );
 });

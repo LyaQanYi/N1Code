@@ -77,16 +77,33 @@ interface ManagedChild {
 const runtimePaths = (baseDir: string, version: string) => {
   const versionDir = NodePath.join(baseDir, "runtime", "versions", version);
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
-  const executableName = process.platform === "win32" ? "t3.exe" : "t3";
+  const windows = process.platform === "win32";
+  const executableName = windows ? "n1.exe" : "n1";
+  const legacyExecutableName = windows ? "t3.exe" : "t3";
   return {
     versionDir,
     entryPath: NodePath.join(versionDir, executableName),
+    legacyEntryPath: NodePath.join(versionDir, legacyExecutableName),
     sentinelPath: NodePath.join(versionDir, ".install-complete"),
   };
 };
 
-const runtimeSpawnArguments = (paths: ReturnType<typeof runtimePaths>) => ({
-  command: paths.entryPath,
+async function resolveRuntimeEntryPath(
+  baseDir: string,
+  version: string,
+): Promise<string | undefined> {
+  const paths = runtimePaths(baseDir, version);
+  const sentinel = await NodeFSP.readFile(paths.sentinelPath, "utf8").catch(() => undefined);
+  if (sentinel?.trim() !== version) return undefined;
+  for (const candidate of [paths.entryPath, paths.legacyEntryPath]) {
+    const stat = await NodeFSP.stat(candidate).catch(() => undefined);
+    if (stat?.isFile()) return candidate;
+  }
+  return undefined;
+}
+
+const runtimeSpawnArguments = (entryPath: string) => ({
+  command: entryPath,
   args: ["serve"],
 });
 
@@ -257,25 +274,29 @@ async function serviceUnitFromEnvironment(
 // Only the version segment changes, so quoted or escaped paths stay as rendered.
 // The launch agent's PATH names a versions directory without the executable; leave it.
 const SERVICE_UNIT_PROGRAMS = [
-  /^(ExecStart=.*?[\\/]runtime[\\/]versions[\\/])([^\\/\s"]+)([\\/]t3)(?=["\s])/m,
-  /(<string>[^<]*?[\\/]runtime[\\/]versions[\\/])([^\\/<]+)([\\/]t3<\/string>\s*<string>__service-launcher<\/string>)/,
-  /(<Arguments>--headless "[^"<]*?[\\/]runtime[\\/]versions[\\/])([^\\/"<]+)([\\/]t3\.exe" "__service-launcher")/,
+  /^(ExecStart=.*?[\\/]runtime[\\/]versions[\\/])([^\\/\s"]+)([\\/])(?:n1|t3)(?=["\s])/m,
+  /(<string>[^<]*?[\\/]runtime[\\/]versions[\\/])([^\\/<]+)([\\/])(?:n1|t3)(<\/string>\s*<string>__service-launcher<\/string>)/,
+  /(<Arguments>--headless "[^"<]*?[\\/]runtime[\\/]versions[\\/])([^\\/"<]+)([\\/])(?:n1|t3)\.exe(" "__service-launcher")/,
 ] as const;
 
 /**
  * The unit contents with their program pointed at `version`'s runtime. A unit
- * already at that version or a newer one is returned unchanged: `t3 update`
+ * already at that version or a newer one is returned unchanged: `n1 update`
  * may have repointed it to a later version while this commit was in flight.
  */
-function repointServiceUnit(contents: string, version: string): string {
-  for (const program of SERVICE_UNIT_PROGRAMS) {
+function repointServiceUnit(contents: string, version: string, executableName?: string): string {
+  for (let index = 0; index < SERVICE_UNIT_PROGRAMS.length; index += 1) {
+    const program = SERVICE_UNIT_PROGRAMS[index]!;
     const match = program.exec(contents);
     if (match === null) continue;
-    const [, prefix = "", current = "", suffix = ""] = match;
+    const [, prefix = "", current = "", sep = "/", suffix = ""] = match;
     if (isExactServiceVersion(current) && compareExactServiceVersions(current, version) >= 0) {
       return contents;
     }
-    return contents.replace(program, () => `${prefix}${version}${suffix}`);
+    const baseName = executableName ?? (index === 2 ? "n1.exe" : "n1");
+    const targetExe =
+      index === 2 && !baseName.toLowerCase().endsWith(".exe") ? `${baseName}.exe` : baseName;
+    return contents.replace(program, () => `${prefix}${version}${sep}${targetExe}${suffix}`);
   }
   return contents;
 }
@@ -812,16 +833,7 @@ async function recoverServiceState(
 }
 
 async function runtimeExists(baseDir: string, version: string): Promise<boolean> {
-  const paths = runtimePaths(baseDir, version);
-  try {
-    const [entry, sentinel] = await Promise.all([
-      NodeFSP.stat(paths.entryPath),
-      NodeFSP.readFile(paths.sentinelPath, "utf8"),
-    ]);
-    return entry.isFile() && sentinel.trim() === version;
-  } catch {
-    return false;
-  }
+  return (await resolveRuntimeEntryPath(baseDir, version)) !== undefined;
 }
 
 function terminalUpdate<S extends TerminalStatus>(input: {
@@ -1289,17 +1301,17 @@ export class Launcher {
       )
     )
       return;
-    if (!(await runtimeExists(this.#baseDir, version))) {
-      throw new Error(`Selected t3@${version} runtime is missing or incomplete.`);
+    const entryPath = await resolveRuntimeEntryPath(this.#baseDir, version);
+    if (entryPath === undefined) {
+      throw new Error(`Selected n1@${version} runtime is missing or incomplete.`);
     }
     if (this.#stopping) return;
-    const paths = runtimePaths(this.#baseDir, version);
     const context: ServiceLauncherContext = {
       protocol: SERVICE_LAUNCHER_PROTOCOL,
       childVersion: version,
       ...(update === undefined ? {} : { update }),
     };
-    const spawnArguments = runtimeSpawnArguments(paths);
+    const spawnArguments = runtimeSpawnArguments(entryPath);
     const appendStdout = this.#output === undefined && isRegularFile(1);
     const appendStderr = this.#output === undefined && isRegularFile(2);
     const child = NodeChildProcess.spawn(spawnArguments.command, spawnArguments.args, {
@@ -1500,7 +1512,10 @@ export class Launcher {
         ) {
           return;
         }
-        const repointed = repointServiceUnit(contents, version);
+        const resolvedEntry = await resolveRuntimeEntryPath(this.#baseDir, version);
+        const targetExecutableName =
+          resolvedEntry !== undefined ? NodePath.basename(resolvedEntry) : undefined;
+        const repointed = repointServiceUnit(contents, version, targetExecutableName);
         if (repointed !== contents) {
           await replaceFileDurably(
             unit.path,
@@ -1514,7 +1529,7 @@ export class Launcher {
       }
     } catch (error) {
       process.stderr.write(
-        `[service-launcher] Could not point ${unit.path} at t3@${version}: ${error instanceof Error ? error.message : String(error)}\n`,
+        `[service-launcher] Could not point ${unit.path} at n1@${version}: ${error instanceof Error ? error.message : String(error)}\n`,
       );
     }
   }

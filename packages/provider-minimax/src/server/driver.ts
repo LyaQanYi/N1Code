@@ -176,6 +176,7 @@ export const MinimaxDriver: ProviderDriver<MinimaxSettings, MinimaxDriverEnv> = 
             processEnvironment,
             probeCwd,
             host.compatibility,
+            { instanceId },
           ),
         ),
         Effect.map(stampSnapshot),

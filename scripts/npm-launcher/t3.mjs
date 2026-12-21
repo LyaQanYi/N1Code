@@ -100,7 +100,11 @@ async function install(dir, key) {
     .split(/\r?\n/)
     .map((l) => expected.exec(l.trim()))
     .find((m) => m && m[2] === archive);
-  if (!line) throw new Error(`${archive} is not listed in the release's SHA256SUMS`);
+  if (!line) {
+    throw new Error(
+      `n1 ${version} has no release archive for ${key} (${archive} is not listed in SHA256SUMS)`,
+    );
+  }
 
   // Stage beside the destination and rename atomically to avoid half-installed versions.
   fs.mkdirSync(path.dirname(dir), { recursive: true });

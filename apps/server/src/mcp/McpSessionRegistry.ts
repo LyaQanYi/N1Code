@@ -5,7 +5,6 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as SynchronizedRef from "effect/SynchronizedRef";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
@@ -51,27 +50,31 @@ interface AliveMark {
 interface CredentialRecord {
   readonly tokenHash: string;
   readonly scope: McpInvocationContext.McpThreadInvocationScope;
-  readonly lastAlive: AliveMark;
+  lastAlive: AliveMark;
   /** Set when a request finds the token idle; only `touch` clears it, whatever the clocks do. */
-  readonly expired: boolean;
-}
-
-interface RegistryState {
-  readonly records: ReadonlyMap<string, CredentialRecord>;
+  expired: boolean;
+  /** First mark at which this record became expired, used to bound retention by grace window. */
+  expiredAt: AliveMark | undefined;
 }
 
 export interface McpSessionRegistryOptions {
   readonly livenessWindowMs?: number;
+  /** How long an expired session remains revivable by a trusted `touch` before lazy eviction. */
+  readonly expiredGraceWindowMs?: number;
+  /** Minimum elapsed time before `resolve` writes back `lastAlive`. */
+  readonly aliveUpdateThrottleMs?: number;
   /** Drives both the wall and monotonic readings. */
   readonly now?: () => number;
 }
 
 /**
  * `/mcp` is outside environment auth, so idle tokens stop authenticating.
- * Keep expired records until explicit revocation: a trusted provider turn can
- * refresh the token its subprocess still holds; MCP requests cannot.
+ * Keep expired records for a bounded grace window so a trusted provider turn can
+ * refresh the token its subprocess still holds; evict lazily once the grace window elapses.
  */
 const DEFAULT_LIVENESS_WINDOW_MS = 24 * 60 * 60 * 1_000;
+const DEFAULT_EXPIRED_GRACE_WINDOW_MS = 7 * 24 * 60 * 60 * 1_000;
+const DEFAULT_ALIVE_UPDATE_THROTTLE_MS = 60_000;
 
 const bytesToHex = (bytes: Uint8Array): string =>
   Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -88,7 +91,7 @@ const getHttpMcpEndpointHost = (address: NetAddress.IpAddress): string =>
     ? "127.0.0.1"
     : NetAddress.formatUrlHostString(NetAddress.formatIp(address));
 
-const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
+const makeInspectableWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   options: McpSessionRegistryOptions = {},
 ) {
   const random = yield* SecureRandom.SecureRandom;
@@ -96,7 +99,10 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const environmentId = yield* environment.getEnvironmentId;
   const httpServer = yield* HttpServer.HttpServer;
-  const state = yield* SynchronizedRef.make<RegistryState>({ records: new Map() });
+  const records = new Map<string, CredentialRecord>();
+  const byThreadId = new Map<ThreadId, Set<string>>();
+  let lastSweep: AliveMark | undefined;
+  let lastAliveWrites = 0;
   const { now } = options;
   const currentAliveMark: Effect.Effect<AliveMark> = now
     ? Effect.sync(() => {
@@ -110,9 +116,56 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         ),
       });
   const livenessWindowMs = options.livenessWindowMs ?? DEFAULT_LIVENESS_WINDOW_MS;
+  const expiredGraceWindowMs = Math.max(
+    0,
+    options.expiredGraceWindowMs ?? DEFAULT_EXPIRED_GRACE_WINDOW_MS,
+  );
+  const aliveUpdateThrottleMs =
+    options.aliveUpdateThrottleMs !== undefined
+      ? Math.max(0, options.aliveUpdateThrottleMs)
+      : Math.min(DEFAULT_ALIVE_UPDATE_THROTTLE_MS, Math.floor(livenessWindowMs / 4));
+  const sweepIntervalMs = Math.max(
+    1,
+    Math.min(
+      DEFAULT_ALIVE_UPDATE_THROTTLE_MS,
+      expiredGraceWindowMs > 0 ? expiredGraceWindowMs : livenessWindowMs,
+    ),
+  );
   const endpoint = NetAddress.isInetAddress(httpServer.address)
     ? `http://${getHttpMcpEndpointHost(httpServer.address.address)}:${httpServer.address.port}/mcp`
     : "http://127.0.0.1/mcp";
+
+  const deleteRecord = (record: CredentialRecord): void => {
+    records.delete(record.tokenHash);
+    const threadHashes = byThreadId.get(record.scope.thread.threadId);
+    if (threadHashes) {
+      threadHashes.delete(record.tokenHash);
+      if (threadHashes.size === 0) {
+        byThreadId.delete(record.scope.thread.threadId);
+      }
+    }
+  };
+
+  const isPastGraceWindow = (record: CredentialRecord, alive: AliveMark): boolean =>
+    record.expired
+      ? idleMs(record.expiredAt ?? record.lastAlive, alive) > expiredGraceWindowMs
+      : idleMs(record.lastAlive, alive) > livenessWindowMs + expiredGraceWindowMs;
+
+  const maybeEvictExpired = (alive: AliveMark): void => {
+    if (records.size === 0) {
+      lastSweep = alive;
+      return;
+    }
+    if (lastSweep !== undefined && idleMs(lastSweep, alive) < sweepIntervalMs) {
+      return;
+    }
+    lastSweep = alive;
+    for (const record of records.values()) {
+      if (isPastGraceWindow(record, alive)) {
+        deleteRecord(record);
+      }
+    }
+  };
 
   const hashToken = (token: string) =>
     digest
@@ -145,10 +198,21 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         ]),
         issuedAt: issuedAlive.wallMs,
       };
-      yield* SynchronizedRef.update(state, ({ records }) => {
-        const next = new Map(records);
-        next.set(tokenHash, { tokenHash, scope, lastAlive: issuedAlive, expired: false });
-        return { records: next };
+      yield* Effect.sync(() => {
+        maybeEvictExpired(issuedAlive);
+        records.set(tokenHash, {
+          tokenHash,
+          scope,
+          lastAlive: issuedAlive,
+          expired: false,
+          expiredAt: undefined,
+        });
+        let threadHashes = byThreadId.get(scope.thread.threadId);
+        if (!threadHashes) {
+          threadHashes = new Set();
+          byThreadId.set(scope.thread.threadId, threadHashes);
+        }
+        threadHashes.add(tokenHash);
       });
       return {
         config: {
@@ -171,55 +235,103 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     if (rawToken.length === 0) return undefined;
     const tokenHash = yield* hashToken(rawToken);
     const alive = yield* currentAliveMark;
-    return yield* SynchronizedRef.modify(state, ({ records }) => {
+    return yield* Effect.sync(() => {
+      maybeEvictExpired(alive);
       const record = records.get(tokenHash);
-      if (!record || record.expired) return [undefined, { records }] as const;
-      if (idleMs(record.lastAlive, alive) > livenessWindowMs) {
-        const next = new Map(records);
-        next.set(tokenHash, { ...record, expired: true });
-        return [undefined, { records: next }] as const;
+      if (!record) return undefined;
+      if (record.expired) {
+        if (isPastGraceWindow(record, alive)) {
+          deleteRecord(record);
+        }
+        return undefined;
       }
-      const next = new Map(records);
-      next.set(tokenHash, { ...record, lastAlive: alive });
-      return [record.scope, { records: next }] as const;
+      const elapsed = idleMs(record.lastAlive, alive);
+      if (elapsed > livenessWindowMs) {
+        if (elapsed > livenessWindowMs + expiredGraceWindowMs) {
+          deleteRecord(record);
+        } else {
+          record.expired = true;
+          record.expiredAt = alive;
+        }
+        return undefined;
+      }
+      if (elapsed > aliveUpdateThrottleMs) {
+        record.lastAlive = alive;
+        lastAliveWrites += 1;
+      }
+      return record.scope;
     });
   });
 
   const touch: McpSessionRegistryShape["touch"] = Effect.fn("McpSessionRegistry.touch")(
     function* (threadId) {
       const alive = yield* currentAliveMark;
-      yield* SynchronizedRef.update(state, ({ records }) => {
-        const next = new Map(records);
-        for (const [tokenHash, record] of records) {
-          if (record.scope.thread.threadId === threadId) {
-            next.set(tokenHash, { ...record, lastAlive: alive, expired: false });
+      yield* Effect.sync(() => {
+        maybeEvictExpired(alive);
+        const threadHashes = byThreadId.get(threadId);
+        if (!threadHashes) return;
+        for (const tokenHash of Array.from(threadHashes)) {
+          const record = records.get(tokenHash);
+          if (!record) {
+            threadHashes.delete(tokenHash);
+            continue;
           }
+          if (isPastGraceWindow(record, alive)) {
+            deleteRecord(record);
+            continue;
+          }
+          record.lastAlive = alive;
+          record.expired = false;
+          record.expiredAt = undefined;
         }
-        return { records: next };
+        if (threadHashes.size === 0) {
+          byThreadId.delete(threadId);
+        }
       });
     },
   );
 
-  const revokeWhere = (predicate: (record: CredentialRecord) => boolean) =>
-    SynchronizedRef.update(state, ({ records }) => ({
-      records: new Map(Array.from(records).filter(([, record]) => !predicate(record))),
-    }));
-
-  return McpSessionRegistry.of({
+  const registry = McpSessionRegistry.of({
     issue,
     resolve,
     touch,
     revokeProviderSession: Effect.fn("McpSessionRegistry.revokeProviderSession")(
       function* (providerSessionId) {
-        yield* revokeWhere((record) => record.scope.thread.providerSessionId === providerSessionId);
+        yield* Effect.sync(() => {
+          for (const record of records.values()) {
+            if (record.scope.thread.providerSessionId === providerSessionId) {
+              deleteRecord(record);
+            }
+          }
+        });
       },
     ),
     revokeThread: Effect.fn("McpSessionRegistry.revokeThread")(function* (threadId) {
-      yield* revokeWhere((record) => record.scope.thread.threadId === threadId);
+      yield* Effect.sync(() => {
+        const threadHashes = byThreadId.get(threadId);
+        if (!threadHashes) return;
+        for (const tokenHash of threadHashes) {
+          records.delete(tokenHash);
+        }
+        byThreadId.delete(threadId);
+      });
     }),
-    revokeAll: SynchronizedRef.set(state, { records: new Map() }),
+    revokeAll: Effect.sync(() => {
+      records.clear();
+      byThreadId.clear();
+    }),
   });
+
+  return {
+    registry,
+    recordCount: Effect.sync(() => records.size),
+    threadIndexCount: Effect.sync(() => byThreadId.size),
+    lastAliveWriteCount: Effect.sync(() => lastAliveWrites),
+  };
 });
+
+const makeWithOptions = (options: McpSessionRegistryOptions = {}) =>
+  makeInspectableWithOptions(options).pipe(Effect.map((result) => result.registry));
 
 let activeMcpSessionRegistry: McpSessionRegistryShape | undefined;
 
@@ -246,4 +358,5 @@ export const touchActiveMcpThread = (threadId: ThreadId): Effect.Effect<void> =>
 
 export const __testing = {
   make: makeWithOptions,
+  makeInspectable: makeInspectableWithOptions,
 };

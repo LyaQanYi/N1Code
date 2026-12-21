@@ -2,8 +2,43 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   buildRuntimeInstructions,
+  formatAppContextNotes,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
 } from "./runtimeInstructions.ts";
+
+describe("formatAppContextNotes", () => {
+  it("deduplicates unchanged entries by key/updatedAt/text and emits updates", () => {
+    const seen = new Map<string, string>();
+    assert.equal(formatAppContextNotes(undefined, seen), "");
+    assert.equal(
+      formatAppContextNotes(
+        [
+          { key: "pr", text: "  PR #12 open  ", updatedAt: "2026-01-01T00:00:00Z" },
+          { key: "blank", text: "   " },
+        ],
+        seen,
+      ),
+      "PR #12 open",
+    );
+    assert.equal(
+      formatAppContextNotes(
+        [{ key: "pr", text: "  PR #12 open  ", updatedAt: "2026-01-01T00:00:00Z" }],
+        seen,
+      ),
+      "",
+    );
+    assert.equal(
+      formatAppContextNotes(
+        [
+          { key: "pr", text: "PR #12 merged", updatedAt: "2026-01-02T00:00:00Z" },
+          { key: "issue", text: "Issue #6" },
+        ],
+        seen,
+      ),
+      "PR #12 merged\n\nIssue #6",
+    );
+  });
+});
 
 describe("buildRuntimeInstructions", () => {
   it("lists a multi-folder thread's folders and leaves single-folder text unchanged", () => {

@@ -63,3 +63,26 @@ it.effect.each([false, true])("gates relay sends and preserves typed failures (%
     ),
   );
 });
+
+it("tags the mobile tracing resource with serviceName n1code-mobile", async () => {
+  const relayTracing = await import("@n1code/shared/relayTracing");
+  const spy = vi.spyOn(relayTracing, "layer");
+  try {
+    Tracing.layerFromConfig(null, {
+      appVariant: "production",
+      serviceInstanceId: "test-instance",
+      serviceVersion: "1.2.3",
+    });
+    expect(spy).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({
+        serviceName: "n1code-mobile",
+        runtime: "react-native",
+        client: "mobile-production",
+      }),
+      expect.any(Object),
+    );
+  } finally {
+    spy.mockRestore();
+  }
+});

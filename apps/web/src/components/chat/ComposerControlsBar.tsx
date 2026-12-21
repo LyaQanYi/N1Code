@@ -13,6 +13,7 @@ import {
   type RuntimeModeOption,
 } from "./ComposerFooterControls";
 import {
+  type EffectiveOrchestrationState,
   type EnvironmentId,
   type ModelSelection,
   type OrchestrationMode,
@@ -65,6 +66,7 @@ export function ComposerControlsBar(props: {
   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   handleRuntimeModeChange: (mode: RuntimeMode) => void;
   orchestrationMode?: OrchestrationMode;
+  orchestrationState?: EffectiveOrchestrationState;
   onOrchestrationModeChange?: (mode: OrchestrationMode) => void;
   showOrchestrationModeToggle?: boolean;
   composerControlsCollapsed: boolean;
@@ -112,6 +114,7 @@ export function ComposerControlsBar(props: {
     compatibleRuntimeModeOptions,
     handleRuntimeModeChange,
     orchestrationMode = "orchestrate",
+    orchestrationState,
     onOrchestrationModeChange,
     showOrchestrationModeToggle = false,
     composerControlsCollapsed,
@@ -175,8 +178,10 @@ export function ComposerControlsBar(props: {
   });
   const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
   const ultracodeEnabled = isUltracodeEnabled(traitsInput);
+  const effectiveOrchestrationMode =
+    orchestrationState?.effectiveOrchestrationMode ?? orchestrationMode;
   const ultracodeDisabledReason =
-    showOrchestrationModeToggle && orchestrationMode === "orchestrate"
+    showOrchestrationModeToggle && effectiveOrchestrationMode === "orchestrate"
       ? gt`Switch to Solo first to enable Ultracode.`
       : undefined;
   const orchestrateBlockedByUltracode = orchestrationMode !== "orchestrate" && ultracodeEnabled;
@@ -289,6 +294,9 @@ export function ComposerControlsBar(props: {
       {showOrchestrationModeToggle && onOrchestrationModeChange ? (
         <OrchestrationModeToggle
           mode={orchestrationMode}
+          effectiveMode={effectiveOrchestrationMode}
+          degradedReason={orchestrationState?.orchestrationDegradedReason ?? null}
+          leadUnavailableReason={orchestrationState?.leadUnavailableReason ?? null}
           onModeChange={onOrchestrationModeChange}
           disabled={isSendBusy}
           forceCompact={composerControlsCollapsed}

@@ -78,6 +78,8 @@ export interface AcpPatchedProtocolOptions {
   readonly serverRequestMethods: ReadonlySet<string>;
   readonly logIncoming?: boolean;
   readonly logOutgoing?: boolean;
+  // Test override; production uses MAX_INCOMING_LINE_BYTES.
+  readonly maxIncomingLineBytes?: number;
   readonly logger?: (event: AcpProtocolLogEvent) => Effect.Effect<void, never>;
   readonly onIncomingRequest?: (
     requestId: string,
@@ -198,13 +200,16 @@ const decodeSessionUpdate = Schema.decodeUnknownEffect(
 const decodeElicitationComplete = Schema.decodeUnknownEffect(
   AcpSchema.CompleteElicitationNotification,
 );
+// Bound NDJSON lines before joining and parsing; the LF delimiter is excluded.
+const MAX_INCOMING_LINE_BYTES = 128 * 1024 * 1024;
 const parserFactory = RpcSerialization.ndJsonRpc();
 // ndJsonRpc skips lines that are not JSON. A malformed agent line has to end the
 // session, so frames are split here and each nonblank one goes through the strict codec.
-const makeStrictNdJsonRpcParser = () => {
+const makeStrictNdJsonRpcParser = (maxIncomingLineBytes: number = MAX_INCOMING_LINE_BYTES) => {
   const codec = RpcSerialization.jsonRpc().makeUnsafe();
   const decoder = new TextDecoder();
-  let buffer = "";
+  const remainder: Array<string> = [];
+  let remainderBytes = 0;
   const decodeLine = (line: string): ReadonlyArray<AcpDecodedWireMessage> =>
     codec.decode(line).map((message) => ({
       message: normalizeAcpJsonRpcError(
@@ -212,24 +217,55 @@ const makeStrictNdJsonRpcParser = () => {
       ),
       lineLength: line.length,
     }));
+  const failLineTooLong = (): never => {
+    remainder.length = 0;
+    remainderBytes = 0;
+    throw new AcpError.AcpTransportError({
+      operation: "read-input-stream",
+      detail: `Incoming ACP line exceeded ${maxIncomingLineBytes} bytes`,
+      cause: new Error(`Incoming ACP line exceeded ${maxIncomingLineBytes} bytes.`),
+    });
+  };
   return {
     // Every message in a batch line is charged the whole line.
     decode: (bytes: Uint8Array | string): ReadonlyArray<AcpDecodedWireMessage> => {
       const chunk = typeof bytes === "string" ? bytes : decoder.decode(bytes, { stream: true });
-      const lastNewline = chunk.lastIndexOf("\n");
-      // Splitting the whole buffer per chunk is quadratic for multi-megabyte lines.
-      if (lastNewline === -1) {
-        buffer += chunk;
-        return [];
+      const results: Array<AcpDecodedWireMessage> = [];
+      let start = 0;
+      while (start < chunk.length) {
+        const newline = chunk.indexOf("\n", start);
+        const fragment = chunk.slice(start, newline === -1 ? chunk.length : newline);
+        // TextDecoder({ stream: true }) holds split UTF-8 sequences, so fragment byte sums are exact.
+        const fragmentBytes = Buffer.byteLength(fragment, "utf8");
+        remainderBytes += fragmentBytes;
+        if (remainderBytes > maxIncomingLineBytes) {
+          failLineTooLong();
+        }
+        if (newline === -1) {
+          remainder.push(fragment);
+          break;
+        }
+        remainder.push(fragment);
+        const line = remainder.join("");
+        remainder.length = 0;
+        remainderBytes = 0;
+        if (line.trim() !== "") {
+          results.push(...decodeLine(line));
+        }
+        start = newline + 1;
       }
-      const lines = (buffer + chunk.slice(0, lastNewline)).split("\n");
-      buffer = chunk.slice(lastNewline + 1);
-      return lines.flatMap((line) => (line.trim() === "" ? [] : decodeLine(line)));
+      return results;
     },
     // A truncated final line is left to the exit status, which explains a crash better.
     end: (): ReadonlyArray<AcpDecodedWireMessage> => {
-      const line = buffer + decoder.decode();
-      buffer = "";
+      const trailing = decoder.decode();
+      remainderBytes += Buffer.byteLength(trailing, "utf8");
+      if (remainderBytes > maxIncomingLineBytes) {
+        failLineTooLong();
+      }
+      const line = remainder.join("") + trailing;
+      remainder.length = 0;
+      remainderBytes = 0;
       try {
         return line.trim() === "" ? [] : decodeLine(line);
       } catch {
@@ -336,7 +372,7 @@ function normalizeAcpJsonRpcError(
 export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(function* (
   options: AcpPatchedProtocolOptions,
 ): Effect.fn.Return<AcpPatchedProtocol, never, Scope.Scope> {
-  const parser = makeStrictNdJsonRpcParser();
+  const parser = makeStrictNdJsonRpcParser(options.maxIncomingLineBytes);
   const serverQueue = yield* Queue.unbounded<RpcMessage.FromClientEncoded>();
   const clientQueue = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
   const rawNotifications = yield* Queue.unbounded<AcpBufferedRawNotification, Cause.Done<void>>();
@@ -843,10 +879,12 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
           Effect.try({
             try: () => parser.decode(data),
             catch: (cause) =>
-              new AcpError.AcpProtocolParseError({
-                operation: "decode-wire-message",
-                cause,
-              }),
+              isAcpError(cause)
+                ? cause
+                : new AcpError.AcpProtocolParseError({
+                    operation: "decode-wire-message",
+                    cause,
+                  }),
           }),
         ),
         Effect.tap((decoded) =>
@@ -873,7 +911,20 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       ),
     ),
     Effect.andThen(
-      Effect.suspend(() => Effect.forEach(parser.end(), routeDecodedMessage, { discard: true })),
+      Effect.try({
+        try: () => parser.end(),
+        catch: (cause) =>
+          isAcpError(cause)
+            ? cause
+            : new AcpError.AcpProtocolParseError({
+                operation: "decode-wire-message",
+                cause,
+              }),
+      }).pipe(
+        Effect.flatMap((decoded) =>
+          Effect.forEach(decoded, routeDecodedMessage, { discard: true }),
+        ),
+      ),
     ),
     // Anything that ends the reader, including a defect in a callback it runs,
     // terminates the connection so pending requests fail instead of hanging.

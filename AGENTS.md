@@ -118,7 +118,7 @@ Only trigger a release when the user explicitly requests one. **Default to Pre-r
 
 Standard agent release flow (full details in [03_release.md](docs/operations/03_release.md)):
 
-1. Align versions with `node scripts/update-release-package-versions.ts <version>` (semver without leading `v`, e.g. `0.1.1`) and run pre-release checks (`node scripts/rebrand-n1.ts --check`, `vp run knip:check`, `vp run i18n:check`, `pnpm icons:check`, `vp test run apps/server/src/telemetry/ZeroTelemetry.test.ts`).
+1. Align versions with `node scripts/update-release-package-versions.ts <version>` (semver without leading `v`, e.g. `0.1.2-beta.1` for prerelease or `0.1.2` for stable) and run pre-release checks (`node scripts/rebrand-n1.ts --check`, `vp run knip:check`, `vp run i18n:check`, `pnpm icons:check`, `vp test run apps/server/src/telemetry/ZeroTelemetry.test.ts`).
 2. Commit and push `main` to `origin` (`LyaQanYi/N1Code`) once the user confirms.
 3. Trigger the GitHub Actions release workflow (defaulting to Pre-release unless `latest` is explicitly requested):
    ```bash
@@ -129,6 +129,7 @@ Standard agent release flow (full details in [03_release.md](docs/operations/03_
      -f draft=false \
      -f prerelease=true
    ```
+   - `prerelease` and the version suffix must agree (`n1-release.yml` rejects mismatches): `prerelease=true` requires a prerelease suffix (such as `-beta.1`, `-preview.1`, or `-nightly.*`), and `prerelease=false` requires a plain stable version without a suffix.
    - Pass `-f prerelease=false` **only** when the user explicitly asks for a `latest` / stable release (otherwise GitHub Release is marked Pre-release and npm publishes under dist-tag `next` instead of `latest`).
    - Set `-f publish_npm=true` only when the user wants `@n1-code/cli` published from CI (requires npm Trusted Publisher for `n1-release.yml` or an `NPM_TOKEN` repo secret); otherwise stage locally with `node scripts/stage-n1-cli-npm.ts`.
 4. Track the run (`gh run list --workflow n1-release.yml --repo LyaQanYi/N1Code --limit 1` / `gh run watch`) and report the GitHub Release URL and npm status once complete.

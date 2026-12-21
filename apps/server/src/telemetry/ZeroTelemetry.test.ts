@@ -43,7 +43,9 @@ async function collectSourceFiles(dir: string): Promise<Array<string>> {
       if (
         entry.name === "node_modules" ||
         entry.name === "dist" ||
-        entry.name === "dist-electron"
+        entry.name === "dist-electron" ||
+        entry.name === "fixtures" ||
+        entry.name === "__fixtures__"
       ) {
         continue;
       }
@@ -117,19 +119,33 @@ describe("Zero telemetry guardrails", () => {
   );
 
   it("contains zero forbidden telemetry endpoints, keys, or OTLP/updater constructors in runtime source", async () => {
+    const packagesDir = NodePath.join(REPO_ROOT, "packages");
+    const packageEntries = await NodeFSP.readdir(packagesDir, { withFileTypes: true });
+    const providerSourceRoots = packageEntries
+      .filter((entry) => entry.isDirectory() && entry.name.startsWith("provider-"))
+      .map((entry) => NodePath.join(packagesDir, entry.name, "src"))
+      .toSorted();
+    expect(providerSourceRoots.length).toBeGreaterThan(0);
+
     const roots = [
       NodePath.join(REPO_ROOT, "apps/server/src"),
+      NodePath.join(REPO_ROOT, "apps/server/scripts"),
       NodePath.join(REPO_ROOT, "apps/desktop/src"),
       NodePath.join(REPO_ROOT, "apps/web/src"),
       NodePath.join(REPO_ROOT, "apps/mobile/src"),
       NodePath.join(REPO_ROOT, "apps/mobile-nitro/src"),
       NodePath.join(REPO_ROOT, "apps/mobile-nitro/Modules"),
       NodePath.join(REPO_ROOT, "packages/shared/src"),
+      NodePath.join(REPO_ROOT, "packages/client-runtime/src"),
+      NodePath.join(REPO_ROOT, "packages/ssh/src"),
+      NodePath.join(REPO_ROOT, "packages/tailscale/src"),
+      ...providerSourceRoots,
     ];
     const extraFiles = [NodePath.join(REPO_ROOT, "apps/mobile/app.config.ts")];
     const violations: Array<string> = [];
     for (const root of roots) {
       const files = await collectSourceFiles(root);
+      expect(files.length, `expected scanned source files under ${root}`).toBeGreaterThan(0);
       for (const file of files) {
         const content = await NodeFSP.readFile(file, "utf8");
         for (const pattern of FORBIDDEN_PATTERNS) {

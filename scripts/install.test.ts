@@ -39,6 +39,15 @@ describe("bootstrap installer identity", () => {
     expect(ps1).toContain('$stem = "n1-$version-win32-$arch"');
     expect(launcher).toContain("`n1-${version}-${key}.");
     expect(sh).toContain("docs/user/install.md#build-from-source");
+    // P2-02: install.ps1 must check marker, leaf executable, and identity before cache hit,
+    // verify SHA256SUMS before downloading archive, and preserve targetDir via backup/restore.
+    expect(ps1).toContain("function Test-CachedRuntime");
+    expect(ps1).toContain("Test-Path -LiteralPath $existingBin -PathType Leaf");
+    expect(ps1).toContain('$observed -eq "n1 v$version"');
+    expect(ps1).toContain('$backup = "$staging.backup"');
+    expect(ps1.indexOf("SHA256SUMS")).toBeLessThan(
+      ps1.indexOf('Fetch "$baseUrl/v$version/$archive"'),
+    );
   });
 });
 
@@ -68,8 +77,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
       response.end(JSON.stringify(body ?? [], null, 2));
     });
     try {
-      // An existing completed install isolates release resolution from archive downloads.
+      // A complete, executable, identity-verified cached install isolates release resolution from archive downloads.
       await NodeFSP.mkdir(target, { recursive: true });
+      await NodeFSP.writeFile(NodePath.join(target, "n1"), `#!/bin/sh\necho 'n1 v${version}'\n`, {
+        mode: 0o755,
+      });
       await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), `${version}\n`);
       await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
       const address = server.address();
@@ -112,6 +124,44 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
   });
 });
 
+let cachedWindowsStubExe: Buffer | undefined;
+
+async function writeValidCachedBinary(
+  target: string,
+  script: "install.sh" | "install.ps1",
+  version: string,
+) {
+  if (script === "install.sh") {
+    await NodeFSP.writeFile(NodePath.join(target, "n1"), `#!/bin/sh\necho 'n1 v${version}'\n`, {
+      mode: 0o755,
+    });
+    return;
+  }
+  const dest = NodePath.join(target, "n1.exe");
+  if (cachedWindowsStubExe === undefined) {
+    const buildDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "n1-win-stub-"));
+    try {
+      const exePath = NodePath.join(buildDir, "n1.exe");
+      const compiled = NodeChildProcess.spawnSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-Command",
+          `Add-Type -TypeDefinition 'public class P { public static void Main() { System.Console.WriteLine("n1 v${version}"); } }' -OutputAssembly '${exePath.replaceAll("'", "''")}' -OutputType ConsoleApplication`,
+        ],
+        { encoding: "utf8" },
+      );
+      if (compiled.status !== 0) {
+        throw new Error(`Could not build Windows stub n1.exe: ${compiled.stderr}`);
+      }
+      cachedWindowsStubExe = await NodeFSP.readFile(exePath);
+    } finally {
+      await NodeFSP.rm(buildDir, { recursive: true, force: true });
+    }
+  }
+  await NodeFSP.writeFile(dest, cachedWindowsStubExe);
+}
+
 /** Runs an installer for a version that is already unpacked, so only the n1 command step runs. */
 async function installOver(input: {
   readonly script: "install.sh" | "install.ps1";
@@ -122,6 +172,7 @@ async function installOver(input: {
 }) {
   const target = NodePath.join(input.home, "runtime", "versions", "1.2.3");
   await NodeFSP.mkdir(target, { recursive: true });
+  await writeValidCachedBinary(target, input.script, "1.2.3");
   await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), "1.2.3\n");
   const installer = NodePath.resolve(import.meta.dirname, input.script);
   const [command, args] =
@@ -363,8 +414,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         expect(reusedBad.code).not.toBe(0);
         expect(reusedBad.output).toContain("failed N1 Code identity verification");
 
-        // Valid N1 archive (including build-cli-archive's internal `t3` binary printing `n1 v<ver>`).
-        await buildArchive("t3", `#!/bin/sh\necho 'n1 v${version}'\n`);
+        // Valid N1 archive (canonical `n1` binary printing `n1 v<ver>`).
+        await buildArchive("n1", `#!/bin/sh\necho 'n1 v${version}'\n`);
         const goodHome = NodePath.join(root, "good-user");
         const goodBin = NodePath.join(goodHome, "bin");
         await NodeFSP.mkdir(goodHome, { recursive: true });
@@ -383,6 +434,185 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
             encoding: "utf8",
           }).trim(),
         ).toBe(`n1 v${version}`);
+
+        // Legacy archive with internal `t3` binary printing `n1 v<ver>` still works.
+        await buildArchive("t3", `#!/bin/sh\necho 'n1 v${version}'\n`);
+        const legacyHome = NodePath.join(root, "legacy-user");
+        const legacyBin = NodePath.join(legacyHome, "bin");
+        await NodeFSP.mkdir(legacyHome, { recursive: true });
+        const legacyOk = await runInstaller(legacyHome, legacyBin);
+        expect(legacyOk.code, legacyOk.output).toBe(0);
+        expect(
+          NodeChildProcess.execFileSync(NodePath.join(legacyBin, "n1"), ["--version"], {
+            encoding: "utf8",
+          }).trim(),
+        ).toBe(`n1 v${version}`);
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await NodeFSP.rm(root, { recursive: true, force: true });
+      }
+    });
+
+    it("repairs orphan .install-complete, non-executable, and broken caches, and preserves working installs on failed repair", async () => {
+      const platform = HostProcess.Platform.defaultValue();
+      const arch = HostProcess.Architecture.defaultValue();
+      if (`${platform}-${arch}` === "darwin-x64") return;
+
+      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "n1-install-repair-"));
+      const version = "1.2.3";
+      const stem = `n1-${version}-${platform}-${arch}`;
+      const archiveName = `${stem}.tar.gz`;
+      const requestedPaths: Array<string> = [];
+      let serveChecksum = "";
+      let serveArchive = Buffer.alloc(0);
+
+      const buildRoot = NodePath.join(root, "pkg");
+      await NodeFSP.mkdir(NodePath.join(buildRoot, stem), { recursive: true });
+      await NodeFSP.writeFile(
+        NodePath.join(buildRoot, stem, "n1"),
+        `#!/bin/sh\necho 'n1 v${version}'\n`,
+        { mode: 0o755 },
+      );
+      const archivePath = NodePath.join(buildRoot, archiveName);
+      NodeChildProcess.execFileSync("tar", ["-czf", archivePath, "-C", buildRoot, stem]);
+      const validArchive = await NodeFSP.readFile(archivePath);
+      const validDigest = NodeCrypto.createHash("sha256").update(validArchive).digest("hex");
+      serveArchive = validArchive;
+      serveChecksum = validDigest;
+
+      const server = NodeHttp.createServer((request, response) => {
+        requestedPaths.push(request.url ?? "");
+        if (request.url === `/v${version}/SHA256SUMS`) {
+          response.end(`${serveChecksum}  ${archiveName}\n`);
+        } else if (request.url === `/v${version}/${archiveName}`) {
+          response.end(serveArchive);
+        } else {
+          response.writeHead(404).end();
+        }
+      });
+
+      try {
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+        const baseUrl = `http://127.0.0.1:${address.port}`;
+
+        const runInstaller = (t3Home: string, binDir: string, extraEnv?: Record<string, string>) =>
+          new Promise<{ code: number | null; output: string }>((resolve, reject) => {
+            const child = NodeChildProcess.spawn(
+              "sh",
+              [NodePath.resolve(import.meta.dirname, "install.sh")],
+              {
+                env: {
+                  ...process.env,
+                  T3CODE_HOME: t3Home,
+                  T3CODE_VERSION: version,
+                  T3CODE_INSTALL_BIN_DIR: binDir,
+                  T3CODE_RELEASE_BASE_URL: baseUrl,
+                  ...extraEnv,
+                },
+                stdio: ["ignore", "pipe", "pipe"],
+              },
+            );
+            let output = "";
+            child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+            child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+            child.on("error", reject);
+            child.on("close", (code) => resolve({ code, output }));
+          });
+
+        // 1. Orphan .install-complete (no binary), non-executable binary, and failing binary all repair cleanly.
+        for (const fixture of ["orphan", "non-executable", "broken-binary"] as const) {
+          const home = NodePath.join(root, `home-${fixture}`);
+          const binDir = NodePath.join(root, `bin-${fixture}`);
+          const targetDir = NodePath.join(home, "runtime/versions", version);
+          await NodeFSP.mkdir(targetDir, { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(targetDir, ".install-complete"), `${version}\n`);
+          if (fixture === "non-executable") {
+            await NodeFSP.writeFile(
+              NodePath.join(targetDir, "n1"),
+              `#!/bin/sh\necho 'n1 v${version}'\n`,
+              { mode: 0o644 },
+            );
+          } else if (fixture === "broken-binary") {
+            await NodeFSP.writeFile(NodePath.join(targetDir, "n1"), "#!/bin/sh\nexit 1\n", {
+              mode: 0o755,
+            });
+          }
+
+          const beforeReqs = requestedPaths.length;
+          const repaired = await runInstaller(home, binDir);
+          expect(repaired.code, `${fixture}: ${repaired.output}`).toBe(0);
+          expect(repaired.output).toContain(`Installed N1 Code ${version}`);
+          expect(requestedPaths.slice(beforeReqs)).toContain(`/v${version}/${archiveName}`);
+          expect(
+            NodeChildProcess.execFileSync(NodePath.join(binDir, "n1"), ["--version"], {
+              encoding: "utf8",
+            }).trim(),
+          ).toBe(`n1 v${version}`);
+          expect(await NodeFSP.readdir(NodePath.join(home, "runtime/versions"))).toEqual([version]);
+        }
+
+        // 2. Failed/interrupted repair preserves an existing working install and leaves no staging artifacts.
+        const preserveHome = NodePath.join(root, "home-preserve");
+        const preserveBin = NodePath.join(root, "bin-preserve");
+        const workingDir = NodePath.join(preserveHome, "runtime/versions/1.2.2");
+        const brokenTargetDir = NodePath.join(preserveHome, "runtime/versions", version);
+        await NodeFSP.mkdir(workingDir, { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(workingDir, "n1"), "#!/bin/sh\necho 'n1 v1.2.2'\n", {
+          mode: 0o755,
+        });
+        await NodeFSP.writeFile(NodePath.join(workingDir, ".install-complete"), "1.2.2\n");
+        await NodeFSP.mkdir(preserveBin, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(preserveBin, "n1"),
+          launcherScript(NodePath.join(workingDir, "n1")),
+          { mode: 0o755 },
+        );
+        // Existing broken 1.2.3 cache with a sentinel file to confirm target_dir itself is not wiped before verification.
+        await NodeFSP.mkdir(brokenTargetDir, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(brokenTargetDir, ".install-complete"),
+          `${version}\n`,
+        );
+        await NodeFSP.writeFile(NodePath.join(brokenTargetDir, "keep-marker"), "preserved\n");
+
+        serveChecksum = "0".repeat(64);
+        const failed = await runInstaller(preserveHome, preserveBin);
+        expect(failed.code).not.toBe(0);
+        expect(failed.output).toContain("checksum mismatch");
+        // Working 1.2.2 launcher and runtime stay intact; no leftover .staging-* dirs.
+        expect(
+          NodeChildProcess.execFileSync(NodePath.join(preserveBin, "n1"), ["--version"], {
+            encoding: "utf8",
+          }).trim(),
+        ).toBe("n1 v1.2.2");
+        expect(await NodeFSP.readFile(NodePath.join(brokenTargetDir, "keep-marker"), "utf8")).toBe(
+          "preserved\n",
+        );
+        expect(
+          (await NodeFSP.readdir(NodePath.join(preserveHome, "runtime/versions"))).sort(),
+        ).toEqual(["1.2.2", version]);
+
+        // 3. Unsupported platform fails clearly BEFORE making any network download request.
+        const fakeBin = NodePath.join(root, "fake-uname-bin");
+        await NodeFSP.mkdir(fakeBin, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(fakeBin, "uname"),
+          `#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo x86_64 ;; esac\n`,
+          { mode: 0o755 },
+        );
+        const reqsBeforeUnsupported = requestedPaths.length;
+        const unsupported = await runInstaller(
+          NodePath.join(root, "home-unsupported"),
+          NodePath.join(root, "bin-unsupported"),
+          { PATH: `${fakeBin}:${process.env.PATH ?? "/usr/bin:/bin"}` },
+        );
+        expect(unsupported.code).not.toBe(0);
+        expect(unsupported.output).toContain("darwin-x64");
+        expect(unsupported.output).toContain("@n1-code/cli");
+        expect(requestedPaths.length).toBe(reqsBeforeUnsupported);
       } finally {
         server.closeAllConnections();
         await new Promise<void>((resolve) => server.close(() => resolve()));

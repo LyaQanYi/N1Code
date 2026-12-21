@@ -1,3 +1,4 @@
+import { matchesCliRuntimeVersionOutput } from "@n1code/shared/cliRelease";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -21,6 +22,9 @@ import {
 
 // A staged runtime's cold start can take over a minute on a loaded, swapping host.
 const PREFLIGHT_TIMEOUT = Duration.minutes(3);
+const RUNTIME_IDENTITY_TIMEOUT = Duration.seconds(30);
+const RUNTIME_IDENTITY_STEP = "verifying the pinned n1 runtime";
+export const STAGED_SERVICE_PREFLIGHT_STEP = "running the staged service preflight";
 const decodePreflightJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 export type ServicePreflightResult =
@@ -117,6 +121,36 @@ function decodeServicePreflightResult(
   return undefined;
 }
 
+/** Verifies a pinned runtime identifies itself as `n1 v<targetVersion>`. */
+export const verifyPinnedRuntimeIdentity = Effect.fn("cloud.service_preflight.verify_identity")(
+  function* (input: {
+    readonly runner: ProcessRunner.ProcessRunner["Service"];
+    readonly runtime: PinnedRuntimePaths;
+    readonly targetVersion: string;
+  }) {
+    const command = pinnedRuntimeCommand(input.runtime);
+    const result = yield* input.runner
+      .run({
+        command: command.command,
+        args: [...command.args, "--version"],
+        timeout: RUNTIME_IDENTITY_TIMEOUT,
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) => new PinnedRuntimeInstallError({ step: RUNTIME_IDENTITY_STEP, cause }),
+        ),
+      );
+    if (result.code !== 0 || !matchesCliRuntimeVersionOutput(result.stdout, input.targetVersion)) {
+      return yield* new PinnedRuntimeInstallError({
+        step: RUNTIME_IDENTITY_STEP,
+        ...(result.code !== 0 && result.code !== null ? { exitCode: Number(result.code) } : {}),
+        stdoutLength: result.stdout.length,
+        stderrLength: result.stderr.length,
+      });
+    }
+  },
+);
+
 /** Asks a staged runtime whether it can run on this database under this launcher protocol. */
 export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_staged")(
   function* (input: {
@@ -126,7 +160,12 @@ export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_
     readonly databasePath: string;
     readonly launcherProtocol: SupportedLauncherProtocol;
   }) {
-    const step = "running the staged service preflight";
+    yield* verifyPinnedRuntimeIdentity({
+      runner: input.runner,
+      runtime: input.runtime,
+      targetVersion: input.targetVersion,
+    });
+    const step = STAGED_SERVICE_PREFLIGHT_STEP;
     const command = pinnedRuntimeCommand(input.runtime);
     const result = yield* input.runner
       .run({
@@ -145,7 +184,7 @@ export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_
     if (result.code !== 0) {
       return yield* new PinnedRuntimeInstallError({
         step,
-        exitCode: Number(result.code),
+        ...(result.code !== null ? { exitCode: Number(result.code) } : {}),
         stdoutLength: result.stdout.length,
         stderrLength: result.stderr.length,
       });

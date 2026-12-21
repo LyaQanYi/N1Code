@@ -6,7 +6,7 @@ New to N1 Code? Start with the **[User Guide & Index](./user/README.md)** for ho
 
 ### Essentials
 
-- [Install N1 Code](./user/install.md) · [Welcome page](./user/welcome-page.md) · [FAQ](./user/faq.md)
+- [Install N1 Code](./user/install.md) · [Welcome page](./user/welcome-page.md) · [Parallel orchestration quickstart](./user/orchestration-quickstart.md) · [FAQ](./user/faq.md)
 - [Working with threads](./user/thread-sidebar.md) · [Messages and context](./user/composer.md) · [Permission modes](./user/permission-modes.md)
 - [Diffs and workspace files](./user/diffs.md) · [Source control](./user/source-control.md) · [Subagents and delegation](./user/subagents.md)
 - [Settings and project overrides](./user/project-settings.md) · [Project config (`n1.json` / `t3.json`)](./user/t3-json.md) · [Multi-repo projects](./user/multi-repo-projects.md)

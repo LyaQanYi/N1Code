@@ -36,9 +36,12 @@ const t3File = vi.hoisted(() => ({
 vi.mock(import("~/components/files/projectFilesQueryState"), async (importOriginal) => {
   const actual = await importOriginal();
   const { useSyncExternalStore } = await import("react");
+  const { parseT3ProjectFile } = await import("@n1code/shared/t3ProjectFile");
+  const { DEFAULT_SERVER_SETTINGS } = await import("@n1code/contracts");
+  const { resolveProjectSettings } = await import("@n1code/shared/projectSettings");
   return {
     ...actual,
-    useProjectFileQuery: ((_environmentId: unknown, _cwd: string, relativePath: string | null) => {
+    useProjectConfigQuery: ((_environmentId: unknown, cwd: string) => {
       const contents = useSyncExternalStore(
         (listener) => {
           t3File.listeners.add(listener);
@@ -50,17 +53,70 @@ vi.mock(import("~/components/files/projectFilesQueryState"), async (importOrigin
         t3File.cached = t3File.disk;
         for (const listener of t3File.listeners) listener();
       };
+      const file = contents !== "" ? parseT3ProjectFile(contents) : null;
+      const resolved = resolveProjectSettings(
+        DEFAULT_SERVER_SETTINGS,
+        null,
+        null,
+        file,
+        file !== null ? "n1.json" : null,
+      );
+      const effectiveSettings = {
+        defaultThreadEnvMode: resolved.settings.defaultThreadEnvMode,
+        worktreeSubmodules: resolved.settings.worktreeSubmodules,
+        newWorktreesStartFromOrigin: resolved.settings.newWorktreesStartFromOrigin,
+        defaultRuntimeMode: resolved.settings.defaultRuntimeMode,
+        defaultModelSelection: resolved.settings.defaultModelSelection,
+      };
+      const sources = {
+        defaultThreadEnvMode: resolved.sources.defaultThreadEnvMode,
+        worktreeSubmodules: resolved.sources.worktreeSubmodules,
+        newWorktreesStartFromOrigin: resolved.sources.newWorktreesStartFromOrigin,
+        defaultRuntimeMode: resolved.sources.defaultRuntimeMode,
+        defaultModelSelection: resolved.sources.defaultModelSelection,
+      };
       const data =
-        relativePath === "t3.json" && contents !== ""
-          ? { relativePath, contents, byteLength: contents.length, truncated: false }
-          : null;
+        contents === ""
+          ? {
+              status: "missing" as const,
+              fileName: null,
+              filePath: null,
+              file: null,
+              scripts: [],
+              effectiveSettings,
+              sources,
+              error: null,
+            }
+          : file === null
+            ? {
+                status: "invalid" as const,
+                fileName: "n1.json" as const,
+                filePath: `${cwd}/n1.json`,
+                file: null,
+                scripts: [],
+                effectiveSettings,
+                sources,
+                error: {
+                  operation: "decode" as const,
+                  fileName: "n1.json" as const,
+                  filePath: `${cwd}/n1.json`,
+                  message: `Failed to decode project config at ${cwd}/n1.json.`,
+                },
+              }
+            : {
+                status: "valid" as const,
+                fileName: "n1.json" as const,
+                filePath: `${cwd}/n1.json`,
+                file,
+                scripts: file.scripts ?? [],
+                effectiveSettings,
+                sources,
+                error: null,
+              };
       return {
         data,
         error: null,
         isPending: false,
-        readError: null,
-        isNotFile: false,
-        isFile: data !== null,
         refresh,
       };
     }) as never,

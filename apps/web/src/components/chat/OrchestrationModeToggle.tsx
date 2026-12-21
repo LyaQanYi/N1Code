@@ -1,12 +1,16 @@
-import type { OrchestrationMode } from "@n1code/contracts";
-import { useGT } from "gt-react";
-import { NetworkIcon, UserIcon } from "lucide-react";
+import type { OrchestrationDegradedReason, OrchestrationMode } from "@n1code/contracts";
+import { useGT, useMessages } from "gt-react";
+import { NetworkIcon, TriangleAlertIcon, UserIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  orchestrationDegradedPreferenceNote,
+  orchestrationDegradedReasonText,
+} from "./orchestrationCapability";
 
 /**
  * Hysteresis thresholds against the composer footer width so the toggle collapses cleanly
@@ -37,6 +41,9 @@ interface ThumbRect {
 
 export interface OrchestrationModeToggleProps {
   readonly mode: OrchestrationMode;
+  readonly effectiveMode?: OrchestrationMode;
+  readonly degradedReason?: OrchestrationDegradedReason | null;
+  readonly leadUnavailableReason?: OrchestrationDegradedReason | null;
   readonly onModeChange: (mode: OrchestrationMode) => void;
   readonly disabled?: boolean;
   readonly forceCompact?: boolean;
@@ -46,6 +53,9 @@ export interface OrchestrationModeToggleProps {
 
 export function OrchestrationModeToggle({
   mode,
+  effectiveMode,
+  degradedReason = null,
+  leadUnavailableReason = null,
   onModeChange,
   disabled = false,
   forceCompact = false,
@@ -53,6 +63,10 @@ export function OrchestrationModeToggle({
   orchestrateDisabledReason,
 }: OrchestrationModeToggleProps) {
   const gt = useGT();
+  const messages = useMessages();
+  const resolvedEffectiveMode = effectiveMode ?? mode;
+  const isDegraded =
+    mode === "orchestrate" && resolvedEffectiveMode === "solo" && degradedReason !== null;
   const trackRef = useRef<HTMLDivElement | null>(null);
   const soloButtonRef = useRef<HTMLButtonElement | null>(null);
   const orchestrateButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -154,6 +168,7 @@ export function OrchestrationModeToggle({
 
   const soloLabel = gt`Solo`;
   const orchestrateLabel = gt`Orchestrate`;
+  const orchestrateDegradedAriaLabel = gt`Orchestrate (running in Solo mode)`;
 
   const thumbStyle: CSSProperties | undefined = thumb
     ? {
@@ -199,7 +214,7 @@ export function OrchestrationModeToggle({
   const orchestrateButtonProps = {
     ref: orchestrateButtonRef,
     type: "button" as const,
-    "aria-label": orchestrateLabel,
+    "aria-label": isDegraded ? orchestrateDegradedAriaLabel : orchestrateLabel,
     "aria-pressed": mode === "orchestrate",
     disabled,
     "aria-disabled": orchestrateBlockedByUltracode || undefined,
@@ -211,16 +226,24 @@ export function OrchestrationModeToggle({
       "n1-orchestration-segment relative z-10 inline-flex h-full items-center justify-center rounded-sm font-medium",
       iconOnly ? "px-1.5" : "px-2",
       mode === "orchestrate"
-        ? "cursor-pointer text-primary active:scale-95"
+        ? isDegraded
+          ? "cursor-pointer text-warning active:scale-95"
+          : "cursor-pointer text-primary active:scale-95"
         : orchestrateBlockedByUltracode
           ? "cursor-not-allowed text-muted-foreground opacity-45"
-          : "cursor-pointer text-muted-foreground hover:text-foreground active:scale-95",
+          : leadUnavailableReason !== null
+            ? "cursor-pointer text-muted-foreground/75 hover:text-foreground active:scale-95"
+            : "cursor-pointer text-muted-foreground hover:text-foreground active:scale-95",
     ),
   };
 
   const orchestrateContent = (
     <>
-      <NetworkIcon className="size-3.5 shrink-0" />
+      {isDegraded ? (
+        <TriangleAlertIcon className="size-3.5 shrink-0 text-warning" />
+      ) : (
+        <NetworkIcon className="size-3.5 shrink-0" />
+      )}
       <span
         data-n1-orchestration-label="orchestrate"
         aria-hidden={iconOnly || undefined}
@@ -234,9 +257,13 @@ export function OrchestrationModeToggle({
   const orchestrateTooltipLabel =
     orchestrateBlockedByUltracode && orchestrateDisabledReason
       ? orchestrateDisabledReason
-      : iconOnly
-        ? orchestrateLabel
-        : null;
+      : isDegraded && degradedReason !== null
+        ? orchestrationDegradedPreferenceNote(degradedReason, messages)
+        : leadUnavailableReason !== null
+          ? orchestrationDegradedReasonText(leadUnavailableReason, messages)
+          : iconOnly
+            ? orchestrateLabel
+            : null;
 
   return (
     <div
@@ -244,8 +271,13 @@ export function OrchestrationModeToggle({
       role="group"
       aria-label={gt`Orchestration mode`}
       data-n1-orchestration-mode={mode}
+      data-n1-orchestration-effective-mode={resolvedEffectiveMode}
+      data-n1-orchestration-degraded-reason={degradedReason ?? ""}
       data-n1-orchestration-compact={iconOnly ? "true" : "false"}
-      className="relative inline-flex h-7 shrink-0 items-center rounded-md border border-border/60 bg-input/40 p-0.5 text-xs select-none"
+      className={cn(
+        "relative inline-flex h-7 shrink-0 items-center rounded-md border bg-input/40 p-0.5 text-xs select-none",
+        isDegraded ? "border-warning/40" : "border-border/60",
+      )}
     >
       {thumbStyle ? (
         <span
@@ -256,7 +288,9 @@ export function OrchestrationModeToggle({
           className={cn(
             "n1-orchestration-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-sm shadow-xs ring-1 will-change-[transform,width]",
             mode === "orchestrate"
-              ? "bg-primary/14 ring-primary/25"
+              ? isDegraded
+                ? "bg-warning/15 ring-warning/35"
+                : "bg-primary/14 ring-primary/25"
               : "bg-background ring-border/45",
           )}
         />

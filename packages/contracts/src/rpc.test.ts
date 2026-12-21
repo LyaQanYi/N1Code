@@ -79,4 +79,62 @@ describe("WebSocket RPC contracts", () => {
     expect(Exit.isSuccess(decode({ ...request, path: null }))).toBe(true);
     expect(Exit.isFailure(decode({ ...request, path: "/repo/.git/hooks" }))).toBe(true);
   });
+
+  it("registers projects.resolveConfig with n1.json/t3.json source fidelity and explicit error shape", () => {
+    const resolveConfig = WsRpcGroup.requests.get(WS_METHODS.projectsResolveConfig);
+    if (resolveConfig === undefined) throw new Error("projects.resolveConfig is not registered");
+    const decodeSuccess = Schema.decodeUnknownExit(resolveConfig.successSchema);
+    const valid = decodeSuccess({
+      status: "valid",
+      fileName: "n1.json",
+      filePath: "/repo/n1.json",
+      file: { defaultThreadEnvMode: "worktree" },
+      scripts: [],
+      effectiveSettings: {
+        defaultThreadEnvMode: "worktree",
+        worktreeSubmodules: "recursive",
+        newWorktreesStartFromOrigin: false,
+        defaultRuntimeMode: "full-access",
+        defaultModelSelection: null,
+      },
+      sources: {
+        defaultThreadEnvMode: "n1.json",
+        worktreeSubmodules: "environment",
+        newWorktreesStartFromOrigin: "environment",
+        defaultRuntimeMode: "environment",
+        defaultModelSelection: "environment",
+      },
+      error: null,
+    });
+    expect(Exit.isSuccess(valid)).toBe(true);
+
+    const invalid = decodeSuccess({
+      status: "invalid",
+      fileName: "n1.json",
+      filePath: "/repo/n1.json",
+      file: null,
+      scripts: [],
+      effectiveSettings: {
+        defaultThreadEnvMode: "local",
+        worktreeSubmodules: "recursive",
+        newWorktreesStartFromOrigin: false,
+        defaultRuntimeMode: "full-access",
+        defaultModelSelection: null,
+      },
+      sources: {
+        defaultThreadEnvMode: "environment",
+        worktreeSubmodules: "environment",
+        newWorktreesStartFromOrigin: "environment",
+        defaultRuntimeMode: "environment",
+        defaultModelSelection: "environment",
+      },
+      error: {
+        operation: "decode",
+        fileName: "n1.json",
+        filePath: "/repo/n1.json",
+        message: "Failed to decode project config at /repo/n1.json: Unexpected token",
+      },
+    });
+    expect(Exit.isSuccess(invalid)).toBe(true);
+  });
 });

@@ -56,7 +56,7 @@ export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths
     if (installed.version > metadata.version)
       throw new Error("A newer extension is installed. Update N1 Code instead of replacing it.");
   }
-  const staged = await NodeFSP.mkdtemp(NodePath.join(parent, ".t3-capture-install-"));
+  const staged = await NodeFSP.mkdtemp(NodePath.join(parent, ".n1-capture-install-"));
   let backup: string | undefined;
   try {
     for (const name of GNOME_CAPTURE_FILES) {
@@ -65,7 +65,7 @@ export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths
     }
     await NodeFSP.chmod(staged, 0o755);
     if (existing) {
-      const backupParent = NodePath.join(dataHome, "t3code", "extension-backups");
+      const backupParent = NodePath.join(dataHome, "n1code", "extension-backups");
       await NodeFSP.mkdir(backupParent, { recursive: true });
       backup = NodePath.join(
         await NodeFSP.mkdtemp(NodePath.join(backupParent, "capture-")),
@@ -177,17 +177,17 @@ export class GnomeCaptureSetup {
           message:
             "Install the bundled extension to capture the active window without a picker. No download or administrator password is needed.",
         };
-      if (installed && (!info.state || (info.version && installed.version > info.version.value)))
-        return {
-          status: "restart-required",
-          message:
-            "Installed. Save your work, sign out of GNOME and sign back in, then return here to enable the extension. Restarting N1 Code alone is not enough.",
-        };
       if ((installed?.version ?? info.version?.value ?? 0) < bundled.version)
         return {
           status: "update-required",
           message:
             "A newer extension is bundled with this app. Install it, then sign out and back in to load the update.",
+        };
+      if (installed && (!info.state || (info.version && installed.version > info.version.value)))
+        return {
+          status: "restart-required",
+          message:
+            "Installed. Save your work, sign out of GNOME and sign back in, then return here to enable the extension. Restarting N1 Code alone is not enough.",
         };
       if (!properties.UserExtensionsEnabled.value)
         return {

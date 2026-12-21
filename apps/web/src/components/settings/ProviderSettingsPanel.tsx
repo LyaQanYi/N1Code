@@ -105,6 +105,10 @@ import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
 import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetupSection";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
+import {
+  KimiAuthIsolationSection,
+  QoderAuthIsolationSection,
+} from "./ProviderAuthIsolationSection";
 import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSection";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { getProviderReinstallCommand } from "./providerStatus";
@@ -1429,6 +1433,36 @@ function ProviderInstanceRow({
                   enabled: true,
                   setupMode,
                 },
+              })
+            }
+          />
+        ) : mode === "editor" && driver === "qoder" ? (
+          <QoderAuthIsolationSection
+            environmentId={environmentId}
+            environmentLabel={environmentLabel}
+            instanceId={instanceId}
+            instance={instance}
+            liveProvider={liveProvider}
+            readOnly={readOnly}
+            onUpdateConfig={(nextConfig) =>
+              void actions.updateInstance(instanceId, instance, {
+                ...instance,
+                config: nextConfig,
+              })
+            }
+          />
+        ) : mode === "editor" && driver === "kimi" ? (
+          <KimiAuthIsolationSection
+            environmentId={environmentId}
+            environmentLabel={environmentLabel}
+            instanceId={instanceId}
+            instance={instance}
+            liveProvider={liveProvider}
+            readOnly={readOnly}
+            onUpdateConfig={(nextConfig) =>
+              void actions.updateInstance(instanceId, instance, {
+                ...instance,
+                config: nextConfig,
               })
             }
           />

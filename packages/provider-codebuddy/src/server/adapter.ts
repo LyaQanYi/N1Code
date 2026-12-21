@@ -6,7 +6,9 @@ import {
 import type * as AcpSessionRuntime from "@n1code/provider-acp/server/AcpSessionRuntime";
 import {
   AcpProviderCapabilitiesV2,
+  acpRequestPromptFailure,
   makeAcpAdapterV2,
+  makeAcpConfigModelSelectionApplier,
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
 } from "@n1code/provider-acp/server/adapter";
@@ -16,17 +18,14 @@ import {
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
 } from "@n1code/provider-core/server/adapterDriver";
-import { makeProviderFailure } from "@n1code/provider-core/server/failure";
 import type * as IdAllocator from "@n1code/provider-core/server/IdAllocator";
 import { mergeProviderInstanceEnvironment } from "@n1code/provider-core/server/instanceEnvironment";
 import type * as McpProviderSessions from "@n1code/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@n1code/provider-core/server/ProviderEventLoggers";
 import type * as ProviderHost from "@n1code/provider-core/server/ProviderHost";
 import * as HostProcess from "@n1code/shared/HostProcess";
-import { getModelSelectionStringOptionValue } from "@n1code/shared/model";
 import { resolveSelfInvocation, type SelfInvocation } from "@n1code/shared/nodeRuntime";
-import type * as EffectAcpSchema from "effect-acp/compat";
-import * as EffectAcpErrors from "effect-acp/errors";
+import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -48,7 +47,6 @@ import {
 
 export const CODEBUDDY_PROVIDER = ProviderDriverKind.make("codebuddy");
 const DEFAULT_CODEBUDDY_SETTINGS = Schema.decodeSync(CodebuddySettings)({});
-const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
 const CodebuddyProviderCapabilitiesV2 = {
   ...AcpProviderCapabilitiesV2,
@@ -66,71 +64,12 @@ const CodebuddyProviderCapabilitiesV2 = {
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
-function selectValues(
-  option: Extract<EffectAcpSchema.SessionConfigOption, { readonly type: "select" }>,
-): ReadonlyArray<string> {
-  return option.options.flatMap((entry) =>
-    "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
-  );
-}
-
-const applyCodebuddyModelSelection: NonNullable<AcpAdapterV2Flavor["applyModelSelection"]> =
-  Effect.fn("CodebuddyAdapterV2.applyModelSelection")(function* ({ runtime, modelSelection }) {
-    const configOptions = yield* runtime.getConfigOptions;
-    const modelOption = configOptions.find(
-      (option) => option.id === CODEBUDDY_MODEL_CONFIG_ID || option.category === "model",
-    );
-    const requestedModel = modelSelection.model.trim();
-    let appliedModel = modelOption?.type === "select" ? modelOption.currentValue : undefined;
-    if (
-      requestedModel.length > 0 &&
-      requestedModel !== CODEBUDDY_DEFAULT_MODEL &&
-      appliedModel !== requestedModel
-    ) {
-      yield* runtime.setConfigOption(modelOption?.id ?? CODEBUDDY_MODEL_CONFIG_ID, requestedModel, {
-        allowUnlistedValue: true,
-      });
-      appliedModel = requestedModel;
-    }
-
-    const requestedEffort = getModelSelectionStringOptionValue(
-      modelSelection,
-      "reasoningEffort",
-    )?.trim();
-    if (!requestedEffort) return appliedModel;
-
-    const latestConfigOptions = yield* runtime.getConfigOptions;
-    const effortOption = latestConfigOptions.find(
-      (option) =>
-        option.id === CODEBUDDY_THOUGHT_LEVEL_CONFIG_ID || option.category === "thought_level",
-    );
-    if (
-      effortOption?.type !== "select" ||
-      effortOption.currentValue === requestedEffort ||
-      !selectValues(effortOption).includes(requestedEffort)
-    ) {
-      return appliedModel;
-    }
-
-    yield* runtime.setConfigOption(effortOption.id, requestedEffort).pipe(
-      Effect.catchTags({
-        AcpRequestError: (error) =>
-          Effect.logWarning("CodeBuddy rejected reasoning effort change", {
-            value: requestedEffort,
-            code: error.code,
-          }),
-      }),
-    );
-    return appliedModel;
-  });
-
-function codebuddyPromptFailure(cause: unknown) {
-  return makeProviderFailure({
-    cause,
-    ...(isAcpRequestError(cause) ? { message: cause.errorMessage, code: String(cause.code) } : {}),
-    class: "provider_error",
-  });
-}
+const applyCodebuddyModelSelection = makeAcpConfigModelSelectionApplier({
+  providerLabel: "CodeBuddy",
+  modelConfigId: CODEBUDDY_MODEL_CONFIG_ID,
+  effortConfigId: CODEBUDDY_THOUGHT_LEVEL_CONFIG_ID,
+  defaultModel: CODEBUDDY_DEFAULT_MODEL,
+});
 
 export interface CodebuddyAdapterV2Options {
   readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
@@ -175,7 +114,7 @@ function makeCodebuddyAcpAdapterFlavor(
     runtimeHarness: "CodeBuddy",
     capabilities: CodebuddyProviderCapabilitiesV2,
     makeRuntime,
-    promptFailure: codebuddyPromptFailure,
+    promptFailure: acpRequestPromptFailure,
     applyModelSelection: applyCodebuddyModelSelection,
     ownedModelOptionIds: ["reasoningEffort"],
     sessionConfigForPolicy: (policy) => [

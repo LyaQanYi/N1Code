@@ -1,16 +1,16 @@
-import { type EnvironmentId, T3_PROJECT_FILE_NAME, type T3ProjectFile } from "@n1code/contracts";
-import { parseT3ProjectFile } from "@n1code/shared/t3ProjectFile";
+import { type EnvironmentId, type ProjectId } from "@n1code/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useMessages } from "gt-react";
 import { createContext, type ReactNode, useContext } from "react";
 
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
-import { getProjectFileQueryAtom, optimisticFileAtom } from "../files/projectFilesQueryState";
+import { getProjectConfigQueryAtom } from "../files/projectFilesQueryState";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import {
   applyPendingScopedWrites,
   pendingScopedWritesAtom,
+  type ResolvedScopedProjectFile,
   resolveScopedSettingsTargets,
   selectScopedSettingsEnvironments,
 } from "./scopedSettings";
@@ -21,25 +21,22 @@ type ProjectFileMember = readonly [
   environmentId: EnvironmentId,
   workspaceRoot: string,
   physicalProjectKey: string,
+  projectId: ProjectId,
 ];
 
 const memberProjectFilesAtom = Atom.family((membersKey: string) => {
   const members = JSON.parse(membersKey) as ReadonlyArray<ProjectFileMember>;
   return Atom.make((get) => {
-    const files = new Map<string, T3ProjectFile | null>();
-    for (const [environmentId, workspaceRoot, physicalProjectKey] of members) {
-      const result = get(
-        getProjectFileQueryAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME),
-      );
+    const files = new Map<string, ResolvedScopedProjectFile | null>();
+    for (const [environmentId, workspaceRoot, physicalProjectKey, projectId] of members) {
+      const result = get(getProjectConfigQueryAtom(environmentId, workspaceRoot, projectId));
       if (result.waiting) continue;
-      const data =
-        get(optimisticFileAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME))?.data ??
-        AsyncResult.getOrElse(result, () => null);
+      const data = AsyncResult.getOrElse(result, () => null);
       files.set(
         physicalProjectKey,
-        data === null || data.exists === false || data.truncated
-          ? null
-          : parseT3ProjectFile(data.contents),
+        data !== null && data.status === "valid" && data.file !== null
+          ? { file: data.file, fileName: data.fileName }
+          : null,
       );
     }
     return files;
@@ -55,6 +52,7 @@ function useMemberProjectFiles(scope: ReturnType<typeof resolveSettingsScope>) {
           member.environmentId,
           member.workspaceRoot,
           member.physicalProjectKey,
+          member.id,
         ]),
       ),
     ),

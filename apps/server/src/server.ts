@@ -1022,6 +1022,207 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(ServerHttp.layerHttpCompression),
 );
 
+export const makeCloudDesiredLinkReconcileLayer = (options: {
+  readonly cloudLinkParked: Deferred.Deferred<void>;
+  readonly cloudPublicConfigEnabled?: boolean;
+}) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const cloudEnabled = options.cloudPublicConfigEnabled ?? hasCloudPublicConfig;
+      if (!cloudEnabled) {
+        yield* Deferred.succeed(options.cloudLinkParked, undefined).pipe(Effect.orDie);
+        return;
+      }
+      const cloudLink = yield* CloudLink.CloudLink;
+      // CloudLink unlinks on startup when the policy turns Connect off; nothing to restore.
+      if (!ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy)) {
+        yield* Deferred.succeed(options.cloudLinkParked, undefined).pipe(Effect.orDie);
+        return;
+      }
+      const releaseManagedTunnel = cloudLink.releaseManagedTunnelOnShutdown().pipe(
+        Effect.timeout("10 seconds"),
+        Effect.tap((released) =>
+          released ? Effect.logInfo("Released the managed tunnel on shutdown") : Effect.void,
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logWarning(
+            "Failed to release the managed tunnel on shutdown; the next link reuses it",
+            { errors: Cause.prettyErrors(cause).map((error) => error.message) },
+          ),
+        ),
+        Effect.asVoid,
+      );
+      // Trials own cleanup immediately after the old server exits, retaining tunnels for commit/rollback unless explicitly stopped.
+      // Other runtimes wait for activation so failed standbys cannot tear down active tunnels.
+      const cleanupBeforeActivation = yield* pendingServiceUpdateExists;
+      if (cleanupBeforeActivation) {
+        yield* Effect.addFinalizer(() => releaseManagedTunnel);
+      }
+      yield* ServerActivation.forkParked(
+        Effect.gen(function* () {
+          if (!cleanupBeforeActivation) {
+            yield* Effect.addFinalizer(() => releaseManagedTunnel);
+          }
+          const server = yield* HttpServer.HttpServer;
+          const address = server.address;
+          if (typeof address === "string" || !("port" in address)) return;
+          const localOrigin = `http://${loopbackUrlHostForAddress(address)}:${address.port}`;
+          const endpointRuntime = yield* CloudManagedEndpointRuntime.CloudManagedEndpointRuntime;
+          const runManagedTunnelRecovery = yield* makeManagedTunnelRecovery({
+            recover: (config: RelayManagedEndpointRuntimeConfig) =>
+              cloudLink.recoverManagedTunnel(localOrigin, config, {
+                retryRuntimeFailures: true,
+              }),
+            isRetryable: (error) =>
+              CloudLink.shouldRetryCloudLink(error) &&
+              error._tag !== "CloudLinkEndpointUnavailableError",
+          });
+          const recoverManagedTunnel = (config: RelayManagedEndpointRuntimeConfig) =>
+            runManagedTunnelRecovery(config).pipe(
+              Effect.tap((recovered) =>
+                recovered ? Effect.logInfo("T3 Connect managed tunnel recovered") : Effect.void,
+              ),
+              Effect.catchCause((cause) =>
+                Cause.hasInterrupts(cause)
+                  ? Effect.interrupt
+                  : Effect.logWarning("Failed to recover the T3 Connect managed tunnel", {
+                      cause,
+                    }),
+              ),
+            );
+          yield* endpointRuntime.recoveryRequests.pipe(
+            Stream.runForEach(recoverManagedTunnel),
+            Effect.forkScoped,
+          );
+          yield* watchManagedTunnelOrigin({
+            localOrigin,
+            readIngressOrigin: endpointRuntime.inspectConnector.pipe(
+              Effect.map((connector) => connector?.origin ?? null),
+            ),
+            // Like startup, a publish-only link never routes the tunnel to this host.
+            register: CloudCliState.readCliDesiredLinkMode.pipe(
+              Effect.flatMap((mode) =>
+                mode === "publish_only"
+                  ? Effect.void
+                  : cloudLink
+                      .registerManagedTunnelRecovery(localOrigin)
+                      .pipe(
+                        Effect.flatMap((registration) =>
+                          registration.status === "recovery_required"
+                            ? endpointRuntime.requestRecovery(registration.config)
+                            : Effect.void,
+                        ),
+                      ),
+              ),
+            ),
+          }).pipe(Effect.forkScoped);
+          const wantsCliLink = yield* CloudCliState.readCliDesiredCloudLink.pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Failed to read the desired T3 Connect link", { cause }).pipe(
+                Effect.as(false),
+              ),
+            ),
+          );
+          // Recover reads so this fiber still registers and consumes recovery requests.
+          const desiredCliLinkMode = wantsCliLink
+            ? yield* CloudCliState.readCliDesiredLinkMode.pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Failed to read the desired T3 Connect link mode", {
+                    cause,
+                  }).pipe(Effect.as("managed" as const)),
+                ),
+              )
+            : null;
+          const startConfirmedManagedTunnel = cloudLink
+            .startManagedTunnelIfOriginConfirmed(localOrigin)
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Failed to start the confirmed T3 Connect tunnel", {
+                  cause,
+                }).pipe(Effect.as(false)),
+              ),
+            );
+          // Publish-only links must not expose the host through old managed configs.
+          const startedConfirmed =
+            desiredCliLinkMode === "publish_only" ? false : yield* startConfirmedManagedTunnel;
+          const registerManagedTunnel = retryManagedTunnelRegistration(
+            cloudLink.registerManagedTunnelRecovery(localOrigin, {
+              retryRuntimeFailures: true,
+            }),
+            (error) =>
+              CloudLink.shouldRetryCloudLink(error) &&
+              error._tag !== "CloudLinkEndpointUnavailableError",
+            // Keeps retrying past the window; a connector starts meanwhile only for its confirmed
+            // origin, never for an unconfirmed one.
+            startedConfirmed ? Effect.void : Effect.asVoid(startConfirmedManagedTunnel),
+          ).pipe(
+            Effect.tap((result) =>
+              result.status === "ready"
+                ? Effect.logInfo("T3 Connect managed tunnel recovery registered")
+                : Effect.void,
+            ),
+            Effect.catchCause((cause) =>
+              Cause.hasInterrupts(cause)
+                ? Effect.interrupt
+                : Effect.logWarning("Failed to register T3 Connect managed tunnel recovery", {
+                    cause,
+                  }).pipe(Effect.as({ status: "unavailable" as const })),
+            ),
+          );
+          // Jitter registrations so update waves do not hit the relay simultaneously.
+          if (!startedConfirmed && desiredCliLinkMode !== "publish_only") {
+            const jitter = yield* Random.nextIntBetween(
+              0,
+              Duration.toMillis(MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER),
+            );
+            yield* Effect.sleep(Duration.millis(jitter));
+          }
+          const registration =
+            desiredCliLinkMode === "publish_only"
+              ? { status: "not_linked" as const }
+              : yield* registerManagedTunnel;
+          if (registration.status === "unavailable" && !startedConfirmed) {
+            yield* startConfirmedManagedTunnel;
+          }
+          const startupAction = managedTunnelStartupAction({ wantsCliLink, registration });
+          if (startupAction.action === "request_recovery") {
+            yield* endpointRuntime.requestRecovery(startupAction.config);
+          }
+          if (startupAction.action === "reconcile_link") {
+            const reconciledMode = yield* cloudLink
+              .reconcileDesiredLinkIfStillDesired(localOrigin)
+              .pipe(
+                (reconcile) =>
+                  retryDesiredLinkReconcile(reconcile, CloudLink.shouldRetryCloudLink, (cause) =>
+                    Effect.logWarning(
+                      "T3 Connect relay is still unavailable; retrying the desired link in the background",
+                      { cause },
+                    ),
+                  ),
+                Effect.tap((mode) =>
+                  mode === null
+                    ? Effect.void
+                    : Effect.logInfo("T3 Connect desired link reconciled on startup"),
+                ),
+                Effect.catch((cause) =>
+                  Effect.logWarning("Failed to reconcile T3 Connect desired link on startup", {
+                    cause,
+                  }).pipe(Effect.as(null)),
+                ),
+              );
+            if (reconciledMode === "managed") {
+              const afterReconcile = yield* registerManagedTunnel;
+              if (afterReconcile.status === "recovery_required") {
+                yield* endpointRuntime.requestRecovery(afterReconcile.config);
+              }
+            }
+          }
+        }),
+      );
+      yield* Deferred.succeed(options.cloudLinkParked, undefined).pipe(Effect.orDie);
+    }),
+  );
+
 const layerMakeServer = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
@@ -1228,199 +1429,7 @@ const layerMakeServer = Layer.unwrap(
           ),
         ).pipe(Layer.provide(NetService.layer))
       : Layer.empty;
-    const layerCloudDesiredLinkReconcile = Layer.effectDiscard(
-      Effect.gen(function* () {
-        const cloudLink = yield* CloudLink.CloudLink;
-        // CloudLink unlinks on startup when the policy turns Connect off; nothing to restore.
-        if (!ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy)) {
-          yield* Deferred.succeed(cloudLinkParked, undefined).pipe(Effect.orDie);
-          return;
-        }
-        const releaseManagedTunnel = cloudLink.releaseManagedTunnelOnShutdown().pipe(
-          Effect.timeout("10 seconds"),
-          Effect.tap((released) =>
-            released ? Effect.logInfo("Released the managed tunnel on shutdown") : Effect.void,
-          ),
-          Effect.catchCause((cause) =>
-            Effect.logWarning(
-              "Failed to release the managed tunnel on shutdown; the next link reuses it",
-              { errors: Cause.prettyErrors(cause).map((error) => error.message) },
-            ),
-          ),
-          Effect.asVoid,
-        );
-        // Trials own cleanup immediately after the old server exits, retaining tunnels for commit/rollback unless explicitly stopped.
-        // Other runtimes wait for activation so failed standbys cannot tear down active tunnels.
-        const cleanupBeforeActivation = yield* pendingServiceUpdateExists;
-        if (cleanupBeforeActivation) {
-          yield* Effect.addFinalizer(() => releaseManagedTunnel);
-        }
-        yield* ServerActivation.forkParked(
-          Effect.gen(function* () {
-            if (!cleanupBeforeActivation) {
-              yield* Effect.addFinalizer(() => releaseManagedTunnel);
-            }
-            const server = yield* HttpServer.HttpServer;
-            const address = server.address;
-            if (typeof address === "string" || !("port" in address)) return;
-            const localOrigin = `http://${loopbackUrlHostForAddress(address)}:${address.port}`;
-            const endpointRuntime = yield* CloudManagedEndpointRuntime.CloudManagedEndpointRuntime;
-            const runManagedTunnelRecovery = yield* makeManagedTunnelRecovery({
-              recover: (config: RelayManagedEndpointRuntimeConfig) =>
-                cloudLink.recoverManagedTunnel(localOrigin, config, {
-                  retryRuntimeFailures: true,
-                }),
-              isRetryable: (error) =>
-                CloudLink.shouldRetryCloudLink(error) &&
-                error._tag !== "CloudLinkEndpointUnavailableError",
-            });
-            const recoverManagedTunnel = (config: RelayManagedEndpointRuntimeConfig) =>
-              runManagedTunnelRecovery(config).pipe(
-                Effect.tap((recovered) =>
-                  recovered ? Effect.logInfo("T3 Connect managed tunnel recovered") : Effect.void,
-                ),
-                Effect.catchCause((cause) =>
-                  Cause.hasInterrupts(cause)
-                    ? Effect.interrupt
-                    : Effect.logWarning("Failed to recover the T3 Connect managed tunnel", {
-                        cause,
-                      }),
-                ),
-              );
-            yield* endpointRuntime.recoveryRequests.pipe(
-              Stream.runForEach(recoverManagedTunnel),
-              Effect.forkScoped,
-            );
-            yield* watchManagedTunnelOrigin({
-              localOrigin,
-              readIngressOrigin: endpointRuntime.inspectConnector.pipe(
-                Effect.map((connector) => connector?.origin ?? null),
-              ),
-              // Like startup, a publish-only link never routes the tunnel to this host.
-              register: CloudCliState.readCliDesiredLinkMode.pipe(
-                Effect.flatMap((mode) =>
-                  mode === "publish_only"
-                    ? Effect.void
-                    : cloudLink
-                        .registerManagedTunnelRecovery(localOrigin)
-                        .pipe(
-                          Effect.flatMap((registration) =>
-                            registration.status === "recovery_required"
-                              ? endpointRuntime.requestRecovery(registration.config)
-                              : Effect.void,
-                          ),
-                        ),
-                ),
-              ),
-            }).pipe(Effect.forkScoped);
-            const wantsCliLink = hasCloudPublicConfig
-              ? yield* CloudCliState.readCliDesiredCloudLink.pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("Failed to read the desired T3 Connect link", { cause }).pipe(
-                      Effect.as(false),
-                    ),
-                  ),
-                )
-              : false;
-            // Recover reads so this fiber still registers and consumes recovery requests.
-            const desiredCliLinkMode = wantsCliLink
-              ? yield* CloudCliState.readCliDesiredLinkMode.pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("Failed to read the desired T3 Connect link mode", {
-                      cause,
-                    }).pipe(Effect.as("managed" as const)),
-                  ),
-                )
-              : null;
-            const startConfirmedManagedTunnel = cloudLink
-              .startManagedTunnelIfOriginConfirmed(localOrigin)
-              .pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("Failed to start the confirmed T3 Connect tunnel", {
-                    cause,
-                  }).pipe(Effect.as(false)),
-                ),
-              );
-            // Publish-only links must not expose the host through old managed configs.
-            const startedConfirmed =
-              desiredCliLinkMode === "publish_only" ? false : yield* startConfirmedManagedTunnel;
-            const registerManagedTunnel = retryManagedTunnelRegistration(
-              cloudLink.registerManagedTunnelRecovery(localOrigin, {
-                retryRuntimeFailures: true,
-              }),
-              (error) =>
-                CloudLink.shouldRetryCloudLink(error) &&
-                error._tag !== "CloudLinkEndpointUnavailableError",
-              // Keeps retrying past the window; a connector starts meanwhile only for its confirmed
-              // origin, never for an unconfirmed one.
-              startedConfirmed ? Effect.void : Effect.asVoid(startConfirmedManagedTunnel),
-            ).pipe(
-              Effect.tap((result) =>
-                result.status === "ready"
-                  ? Effect.logInfo("T3 Connect managed tunnel recovery registered")
-                  : Effect.void,
-              ),
-              Effect.catchCause((cause) =>
-                Cause.hasInterrupts(cause)
-                  ? Effect.interrupt
-                  : Effect.logWarning("Failed to register T3 Connect managed tunnel recovery", {
-                      cause,
-                    }).pipe(Effect.as({ status: "unavailable" as const })),
-              ),
-            );
-            // Jitter registrations so update waves do not hit the relay simultaneously.
-            if (!startedConfirmed && desiredCliLinkMode !== "publish_only") {
-              const jitter = yield* Random.nextIntBetween(
-                0,
-                Duration.toMillis(MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER),
-              );
-              yield* Effect.sleep(Duration.millis(jitter));
-            }
-            const registration =
-              desiredCliLinkMode === "publish_only"
-                ? { status: "not_linked" as const }
-                : yield* registerManagedTunnel;
-            if (registration.status === "unavailable" && !startedConfirmed) {
-              yield* startConfirmedManagedTunnel;
-            }
-            const startupAction = managedTunnelStartupAction({ wantsCliLink, registration });
-            if (startupAction.action === "request_recovery") {
-              yield* endpointRuntime.requestRecovery(startupAction.config);
-            }
-            if (startupAction.action === "reconcile_link") {
-              const reconciledMode = yield* cloudLink
-                .reconcileDesiredLinkIfStillDesired(localOrigin)
-                .pipe(
-                  (reconcile) =>
-                    retryDesiredLinkReconcile(reconcile, CloudLink.shouldRetryCloudLink, (cause) =>
-                      Effect.logWarning(
-                        "T3 Connect relay is still unavailable; retrying the desired link in the background",
-                        { cause },
-                      ),
-                    ),
-                  Effect.tap((mode) =>
-                    mode === null
-                      ? Effect.void
-                      : Effect.logInfo("T3 Connect desired link reconciled on startup"),
-                  ),
-                  Effect.catch((cause) =>
-                    Effect.logWarning("Failed to reconcile T3 Connect desired link on startup", {
-                      cause,
-                    }).pipe(Effect.as(null)),
-                  ),
-                );
-              if (reconciledMode === "managed") {
-                const afterReconcile = yield* registerManagedTunnel;
-                if (afterReconcile.status === "recovery_required") {
-                  yield* endpointRuntime.requestRecovery(afterReconcile.config);
-                }
-              }
-            }
-          }),
-        );
-        yield* Deferred.succeed(cloudLinkParked, undefined).pipe(Effect.orDie);
-      }),
-    );
+    const layerCloudDesiredLinkReconcile = makeCloudDesiredLinkReconcileLayer({ cloudLinkParked });
 
     const layerRuntimeServices = ServerRuntimeStartup.layerWithOptions({
       activate: Deferred.succeed(activation, undefined).pipe(Effect.asVoid),
@@ -1455,7 +1464,13 @@ const layerMakeServer = Layer.unwrap(
     );
 
     return layerServerApplication.pipe(
-      Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
+      Layer.provide(
+        CloudLink.layer.pipe(
+          Layer.provideMerge(
+            hasCloudPublicConfig ? ConnectReachability.layer : ConnectReachability.layerDisabled,
+          ),
+        ),
+      ),
       Layer.provideMerge(layerRuntimeServices),
       // One gateway for the sessions that route through it and the /mcp/up route that serves them.
       Layer.provideMerge(

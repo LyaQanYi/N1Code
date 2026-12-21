@@ -1,12 +1,11 @@
 import {
-  trimUnescapedCliArgEdges,
   type RuntimeMode,
   type ServerProviderSkill,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
 } from "@n1code/contracts";
+import { parseLaunchArgs, type LaunchArgsResolution } from "@n1code/provider-core/launchArgs";
 import { clampPercent, makeUsageLimits } from "@n1code/provider-core/server/usageLimits";
-import { tokenizeCliArgs } from "@n1code/shared/cliArgs";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -196,77 +195,17 @@ const KIMI_WEB_ARGUMENTS_WITHOUT_VALUES = new Set([
   "--debug-endpoints",
 ]);
 
-export type KimiLaunchArgsResolution =
-  | { readonly ok: true; readonly args: ReadonlyArray<string> }
-  | { readonly ok: false; readonly message: string };
-
-function reservedKimiWebArgument(arg: string): string | undefined {
-  for (const reserved of RESERVED_KIMI_WEB_ARGUMENTS) {
-    if (arg === reserved || (reserved.startsWith("--") && arg.startsWith(`${reserved}=`))) {
-      return reserved;
-    }
-  }
-  return undefined;
-}
+export type KimiLaunchArgsResolution = LaunchArgsResolution;
 
 export function resolveKimiLaunchArgs(launchArgs: string): KimiLaunchArgsResolution {
-  const args = tokenizeCliArgs(trimUnescapedCliArgEdges(launchArgs));
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    if (arg === undefined) continue;
-    const reserved = reservedKimiWebArgument(arg);
-    if (reserved !== undefined) {
-      return {
-        ok: false,
-        message: `Kimi launch argument '${reserved}' is controlled by N1 Code and cannot be overridden.`,
-      };
-    }
-    if (arg === "--") {
-      return {
-        ok: false,
-        message: "Kimi launch arguments cannot include positional arguments.",
-      };
-    }
-    const equalsIndex = arg.indexOf("=");
-    if (equalsIndex > 0 && arg.startsWith("--")) {
-      const flag = arg.slice(0, equalsIndex);
-      if (reservedKimiWebArgument(flag) !== undefined) {
-        return {
-          ok: false,
-          message: `Kimi launch argument '${flag}' is controlled by N1 Code and cannot be overridden.`,
-        };
-      }
-      continue;
-    }
-    if (KIMI_WEB_ARGUMENTS_WITH_VALUES.has(arg)) {
-      if (args[index + 1] === undefined) {
-        return { ok: false, message: `Kimi launch argument '${arg}' requires a value.` };
-      }
-      index += 1;
-      continue;
-    }
-    if (KIMI_WEB_ARGUMENTS_WITHOUT_VALUES.has(arg)) {
-      continue;
-    }
-    if (arg.startsWith("--")) {
-      // Optional value flag (e.g. `--host 127.0.0.1` or bare `--host`).
-      if (args[index + 1] !== undefined && !args[index + 1]!.startsWith("-")) {
-        index += 1;
-      }
-      continue;
-    }
-    if (arg.startsWith("-")) {
-      return {
-        ok: false,
-        message: `Kimi launch argument '${arg}' is not supported by N1 Code.`,
-      };
-    }
-    return {
-      ok: false,
-      message: `Kimi launch arguments cannot include positional argument '${arg}'.`,
-    };
-  }
-  return { ok: true, args };
+  return parseLaunchArgs(launchArgs, {
+    providerLabel: "Kimi",
+    reservedFlags: RESERVED_KIMI_WEB_ARGUMENTS,
+    mode: "strict",
+    flagsWithValues: KIMI_WEB_ARGUMENTS_WITH_VALUES,
+    flagsWithoutValues: KIMI_WEB_ARGUMENTS_WITHOUT_VALUES,
+    positionalLabel: { singular: "argument", plural: "arguments" },
+  });
 }
 
 // ── Ready line & URL helpers ──────────────────────────────────────────────────

@@ -120,7 +120,7 @@ fn script(connection: &Connection, directory: &Path, body: &str) -> Result<Strin
         .interface::<_, ScriptReply>(REPLY)?;
     reply.get_mut().0 = Some((owner, send));
     let path = directory.join("window.js");
-    let name = format!("t3-capture-{}", std::process::id());
+    let name = format!("n1-capture-{}", std::process::id());
     let destination = serde_json::to_string(
         connection
             .unique_name()
@@ -202,7 +202,7 @@ fn check(connection: &Connection) -> Result<()> {
     let reply: zbus::Result<HashMap<String, OwnedValue>> = proxy.call(
         "CaptureWindow",
         &(
-            "t3-permission-check-not-a-window",
+            "n1-permission-check-not-a-window",
             HashMap::<&str, Value<'_>>::new(),
             Fd::from(sink.as_fd()),
         ),
@@ -374,7 +374,7 @@ fn run() -> Result<()> {
                 ),
             )?;
             if serde_json::from_str::<serde_json::Value>(&value)?["activated"] != true {
-                return Err("KDE could not identify the T3 Code window to activate".into());
+                return Err("KDE could not identify the N1 Code window to activate".into());
             }
             println!("{{\"activated\":true}}");
         }

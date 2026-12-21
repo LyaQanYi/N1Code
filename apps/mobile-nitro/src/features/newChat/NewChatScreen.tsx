@@ -165,13 +165,6 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     });
   }, [offersNoRepositoryChoice]);
 
-  const effective: NewChatDraft = {
-    ...draft,
-    environmentId,
-    projectId: project?.id ?? null,
-    workspaceMode,
-    baseBranch,
-  };
   const threadRef = environmentId === null ? null : { environmentId, threadId: draft.threadId };
 
   const addProject = () => {
@@ -236,13 +229,15 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       return m(msg("Still reading the project's branches."));
     setSubmitting(true);
     const result = await startNewChat({
-      draft: effective,
+      draft: { ...draft, environmentId, projectId: project?.id ?? null, baseBranch },
       text,
       attachments,
       mentions,
       currentBranch,
-      isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
+      isGitRepo: isScratchDraft ? false : (branchList?.isRepo ?? null),
       tracksGitRepositories: context.tracksGitRepositories,
+      projectHasThreads: context.projectHasThreads,
+      resolvedConfig: context.resolvedConfig,
     });
     setSubmitting(false);
     if (result.failure !== null) return result.failure;
@@ -390,6 +385,19 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       // The composer stacks this 6pt above the bar; apps/mobile leaves 4.
       <View layout={{ paddingLeft: 7, paddingRight: 7, marginBottom: -2 }}>
         {editing ? contextControls : null}
+        {context.projectConfigError !== null ? (
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingRight: 8 }}>
+            <Text fontSize={14} color={theme.danger} numberOfLines={3} layout={{ flex: 1 }}>
+              {context.projectConfigError}
+            </Text>
+            <Button
+              label={m(msg("Retry"))}
+              compact
+              disabled={context.projectConfigPending}
+              onPress={context.refreshProjectConfig}
+            />
+          </View>
+        ) : null}
         {isScratchDraft ? null : workspaceControls}
       </View>
     );
@@ -533,6 +541,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           bottomInset={insets.bottom}
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}
+          sendBlocked={context.projectConfigError !== null}
           onFocusChange={setFocused}
           onSend={send}
         />

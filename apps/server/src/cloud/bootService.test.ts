@@ -2,6 +2,7 @@ import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@n1code/contracts";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { CLI_RELEASE_BASE_URL_ENV, CLI_RELEASES_PAGE_URL } from "@n1code/shared/cliRelease";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -12,10 +13,11 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { CliError } from "effect/cli";
-import { HttpClient } from "effect/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { serviceLauncherLockPath } from "../serviceLauncher.ts";
 import * as BootService from "./bootService.ts";
@@ -132,6 +134,9 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     launcher?: { readonly close: () => void };
     /** Task Scheduler's own copy of the task. */
     task?: { xml: string; enabled: boolean };
+    versionOutput?: string;
+    releaseBaseUrl?: string;
+    httpClient?: HttpClient.HttpClient;
   } = {
     failCommand: undefined,
     linger: "yes",
@@ -237,7 +242,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                 ],
               })
             : input.args[0] === "--version"
-              ? `n1 v${/versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1] ?? "1.2.3"}\n`
+              ? (control.versionOutput ??
+                `n1 v${/versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1] ?? "1.2.3"}\n`)
               : input.command === SCHTASKS && input.args.includes("/XML")
                 ? control.task?.enabled === false
                   ? disabledServiceTask(control.task.xml)
@@ -303,16 +309,20 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       Effect.provide(
         Layer.mergeAll(
           Layer.succeed(HostProcess.Platform, platform),
+          Layer.succeed(HostProcess.Architecture, "x64"),
           Layer.succeed(HostProcess.UserId, underSudo ? 0 : 501),
           Layer.succeed(HostProcess.ExecutablePath, hostExecPath),
           Layer.succeed(
             HttpClient.HttpClient,
-            HttpClient.make(() => Effect.die("no release download expected")),
+            control.httpClient ?? HttpClient.make(() => Effect.die("no release download expected")),
           ),
           ConfigProvider.layer(
             ConfigProvider.fromEnv({
               env: {
                 HOME: home,
+                ...(control.releaseBaseUrl === undefined
+                  ? {}
+                  : { [CLI_RELEASE_BASE_URL_ENV]: control.releaseBaseUrl }),
                 ...(serviceInstallBinDir === undefined || serviceInstallBinDir === null
                   ? {}
                   : { T3CODE_INSTALL_BIN_DIR: serviceInstallBinDir }),
@@ -357,7 +367,61 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
   };
 });
 
-it.layer(NodeServices.layer)("boot service install", (it) => {
+const testLayer = Layer.merge(NodeServices.layer, ManagedPolicy.layerTest());
+
+it.layer(testLayer)("boot service install", (it) => {
+  const mirror = "https://updates.example.com/n1";
+  const override = "https://override.example.com/n1";
+  const releases = `${CLI_RELEASES_PAGE_URL}/download`;
+  it.effect.each([
+    { source: "managed mirror", managed: true, cached: false, env: override, expected: mirror },
+    {
+      source: "mirror on cache hit",
+      managed: true,
+      cached: true,
+      env: undefined,
+      expected: mirror,
+    },
+    { source: "environment", managed: false, cached: false, env: override, expected: override },
+    {
+      source: "public releases",
+      managed: false,
+      cached: false,
+      env: undefined,
+      expected: releases,
+    },
+  ])(
+    "checks only the $source when installing a pinned release",
+    ({ managed, cached, env, expected }) =>
+      Effect.gen(function* () {
+        const { control, makeService, fs, runtime, statePath } = yield* makeHarness();
+        const requests: string[] = [];
+        if (env !== undefined) control.releaseBaseUrl = env;
+        control.httpClient = HttpClient.make((request) => {
+          requests.push(request.url);
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response(null, { status: 404 })),
+          );
+        });
+        const service = yield* makeService();
+        if (!cached) yield* fs.remove(runtime.sentinelPath);
+        const policy = ManagedPolicy.layerTest(
+          managed
+            ? {
+                schemaVersion: 1,
+                organization: "Example Corp",
+                limits: { updates: { mode: "auto", feedUrl: `${mirror}/` } },
+              }
+            : undefined,
+        );
+
+        const error = yield* service.install().pipe(Effect.provide(policy), Effect.flip);
+        expect(requests).toEqual([`${expected}/v1.2.3/SHA256SUMS`]);
+        expect(error._tag).toBe("BootServiceCommandError");
+        expect(yield* fs.exists(statePath)).toBe(false);
+      }),
+  );
+
   it.effect(
     "fails before installing files or validating a runtime when lingering needs an administrator",
     () =>
@@ -673,7 +737,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
           protocol: SERVICE_LAUNCHER_PROTOCOL,
           activeVersion: "1.2.4",
         });
-        expect(yield* fs.readFileString(plan.unitPath)).toContain("versions/1.2.4/t3");
+        expect(yield* fs.readFileString(plan.unitPath)).toContain("versions/1.2.4/n1");
         expect(
           commands.filter(
             (command) =>
@@ -683,6 +747,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         const status = yield* newer.status;
         expect(status.current).toBe(false);
         expect(status.problems).toContain("restart-pending");
+        expect(status.pendingVersion).toBe("1.2.4");
 
         commands.length = 0;
         expect(yield* newer.restart).toBe("restarted");
@@ -695,7 +760,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
           protocol: SERVICE_LAUNCHER_PROTOCOL,
           activeVersion: "1.2.5",
         });
-        expect(yield* fs.readFileString(plan.unitPath)).toContain("versions/1.2.5/t3");
+        expect(yield* fs.readFileString(plan.unitPath)).toContain("versions/1.2.5/n1");
         expect((yield* latest.status).current).toBe(true);
         expect(
           yield* fs.exists(path.join(path.dirname(statePath), SERVICE_RESTART_PENDING_FILE)),
@@ -1231,5 +1296,76 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       yield* service.install();
       expect((yield* service.status).current).toBe(true);
     }),
+  );
+
+  it.effect("rejects installing a pinned runtime whose --version identifies as t3", () =>
+    Effect.gen(function* () {
+      const { service, control, fs } = yield* makeHarness("linux");
+      control.versionOutput = "t3 v1.2.3\n";
+      const error = yield* service.install().pipe(Effect.flip);
+
+      expect(error).toMatchObject({
+        _tag: "BootServiceCommandError",
+        step: "verifying the pinned n1 runtime",
+      });
+      const status = yield* service.status;
+      expect(status.installed).toBe(false);
+      expect(yield* fs.exists(status.unitPath)).toBe(false);
+    }),
+  );
+
+  it.effect(
+    "surfaces 0.1.0 -> 0.1.1 mismatch in status and switches activeVersion on restart",
+    () =>
+      Effect.gen(function* () {
+        const { fs, statePath, makeService, control } = yield* makeHarness("linux");
+        const initial = yield* makeService(undefined, "0.1.0");
+        const initialPlan = yield* initial.install();
+        expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "0.1.0",
+        });
+
+        // Upgraded CLI (e.g. npm i -g @n1-code/cli@0.1.1) inspects status before restart.
+        const upgraded = yield* makeService(undefined, "0.1.1");
+        const beforeRestart = yield* upgraded.status;
+        expect(beforeRestart).toMatchObject({
+          supported: true,
+          installed: true,
+          current: false,
+          cliVersion: "0.1.1",
+          activeVersion: "0.1.0",
+          installedVersion: "0.1.0",
+        });
+
+        // If identity verification fails during restart promotion, 0.1.0 stays intact.
+        control.versionOutput = "t3 v0.1.1\n";
+        const rejected = yield* upgraded.restart.pipe(Effect.flip);
+        expect(rejected).toMatchObject({
+          _tag: "BootServiceCommandError",
+          step: "verifying the pinned n1 runtime",
+        });
+        expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "0.1.0",
+        });
+
+        // Valid n1 v0.1.1 identity promotes activeVersion, rewrites the unit, and restarts cleanly.
+        delete control.versionOutput;
+        expect(yield* upgraded.restart).toBe("restarted");
+        expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "0.1.1",
+        });
+        expect(yield* fs.readFileString(initialPlan.unitPath)).toContain("versions/0.1.1/n1");
+        expect(yield* upgraded.status).toMatchObject({
+          supported: true,
+          installed: true,
+          current: true,
+          cliVersion: "0.1.1",
+          activeVersion: "0.1.1",
+          installedVersion: "0.1.1",
+        });
+      }),
   );
 });
