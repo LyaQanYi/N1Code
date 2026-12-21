@@ -45,6 +45,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
     get: (atom: Atom.Atom<unknown>) => mocks.registry().get(atom),
+    getNodes: () => mocks.registry().getNodes(),
     set: (atom: Atom.Writable<unknown, unknown>, value: unknown) =>
       mocks.registry().set(atom, value),
   },
@@ -64,6 +65,7 @@ vi.mock("../../state/projects", () => ({
 }));
 vi.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: mocks.session },
+  useEnvironmentScopeDenied: () => false,
 }));
 vi.mock("../../state/presentation", () => ({
   useEnvironmentPresentation: mocks.presentation,
@@ -363,6 +365,33 @@ it("blocks the outbox for an invalid project file until a retry clears the error
   act(() => screen.current.refreshProjectConfig());
   expect(screen.current.projectConfigError).toBeNull();
   expect(screen.current.buildPendingTaskMessage(metadata)?.creation?.workspaceMode).toBe("local");
+});
+
+it("queues a cached worktree default when the session lookup fails offline", async () => {
+  using screen = setup(() => ({
+    status: "valid",
+    fileName: "n1.json",
+    file: { defaultThreadEnvMode: "worktree" },
+  }));
+  mocks.serverConfig.mockReturnValue(null);
+  mocks.projects.mockReturnValue([{ ...screen.projects[0]!, defaultThreadEnvMode: null }]);
+  const access = { authenticated: true, scopes: [AuthFilesystemReadScope] };
+  const session = Atom.make<AsyncResult.AsyncResult<typeof access, Error>>(
+    AsyncResult.success(access),
+  );
+  mocks.session.mockReturnValue(session);
+  await screen.render(true);
+  act(() =>
+    mocks.writeSettings(screen.current.draftKey, {
+      text: "Continue offline",
+      modelSelection: { instanceId: "codex", model: "test-model" },
+    }),
+  );
+  act(() => mocks.registry().set(session, AsyncResult.fail(new Error("offline"))));
+  expect(screen.current.projectConfigBlocked).toBe(false);
+  expect(screen.current.buildPendingTaskMessage(metadata)?.creation?.workspaceMode).toBe(
+    "worktree",
+  );
 });
 
 it("queues an explicit workspace while reconnecting without guessing the unread default", async () => {

@@ -1,18 +1,24 @@
 import { resolveFilesystemReadAccess } from "@n1code/client-runtime/state/filesystem";
 import { isScratchProject } from "@n1code/client-runtime/state/projects";
+import { peekAtomQuery } from "@n1code/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@n1code/client-runtime/state/shell";
 import type { ProjectResolveConfigResult, ServerConfig } from "@n1code/contracts";
-import { DEFAULT_SERVER_SETTINGS, N1_PROJECT_FILE_NAME } from "@n1code/contracts";
+import {
+  AuthFilesystemReadScope,
+  DEFAULT_SERVER_SETTINGS,
+  N1_PROJECT_FILE_NAME,
+} from "@n1code/contracts";
 import { resolveNewThreadEnvMode, resolveProjectSettings } from "@n1code/shared/projectSettings";
 import { msg, useMessages } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useProjectHasThreads } from "../../state/project-has-threads";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
-import { environmentSession } from "../../state/session";
+import { environmentSession, useEnvironmentScopeDenied } from "../../state/session";
 
 export function resolveNewTaskProjectDefaults(
   input: {
@@ -92,9 +98,9 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
     },
     messages,
   );
-  const canReadConfig = hasWorkspace && fileAccess.canReadFiles;
-  const projectConfigQuery = useEnvironmentQuery(
-    canReadConfig
+  const denied = useEnvironmentScopeDenied(project?.environmentId ?? null, AuthFilesystemReadScope);
+  const configAtom =
+    hasWorkspace && !denied
       ? projectEnvironment.resolveConfig({
           environmentId: project.environmentId,
           input: {
@@ -102,15 +108,20 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
             projectId: project.id,
           },
         })
-      : null,
-  );
+      : null;
+  const canReadConfig = configAtom !== null && fileAccess.canReadFiles;
+  const projectConfigQuery = useEnvironmentQuery(canReadConfig ? configAtom : null);
+  const resolvedConfig =
+    configAtom !== null && !canReadConfig
+      ? peekAtomQuery(appAtomRegistry, configAtom)
+      : projectConfigQuery.data;
   const projectHasThreads = useProjectHasThreads(project);
   return {
     ...resolveNewTaskProjectDefaults(
       {
         serverConfig,
         project,
-        resolvedConfig: projectConfigQuery.data,
+        resolvedConfig,
         resolvedConfigPending: canReadConfig
           ? projectConfigQuery.isPending ||
             (!projectConfigQuery.isSuccess && projectConfigQuery.error === null)

@@ -461,6 +461,16 @@ export const awaitAtomResult = <A, E>(
     }),
   );
 
+/** Read the last answer without mounting a stale query or starting a new RPC. */
+export function peekAtomQuery<A, E>(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+): A | null {
+  const cached: Option.Option<AsyncResult.AsyncResult<A, E>> =
+    registry.getNodes().get(atom)?.valueOption() ?? Option.none();
+  return Option.getOrNull(Option.flatMap(cached, AsyncResult.value));
+}
+
 /** Reads a query atom from outside Effect. Effect callers yield `awaitAtomResult` instead. */
 export function executeAtomQuery<A, E>(
   registry: AtomRegistry.AtomRegistry,

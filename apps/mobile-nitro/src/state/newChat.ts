@@ -1,7 +1,7 @@
 import type { EnvironmentProject } from "@n1code/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@n1code/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@n1code/client-runtime/operations";
-import { executeAtomQuery } from "@n1code/client-runtime/state/runtime";
+import { executeAtomQuery, peekAtomQuery } from "@n1code/client-runtime/state/runtime";
 import { sessionDeniesScope } from "@n1code/client-runtime/state/session";
 import {
   AuthFilesystemReadScope,
@@ -247,17 +247,21 @@ async function readNitroProjectConfig(
   project: EnvironmentProject,
   config: ServerConfig | null,
   needsDefault: boolean,
+  resolvedConfig: ProjectResolveConfigResult | undefined,
 ): Promise<ProjectResolveConfigResult | null | "unavailable"> {
   if (project.workspaceRoot === "" || isScratchProject(project, config?.scratchWorkspaceRoot)) {
     return null;
   }
   const session = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
   if (sessionDeniesScope(session, AuthFilesystemReadScope)) return null;
-  if (!AsyncResult.isSuccess(session)) return "unavailable";
+  if (resolvedConfig !== undefined) return resolvedConfig;
   const queryAtom = projectEnvironment.resolveConfig({
     environmentId,
     input: { cwd: project.workspaceRoot, projectId: project.id },
   });
+  if (!AsyncResult.isSuccess(session)) {
+    return peekAtomQuery(appAtomRegistry, queryAtom) ?? "unavailable";
+  }
   const current = appAtomRegistry.get(queryAtom);
   const lastRead = AsyncResult.getOrElse(current, () => null);
   // An offline draft can use a previous answer or its own choice, but never an invalid file.
@@ -319,9 +323,13 @@ export async function startNewChat(input: {
       : defaultNewThreadRuntimeMode(config, project);
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
   const needsDefault = needsNewChatProjectDefault(draft, canWorktree, config, project);
-  const read =
-    input.resolvedConfig ??
-    (await readNitroProjectConfig(environmentId, project, config, needsDefault));
+  const read = await readNitroProjectConfig(
+    environmentId,
+    project,
+    config,
+    needsDefault,
+    input.resolvedConfig,
+  );
   const resolvedConfig = read === "unavailable" ? null : read;
   const configError = newChatProjectConfigError(
     resolvedConfig,

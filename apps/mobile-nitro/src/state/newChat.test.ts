@@ -343,10 +343,38 @@ describe("Mobile Nitro newChat project config resolution", () => {
     expect(mocks.enqueueNewChat).toHaveBeenLastCalledWith(
       expect.objectContaining({ workspaceMode: "worktree" }),
     );
+    mocks.sessionStateAtom.mockReturnValue(Atom.make(AsyncResult.fail(new Error("offline"))));
+    expect(await startNewChat(offline)).toEqual({ failure: null, queued: true });
+    expect(mocks.enqueueNewChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ workspaceMode: "worktree" }),
+    );
+
+    appAtomRegistry.set(
+      configQueryAtom,
+      AsyncResult.success(
+        makeResolvedConfig({
+          status: "invalid",
+          fileName: "n1.json",
+        }),
+      ),
+    );
+    expect((await startNewChat(offline)).failure).toContain("n1.json");
+    mocks.sessionStateAtom.mockReturnValue(
+      Atom.make(AsyncResult.success({ authenticated: true, scopes: [] })),
+    );
+    expect(await startNewChat({ ...offline, resolvedConfig: cached })).toEqual({
+      failure: null,
+      queued: true,
+    });
+    expect(mocks.enqueueNewChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ workspaceMode: "local" }),
+    );
   });
 
   it("distinguishes an unknown session from denied file access or a known non-repository", async () => {
     const { input } = setupSend();
+    const request = vi.fn(() => AsyncResult.initial(true));
+    mocks.resolveConfig.mockReturnValue(Atom.make(request));
     mocks.sessionStateAtom.mockReturnValue(Atom.make(AsyncResult.initial(true)));
     expect((await startNewChat(input)).failure).toContain("n1.json");
     expect(mocks.enqueueNewChat).not.toHaveBeenCalled();
@@ -354,6 +382,8 @@ describe("Mobile Nitro newChat project config resolution", () => {
     expect(
       (await startNewChat({ ...input, isGitRepo: false, tracksGitRepositories: true })).failure,
     ).toContain("n1.json");
+    expect(request).not.toHaveBeenCalled();
+    mocks.resolveConfig.mockClear();
     mocks.sessionStateAtom.mockReturnValue(
       Atom.make(AsyncResult.success({ authenticated: true, scopes: [] })),
     );

@@ -1,6 +1,8 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { buildHomeProjectScopes } from "@n1code/client-runtime/state/home-project-scopes";
 import { isScratchProject } from "@n1code/client-runtime/state/projects";
+import { peekAtomQuery } from "@n1code/client-runtime/state/runtime";
+import { sessionDeniesScope } from "@n1code/client-runtime/state/session";
 import type { EnvironmentProject } from "@n1code/client-runtime/state/shell";
 import {
   resolveWorktreeRepositorySelection,
@@ -23,7 +25,7 @@ import {
 import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { workspaceConnections } from "../../state/threadList.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
@@ -156,22 +158,27 @@ export function useNewChatContext(draft: NewChatDraft) {
   const scratchOffered = (config?.scratchWorkspaceRoot ?? null) !== null;
   const scratchReady = scratchOffered && target?.connected === true;
 
-  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  const projectConfigActive =
+  const sessionAtom =
+    environmentId === null ? NO_RESULT : environmentSession.sessionStateAtom(environmentId);
+  const session = useAtomValue(sessionAtom);
+  const projectConfigAtom =
     environmentId !== null &&
     project !== null &&
     !isScratchDraft &&
     project.workspaceRoot !== "" &&
-    canReadFiles;
-  const projectConfigAtom = projectConfigActive
-    ? projectEnvironment.resolveConfig({
-        environmentId,
-        input: { cwd: project.workspaceRoot, projectId: project.id },
-      })
-    : NO_RESULT;
-  const projectConfigResult = useAtomValue(projectConfigAtom);
-  const refreshProjectConfig = useAtomRefresh(projectConfigAtom);
-  const projectConfig = AsyncResult.getOrElse(projectConfigResult, () => null);
+    !sessionDeniesScope(session, AuthFilesystemReadScope)
+      ? projectEnvironment.resolveConfig({
+          environmentId,
+          input: { cwd: project.workspaceRoot, projectId: project.id },
+        })
+      : null;
+  const activeConfig = AsyncResult.isSuccess(session) ? projectConfigAtom : null;
+  const projectConfigResult = useAtomValue(activeConfig ?? NO_RESULT);
+  const refreshProjectConfig = useAtomRefresh<unknown>(activeConfig ?? sessionAtom);
+  const projectConfig =
+    projectConfigAtom !== null && activeConfig === null
+      ? peekAtomQuery(appAtomRegistry, projectConfigAtom)
+      : AsyncResult.getOrElse(projectConfigResult, () => null);
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
   const projectHasThreads =
     project !== null &&
@@ -198,7 +205,8 @@ export function useNewChatContext(draft: NewChatDraft) {
   const canWorktree =
     !isScratchDraft && (branchList === null || isGitRepo || repositories.tracksGitRepositories);
   const configReadFailed =
-    AsyncResult.isFailure(projectConfigResult) &&
+    (AsyncResult.isFailure(projectConfigResult) ||
+      (projectConfigAtom !== null && AsyncResult.isFailure(session))) &&
     needsNewChatProjectDefault(draft, canWorktree, config, project);
   const workspaceMode = canWorktree
     ? (draft.workspaceMode ??
