@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as HostProcess from "@n1code/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -42,11 +43,11 @@ function shellQuote(value: string): string {
 describe("WorktreeCollectMergeService", () => {
   const tempDirs: Array<string> = [];
 
-  const createRepoWithWorktree = async (branchName = "worker/task-1") => {
+  const createRepoWithWorktree = async (branchName = "worker/task-1", directoryName?: string) => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "n1-wt-merge-"));
     tempDirs.push(root);
     const repoDir = NodePath.join(root, "repo");
-    const wtDir = NodePath.join(root, `wt-${branchName.replaceAll("/", "-")}`);
+    const wtDir = NodePath.join(root, directoryName ?? `wt-${branchName.replaceAll("/", "-")}`);
     await NodeFSP.mkdir(repoDir, { recursive: true });
     git(repoDir, ["init", "-b", "main"]);
     git(repoDir, ["config", "user.name", "Test User"]);
@@ -69,7 +70,12 @@ describe("WorktreeCollectMergeService", () => {
 
   it.effect("collects diff_only without mutating parent or child worktree", () =>
     Effect.gen(function* () {
-      const { repoDir, wtDir, branchName } = yield* Effect.promise(() => createRepoWithWorktree());
+      const { repoDir, wtDir, branchName } = yield* Effect.promise(() =>
+        createRepoWithWorktree(
+          "worker/preview",
+          HostProcess.Platform.defaultValue() === "win32" ? "预览" : "预览\nworktree",
+        ),
+      );
       yield* Effect.promise(() =>
         NodeFSP.writeFile(NodePath.join(wtDir, "feature.txt"), "hello world\n"),
       );

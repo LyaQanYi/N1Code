@@ -445,15 +445,14 @@ export const collectAndMergeChildWorktree = Effect.fn(
       ? target.parentThreadId
       : null;
   const enforceModeRestrictions = input.expectedParentThreadId !== undefined;
-  const guardedParent =
-    guardedParentId === null
-      ? null
-      : yield* assertIntermediateParentMergeable(guardedParentId, target, deps, {
-          enforceModeRestrictions,
-        });
+  if (guardedParentId !== null) {
+    yield* assertIntermediateParentMergeable(guardedParentId, target, deps, {
+      enforceModeRestrictions,
+    });
+  }
 
-  const parentLeaseKey =
-    guardedParent?.worktreePath == null ? null : NodePath.resolve(guardedParent.worktreePath);
+  // Local threads write to the project root, even when no parent thread owns the checkout.
+  const parentLeaseKey = mutating ? NodePath.resolve(target.parentCwd) : null;
   const childLeaseKey = mutating ? NodePath.resolve(target.childWorktreePath) : null;
 
   const mergeWithChildCheck = Effect.gen(function* () {

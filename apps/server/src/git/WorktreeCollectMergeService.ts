@@ -1120,47 +1120,47 @@ const verifyWorktreeRepositoryOwnership = Effect.fn(
   canonicalChild: string,
   gitOptions?: RunGitOptions,
 ): Effect.fn.Return<WorktreeOwnershipResult> {
-  const [parentInfoRes, childInfoRes, worktreeListRes] = yield* Effect.all([
+  // rev-parse has no NUL mode. Read each path separately and strip only Git's terminating LF.
+  const readPath = (cwd: string, flag: "--git-common-dir" | "--show-toplevel") =>
     runGit(
-      canonicalParent,
-      [
-        "--no-optional-locks",
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-common-dir",
-        "--show-toplevel",
-      ],
+      cwd,
+      ["--no-optional-locks", "rev-parse", "--path-format=absolute", flag],
       gitOptions,
-    ),
-    runGit(
-      canonicalChild,
-      [
-        "--no-optional-locks",
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-common-dir",
-        "--show-toplevel",
-      ],
-      gitOptions,
-    ),
-    runGit(canonicalParent, ["--no-optional-locks", "worktree", "list", "--porcelain"], gitOptions),
-  ]);
+    ).pipe(
+      Effect.map(({ exitCode, stderr, stdout }) => ({
+        exitCode,
+        stderr,
+        path: stdout.replace(/\n$/u, ""),
+      })),
+    );
+  const [parentDir, parentRoot, childDir, childRoot, worktreeListRes] = yield* Effect.all(
+    [
+      readPath(canonicalParent, "--git-common-dir"),
+      readPath(canonicalParent, "--show-toplevel"),
+      readPath(canonicalChild, "--git-common-dir"),
+      readPath(canonicalChild, "--show-toplevel"),
+      runGit(
+        canonicalParent,
+        ["--no-optional-locks", "worktree", "list", "--porcelain", "-z"],
+        gitOptions,
+      ),
+    ],
+    { concurrency: 3 },
+  );
 
-  const parentLines = parentInfoRes.stdout.split(/\r?\n/u).filter((line) => line.length > 0);
-  if (parentInfoRes.exitCode !== 0 || parentLines.length < 2) {
-    return {
-      ok: false,
-      errorCode: "GIT_ERROR",
-      message: `Failed to verify parent Git repository metadata: ${(parentInfoRes.stderr || parentInfoRes.stdout).trim() || "git rev-parse failed"}`,
-    };
-  }
-  const childLines = childInfoRes.stdout.split(/\r?\n/u).filter((line) => line.length > 0);
-  if (childInfoRes.exitCode !== 0 || childLines.length < 2) {
-    return {
-      ok: false,
-      errorCode: "GIT_ERROR",
-      message: `Failed to verify child worktree Git repository metadata: ${(childInfoRes.stderr || childInfoRes.stdout).trim() || "git rev-parse failed"}`,
-    };
+  for (const [label, result] of [
+    ["parent", parentDir],
+    ["parent", parentRoot],
+    ["child worktree", childDir],
+    ["child worktree", childRoot],
+  ] as const) {
+    if (result.exitCode !== 0 || !result.path) {
+      return {
+        ok: false,
+        errorCode: "GIT_ERROR",
+        message: `Failed to verify ${label} Git repository metadata: ${result.stderr.trim() || "git rev-parse failed"}`,
+      };
+    }
   }
   if (worktreeListRes.exitCode !== 0) {
     return {
@@ -1173,10 +1173,10 @@ const verifyWorktreeRepositoryOwnership = Effect.fn(
   const [parentCommonDir, parentTopLevel, childCommonDir, childTopLevel] = yield* Effect.promise(
     () =>
       Promise.all([
-        canonicalizePath(parentLines[0]!),
-        canonicalizePath(parentLines[1]!),
-        canonicalizePath(childLines[0]!),
-        canonicalizePath(childLines[1]!),
+        canonicalizePath(parentDir.path),
+        canonicalizePath(parentRoot.path),
+        canonicalizePath(childDir.path),
+        canonicalizePath(childRoot.path),
       ]),
   );
 
@@ -1204,7 +1204,7 @@ const verifyWorktreeRepositoryOwnership = Effect.fn(
   }
 
   const rawWorktreePaths = worktreeListRes.stdout
-    .split(/\r?\n/u)
+    .split("\0")
     .filter((line) => line.startsWith("worktree "))
     .map((line) => line.slice("worktree ".length));
   const registeredWorktrees = new Set(

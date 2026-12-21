@@ -2586,36 +2586,38 @@ effectIt.effect.each([
     }).pipe(Effect.provide(Path.layer)),
 );
 
-effectIt.effect("reads current startup state after waiting for the workspace lease", () =>
-  Effect.gen(function* () {
-    const worktreePath = "/tmp/provider-start-fresh-state";
-    const release = yield* Deferred.make<void>();
-    const readEntered = yield* Deferred.make<void>();
-    const harness = makeLocalCommandHarness({
-      text: "Continue",
-      worktreePath,
-      failReadsAfterRunning: true,
-    });
-    harness.getThreadRecords.mockImplementationOnce(() =>
-      Deferred.succeed(readEntered, undefined).pipe(Effect.as(harness.projection())),
-    );
-    const holder = yield* withWorkspaceLease(worktreePath, Deferred.await(release)).pipe(
-      Effect.forkChild({ startImmediately: true }),
-    );
-    const startup = yield* harness.start.pipe(Effect.forkChild({ startImmediately: true }));
-    yield* Deferred.await(readEntered);
-    expect(harness.getTurnStartContext).not.toHaveBeenCalled();
-    const projection = harness.projection();
-    harness.setProjection({
-      ...projection,
-      runs: projection.runs.map((run) => ({ ...run, status: "running" })),
-    });
-    yield* Deferred.succeed(release, undefined);
-    yield* Fiber.join(holder);
-    yield* Fiber.join(startup);
-    expect(harness.open).not.toHaveBeenCalled();
-    expect(harness.startRootRun).not.toHaveBeenCalled();
-  }),
+effectIt.effect.each(["local", "worktree"])(
+  "reads current startup state after waiting for the %s workspace lease",
+  (mode) =>
+    Effect.gen(function* () {
+      const cwd = "/tmp/provider-start-fresh-state";
+      const release = yield* Deferred.make<void>();
+      const readEntered = yield* Deferred.make<void>();
+      const harness = makeLocalCommandHarness({
+        text: "Continue",
+        ...(mode === "local" ? { workspaceRoot: cwd } : { worktreePath: cwd }),
+        failReadsAfterRunning: true,
+      });
+      harness.getThreadRecords.mockImplementationOnce(() =>
+        Deferred.succeed(readEntered, undefined).pipe(Effect.as(harness.projection())),
+      );
+      const holder = yield* withWorkspaceLease(cwd, Deferred.await(release)).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const startup = yield* harness.start.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(readEntered);
+      expect(harness.getTurnStartContext).not.toHaveBeenCalled();
+      const projection = harness.projection();
+      harness.setProjection({
+        ...projection,
+        runs: projection.runs.map((run) => ({ ...run, status: "running" })),
+      });
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(holder);
+      yield* Fiber.join(startup);
+      expect(harness.open).not.toHaveBeenCalled();
+      expect(harness.startRootRun).not.toHaveBeenCalled();
+    }),
 );
 
 // regression: #15784 superseded provider startups kept running
@@ -2886,13 +2888,7 @@ effectIt.effect.each([
   }),
 );
 
-it("disables ultracode on root threads running in orchestrate mode", () => {
-  const rootThreadId = ThreadId.make("root-thread");
-  const rootLineage = {
-    rootThreadId,
-    parentThreadId: null,
-    relationshipToParent: null,
-  } as const;
+it("disables ultracode only when the effective mode is orchestrate", () => {
   const baseSelection = {
     instanceId: ProviderInstanceId.make("claudeAgent"),
     model: "claude-opus-4-6",
@@ -2903,10 +2899,10 @@ it("disables ultracode on root threads running in orchestrate mode", () => {
   };
 
   expect(
-    ProviderTurnStart.resolveEffectiveModelSelectionForOrchestrationMode(baseSelection, {
-      orchestrationMode: "orchestrate",
-      lineage: rootLineage,
-    }),
+    ProviderTurnStart.resolveEffectiveModelSelectionForOrchestrationMode(
+      baseSelection,
+      "orchestrate",
+    ),
   ).toEqual({
     ...baseSelection,
     options: [
@@ -2923,10 +2919,7 @@ it("disables ultracode on root threads running in orchestrate mode", () => {
         model: "claude-opus-4-6",
         options: [{ id: "effort", value: "ultracode" }],
       },
-      {
-        orchestrationMode: "orchestrate",
-        lineage: rootLineage,
-      },
+      "orchestrate",
     ),
   ).toEqual({
     instanceId: ProviderInstanceId.make("claudeAgent"),
@@ -2937,36 +2930,8 @@ it("disables ultracode on root threads running in orchestrate mode", () => {
     ],
   });
 
-  // Legacy unspecified orchestrationMode resolves to the canonical default ("orchestrate"),
-  // so root threads still disable ultracode consistently with MCP/Lead gating.
   expect(
-    ProviderTurnStart.resolveEffectiveModelSelectionForOrchestrationMode(baseSelection, {
-      orchestrationMode: undefined,
-      lineage: rootLineage,
-    }),
-  ).toEqual({
-    ...baseSelection,
-    options: [
-      { id: "effort", value: "high" },
-      { id: "ultracode", value: false },
-    ],
-  });
-  // Explicit Solo threads and subagent threads keep ultracode untouched.
-  expect(
-    ProviderTurnStart.resolveEffectiveModelSelectionForOrchestrationMode(baseSelection, {
-      orchestrationMode: "solo",
-      lineage: rootLineage,
-    }),
-  ).toBe(baseSelection);
-  expect(
-    ProviderTurnStart.resolveEffectiveModelSelectionForOrchestrationMode(baseSelection, {
-      orchestrationMode: "orchestrate",
-      lineage: {
-        rootThreadId,
-        parentThreadId: rootThreadId,
-        relationshipToParent: "subagent",
-      },
-    }),
+    ProviderTurnStart.resolveEffectiveModelSelectionForOrchestrationMode(baseSelection, "solo"),
   ).toBe(baseSelection);
 });
 
@@ -3147,10 +3112,18 @@ effectIt.effect.each([
       const harness = makeLocalCommandHarness({
         text: "Build the feature",
         extraLayer: Layer.merge(mcpLayer, registryLayer),
+        failReadsAfterRunning: true,
       });
       const initial = harness.projection();
       harness.setProjection({
         ...initial,
+        runs: initial.runs.map((run) => ({
+          ...run,
+          modelSelection: {
+            ...run.modelSelection,
+            options: [{ id: "ultracode", value: true }],
+          },
+        })),
         thread: {
           ...initial.thread,
           orchestrationMode: "orchestrate",
@@ -3189,9 +3162,10 @@ effectIt.effect.each([
       yield* harness.start;
 
       expect(harness.startRootRun).toHaveBeenCalledTimes(1);
-      const startInput = harness.startRootRun.mock.calls[0]?.[0] as
-        | { readonly message: { readonly text: string } }
-        | undefined;
+      const startInput = harness.startRootRun.mock.calls[0]?.[0];
+      expect(startInput?.modelSelection.options).toEqual([
+        { id: "ultracode", value: !expectPreamble },
+      ]);
       if (expectPreamble) {
         expect(startInput?.message.text).toContain("<n1_orchestration_mode>");
         expect(startInput?.message.text).toContain("claudeAgent [step]");

@@ -787,7 +787,7 @@ describe("WorktreeMergeCoordination", () => {
   );
 
   it.effect(
-    "guards direct parent threads on WebSocket-shaped merges without mode blocking, locking worktree parents and re-checking non-worktree parents",
+    "locks and re-checks both local and worktree parents on WebSocket merges without mode blocking",
     () =>
       Effect.gen(function* () {
         // Case 1: Parent with worktree -> busy rejected; idle in plan/approval-required allowed and holds parent workspace lease.
@@ -956,12 +956,37 @@ describe("WorktreeMergeCoordination", () => {
 
           parentTurnsBusy = false;
           flipBusyAfterChildCheck = false;
-          const { target, result } = yield* collectAndMergeChildWorktree(
-            { childThreadId, strategy: "squash", cleanupWorktree: false },
-            deps,
+          const finalCheck = yield* Deferred.make<void>();
+          const allowWrite = yield* Deferred.make<void>();
+          let parentChecks = 0;
+          const merge = yield* Effect.forkChild(
+            collectAndMergeChildWorktree(
+              { childThreadId, strategy: "squash", cleanupWorktree: false },
+              {
+                ...deps,
+                threadManagement: {
+                  ...deps.threadManagement,
+                  getThreadRecords: (id) =>
+                    id === parentThreadId && ++parentChecks === 2
+                      ? Deferred.succeed(finalCheck, undefined).pipe(
+                          Effect.andThen(Deferred.await(allowWrite)),
+                          Effect.as({ runs: [] }),
+                        )
+                      : Effect.succeed({ runs: [] }),
+                },
+              },
+            ),
           );
+          yield* Deferred.await(finalCheck);
+          const startup = yield* withWorkspaceLease(
+            NodePath.resolve(projectRoot),
+            Effect.sync(() => git(projectRoot, ["rev-parse", "HEAD"])),
+          ).pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.succeed(allowWrite, undefined);
+          const { target, result } = yield* Fiber.join(merge);
           expect(target.parentCwd).toBe(projectRoot);
           expect(result.merged).toBe(true);
+          expect(yield* Fiber.join(startup)).toBe(result.commitSha);
           expect(
             yield* Effect.promise(() =>
               NodeFSP.readFile(NodePath.join(projectRoot, "ws-root.txt"), "utf8"),

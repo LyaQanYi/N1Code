@@ -11,7 +11,7 @@ import {
   type CheckpointId,
   type MessageId,
   type ModelSelection,
-  type OrchestrationV2AppThread,
+  type OrchestrationMode,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ExecutionNode,
@@ -400,25 +400,12 @@ export interface ProviderTurnStartServiceV2Shape {
   }) => Effect.Effect<void, ProviderTurnStartError | ProviderTurnStartRunStateMissingError>;
 }
 
-/**
- * Orchestrate mode and Claude's Ultracode are mutually exclusive multi-agent orchestrators.
- * When a thread prefers `orchestrate` and is Lead-eligible by lineage (neither a subagent nor a side
- * chat), ensure `ultracode` is turned off in the effective model selection sent to the provider so
- * two orchestrators never layer together.
- */
+// Claude's Ultracode conflicts only with an active Lead, not a preference degraded to Solo.
 export function resolveEffectiveModelSelectionForOrchestrationMode(
   selection: ModelSelection,
-  thread: Pick<OrchestrationV2AppThread, "orchestrationMode" | "lineage">,
+  effectiveMode: OrchestrationMode,
 ): ModelSelection {
-  const orchestrationState = resolveEffectiveOrchestrationState({
-    preferredMode: thread.orchestrationMode,
-    isSubagentThread: thread.lineage.relationshipToParent === "subagent",
-    isSideChatThread: thread.lineage.sideChat === true,
-  });
-  if (
-    orchestrationState.effectiveOrchestrationMode !== "orchestrate" ||
-    !selection.options?.length
-  ) {
+  if (effectiveMode !== "orchestrate" || !selection.options?.length) {
     return selection;
   }
   let changed = false;
@@ -1235,15 +1222,10 @@ export const layer: Layer.Layer<
         inheritedBackgroundTurnItems,
       });
       const { isCurrentAttemptInStatus } = runControls;
-      const effectiveModelSelection = resolveEffectiveModelSelectionForOrchestrationMode(
-        run.modelSelection,
-        projection.thread,
-      );
-
       const resolvedPolicy = yield* runtimePolicy
         .resolve({
           thread: projection.thread,
-          modelSelection: effectiveModelSelection,
+          modelSelection: run.modelSelection,
         })
         .pipe(Effect.result);
       if (resolvedPolicy._tag === "Failure") {
@@ -1349,7 +1331,7 @@ export const layer: Layer.Layer<
         providerSessions.open({
           threadId: projection.thread.id,
           providerSessionId,
-          modelSelection: effectiveModelSelection,
+          modelSelection: run.modelSelection,
           runtimePolicy: resolvedRuntimePolicy,
           expectedDriver: providerThread.nativeThreadRef?.driver ?? providerThread.driver,
           ...(existingSessionProjection === undefined
@@ -1622,6 +1604,10 @@ export const layer: Layer.Layer<
         );
       });
       const { state: initialOrchestrationState } = yield* resolveLiveTurnOrchestrationState();
+      let effectiveModelSelection = resolveEffectiveModelSelectionForOrchestrationMode(
+        run.modelSelection,
+        initialOrchestrationState.effectiveOrchestrationMode,
+      );
       if (
         initialOrchestrationState.effectiveOrchestrationMode !== "orchestrate" ||
         run.freshContext === true ||
@@ -2603,6 +2589,16 @@ export const layer: Layer.Layer<
       };
       const { mcpReady: effectiveMcpReady, state: effectiveOrchestrationState } =
         yield* resolveLiveTurnOrchestrationState();
+      // Loading the native thread can change MCP readiness in either direction.
+      if (
+        initialOrchestrationState.effectiveOrchestrationMode !==
+        effectiveOrchestrationState.effectiveOrchestrationMode
+      ) {
+        effectiveModelSelection = resolveEffectiveModelSelectionForOrchestrationMode(
+          run.modelSelection,
+          effectiveOrchestrationState.effectiveOrchestrationMode,
+        );
+      }
       if (effectiveOrchestrationState.effectiveOrchestrationMode !== "orchestrate") {
         clearInjectedOrchestrationPreamblesForSession(providerSessionId);
         candidateLeadOrchestrationPreamble = undefined;
@@ -3171,8 +3167,7 @@ export const layer: Layer.Layer<
           startingRun = run;
         };
         return yield* Effect.gen(function* () {
-          // Storage cleanup removes worktrees under the same lease. Only startup
-          // holds it; the provider turn runs after it is released.
+          // Keep startup out of merges and cleanup, then release before executing the turn.
           const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
           const cwd =
             thread.worktreePath ??
@@ -3193,9 +3188,7 @@ export const layer: Layer.Layer<
                 fileSystem,
                 path,
                 path.resolve(cwd),
-                thread.worktreePath === null
-                  ? startSettled
-                  : withWorkspaceLease(path.resolve(thread.worktreePath), startSettled),
+                withWorkspaceLease(path.resolve(cwd), startSettled),
               );
           if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
             yield* providerTurn.worktreeSetup;

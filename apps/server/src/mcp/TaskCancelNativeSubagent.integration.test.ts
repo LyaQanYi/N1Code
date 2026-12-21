@@ -83,6 +83,7 @@ const cancelBackgroundOnlyTask = (
       | "recorded"
       | "monitor"
       | "refused"
+      | "recurse"
       | "delegate";
   } = {},
 ) =>
@@ -352,14 +353,15 @@ const cancelBackgroundOnlyTask = (
         yield* worker.drain();
         yield* Fiber.join(childRunning);
         const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
-        const child = turns.find((entry) => entry.turn.threadId === task.childThreadId)!;
-        const childTurn = (yield* orchestrator.getThreadProjection(task.childThreadId!))
-          .providerTurns[0]!;
+        // Native agents use their host thread's mode. Only the root can delegate further.
+        const hostThreadId = cancelAt === "delegate" ? parentThreadId : task.childThreadId!;
+        const child = turns.find((entry) => entry.turn.threadId === hostThreadId)!;
+        const childTurn = (yield* orchestrator.getThreadProjection(hostThreadId)).providerTurns[0]!;
 
         const now = yield* DateTime.now;
         const subagentId = NodeId.make("node:native-subagent");
         const native = {
-          threadId: task.childThreadId!,
+          threadId: hostThreadId,
           runId: child.turn.runId,
           origin: "provider_native",
           driver,
@@ -448,7 +450,7 @@ const cancelBackgroundOnlyTask = (
           background === "subagent"
             ? event.type === "subagent.updated" && event.payload.id === subagentId
             : event.type === "provider-thread.updated" &&
-              event.threadId === task.childThreadId &&
+              event.threadId === hostThreadId &&
               (event.payload.pendingBackgroundTasks?.length ?? 0) > 0,
         );
         // An async question the child asked during its turn, and one no run of this task owns.
@@ -549,13 +551,20 @@ const cancelBackgroundOnlyTask = (
           issuedAt: 1,
         };
         if (cancelAt === "delegate") {
-          // The child's run settled while its native subagent still runs, and that subagent delegates.
+          const delegated = yield* service.delegateTask(scope, { task: "Reply OK." });
+          assert.equal(delegated.status, "starting");
+          return undefined;
+        }
+        if (cancelAt === "recurse") {
           const childScope: McpInvocationScope = {
             ...scope,
-            thread: { ...scope.thread!, threadId: task.childThreadId! },
+            thread: { ...scope.thread!, threadId: hostThreadId },
           };
-          const delegated = yield* service.delegateTask(childScope, { task: "Reply OK." });
-          assert.equal(delegated.status, "starting");
+          const rejected = yield* Effect.flip(
+            service.delegateTask(childScope, { task: "Reply OK." }),
+          );
+          assert.equal(rejected.code, "invalid_request");
+          assert.match(rejected.message, /Solo mode/);
           return undefined;
         }
         const before = yield* service.taskStatus(scope, task.id);
@@ -718,6 +727,10 @@ it.effect("task_cancel stops a remote descendant without reacquiring its parent 
   cancelBackgroundOnlyTask("command", { remote: true }),
 );
 
-it.effect("a native background subagent delegates after its parent's run completes", () =>
+it.effect("a native background subagent delegates after the Lead's run completes", () =>
   cancelBackgroundOnlyTask("subagent", { cancelAt: "delegate" }),
+);
+
+it.effect("a native background subagent cannot delegate after a Solo worker's run completes", () =>
+  cancelBackgroundOnlyTask("subagent", { cancelAt: "recurse" }),
 );
