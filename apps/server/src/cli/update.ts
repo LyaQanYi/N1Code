@@ -1,4 +1,5 @@
 import * as HostProcess from "@n1code/shared/HostProcess";
+import { writeFileStringAtomically } from "@n1code/shared/atomicWrite";
 import {
   CLI_COMMAND_NAME,
   CLI_NPM_PACKAGE_NAME,
@@ -35,12 +36,15 @@ import * as BootService from "../cloud/bootService.ts";
 import {
   ensurePinnedRuntimeInstalled,
   isUnpublishedRelease,
-  pinnedRuntimePaths,
   PinnedRuntimeInstallError,
   PinnedRuntimePreflightBlockedError,
   prunePinnedRuntimes,
 } from "../cloud/pinnedRuntime.ts";
-import { repointOwnedLaunchers, resolveLauncherPath } from "../cloud/pinnedRuntimeLaunchers.ts";
+import {
+  repointOwnedLaunchers,
+  resolveLauncherPath,
+  resolvePinnedRuntimePaths,
+} from "../cloud/pinnedRuntimeLaunchers.ts";
 import {
   compareExactServiceVersions,
   decodeServiceUnit,
@@ -80,6 +84,7 @@ const decodeReleaseIndex = Schema.decodeUnknownEffect(Schema.fromJsonString(Rele
 
 const RELEASE_INDEX_TIMEOUT = Duration.seconds(30);
 const RELEASE_INDEX_MAX_PAGES = 10;
+const RELEASE_CHANNEL_FILE = ".release-channel";
 
 const isPinnedRuntimeInstallError = Schema.is(PinnedRuntimeInstallError);
 
@@ -161,9 +166,13 @@ export const resolveNewestRelease = Effect.fn("cli.update.resolve_newest")(funct
           }),
       ),
     );
-    const release = newestCliRelease(releases, channel, {
-      includeDrafts: channel === "preview" && githubToken !== undefined,
-    });
+    const release = newestCliRelease(
+      channel === "stable" ? releases.filter((entry) => entry.prerelease === false) : releases,
+      channel,
+      {
+        includeDrafts: channel === "preview" && githubToken !== undefined,
+      },
+    );
     if (release !== undefined) return release;
     if (releases.length === 0) break;
   }
@@ -181,21 +190,45 @@ export const resolveNewestRelease = Effect.fn("cli.update.resolve_newest")(funct
 
 const resolveExplicitRelease = Effect.fn("cli.update.resolve_explicit")(function* (input: {
   readonly version: string;
-  readonly alreadyOnDisk: boolean;
+  readonly cachedRuntimeDir: string | undefined;
+  readonly requireLiveChannel: boolean;
+  readonly mirror: ReturnType<typeof managedUpdateMirror>;
   readonly releaseBaseUrl: string | undefined;
   readonly githubToken: string | undefined;
 }) {
-  const inferredChannel = cliReleaseChannelForVersion(input.version);
-  if (inferredChannel !== "stable" || input.alreadyOnDisk || input.releaseBaseUrl !== undefined) {
-    return { version: input.version, channel: inferredChannel } satisfies SelectedCliRelease;
+  const { version } = input;
+  const inferredChannel = cliReleaseChannelForVersion(version);
+  if (inferredChannel !== "stable") {
+    return { version, channel: inferredChannel };
   }
+  const unverified = { version, channel: "unverified" } as const;
+  // A policy mirror replaces GitHub. Its stable feed only vouches for the exact build it names.
+  if (input.mirror !== undefined) {
+    const stable = yield* resolveMirrorVersion(input.mirror, "stable").pipe(Effect.option);
+    return Option.contains(stable, version) ? { version, channel: "stable" as const } : unverified;
+  }
+  // The install sentinel predates channel tracking. Only reuse a recorded channel for offline
+  // switches when a stable-only policy does not require independent verification.
+  if (input.cachedRuntimeDir !== undefined && !input.requireLiveChannel) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const recorded = yield* fs
+      .readFileString(path.join(input.cachedRuntimeDir, RELEASE_CHANNEL_FILE))
+      .pipe(
+        Effect.map((value) => value.trim()),
+        Effect.orElseSucceed(() => undefined),
+      );
+    if (recorded === `${version} stable`) return { version, channel: "stable" as const };
+    if (recorded === `${version} preview`) return { version, channel: "preview" as const };
+  }
+  // An environment override changes the archive host, not the release metadata authority.
   const httpClient = yield* HttpClient.HttpClient;
   const withAuth = (request: HttpClientRequest.HttpClientRequest) =>
     input.githubToken === undefined
       ? request
       : HttpClientRequest.setHeader(request, "Authorization", `Bearer ${input.githubToken}`);
   const tagRequest = withAuth(
-    HttpClientRequest.get(cliReleaseTagUrl(input.version)).pipe(
+    HttpClientRequest.get(cliReleaseTagUrl(version)).pipe(
       HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
     ),
   );
@@ -205,9 +238,8 @@ const resolveExplicitRelease = Effect.fn("cli.update.resolve_explicit")(function
     Effect.flatMap(decodeReleaseEntry),
     Effect.timeout(RELEASE_INDEX_TIMEOUT),
     Effect.match({
-      onSuccess: (entry) => ({ found: true as const, entry, notFound: false }),
+      onSuccess: (entry) => ({ entry, notFound: false }),
       onFailure: (error) => ({
-        found: false as const,
         entry: undefined,
         notFound:
           HttpClientError.isHttpClientError(error) &&
@@ -216,22 +248,10 @@ const resolveExplicitRelease = Effect.fn("cli.update.resolve_explicit")(function
       }),
     }),
   );
-  if (tagResult.found) {
-    return {
-      version: input.version,
-      channel: cliReleaseChannelForVersion(input.version, tagResult.entry),
-    };
-  }
-  // Only a definitive 404 may fall back to the version-inferred channel; assuming "stable" after a
-  // rate limit or network error would let a prerelease past channel policy and the preview prompt.
-  if (!tagResult.notFound) {
-    return yield* new CliUpdateError({
-      reason: `Could not confirm whether ${CLI_COMMAND_NAME}@${input.version} is a stable or preview release. Retry later, or pass \`--github-token\` (or set GH_TOKEN / GITHUB_TOKEN) if GitHub is rate-limiting requests.`,
-    });
-  }
+  const expectedTag = `v${version}`;
+  let entry = tagResult.entry;
   // GitHub's /releases/tags/:tag hides drafts; authenticated requests can read them via /releases.
   if (tagResult.notFound && input.githubToken !== undefined) {
-    const expectedTag = `v${input.version}`;
     for (let page = 1; page <= RELEASE_INDEX_MAX_PAGES; page += 1) {
       const pageRequest = withAuth(
         HttpClientRequest.get(cliReleaseIndexPageUrl(page)).pipe(
@@ -247,16 +267,20 @@ const resolveExplicitRelease = Effect.fn("cli.update.resolve_explicit")(function
         Effect.orElseSucceed(() => undefined),
       );
       if (releases === undefined || releases.length === 0) break;
-      const match = releases.find((release) => release.tag_name === expectedTag);
-      if (match !== undefined) {
-        return {
-          version: input.version,
-          channel: cliReleaseChannelForVersion(input.version, match),
-        };
-      }
+      entry = releases.find((release) => release.tag_name === expectedTag);
+      if (entry !== undefined) break;
     }
   }
-  return { version: input.version, channel: inferredChannel };
+  if (entry?.tag_name === expectedTag) {
+    if (entry.draft) return { version, channel: "preview" as const };
+    if (entry.prerelease !== undefined) {
+      return { version, channel: cliReleaseChannelForVersion(version, entry) };
+    }
+  }
+  if (input.cachedRuntimeDir !== undefined || input.releaseBaseUrl !== undefined) return unverified;
+  return yield* new CliUpdateError({
+    reason: `Could not confirm whether ${CLI_COMMAND_NAME}@${version} is a stable or preview release. Retry later, or pass \`--github-token\` (or set GH_TOKEN / GITHUB_TOKEN) if GitHub is rate-limiting requests.`,
+  });
 });
 
 /** The version an update mirror's feed file for this platform offers on `channel`. */
@@ -490,22 +514,35 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   });
   const releaseBaseUrl =
     mirror?.feedUrl ?? (environment[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined);
-  const isRuntimeOnDisk = (version: string) =>
-    fs.readFileString(pinnedRuntimePaths(path, input.baseDir, version, platform).sentinelPath).pipe(
-      Effect.map((sentinel) => sentinel.trim() === version),
-      Effect.orElseSucceed(() => false),
-    );
-  const requestedOnDisk =
+  const cachedRuntimeDir = Effect.fn("cli.update.cached_runtime_dir")(
+    function* (version: string) {
+      const runtime = yield* resolvePinnedRuntimePaths({
+        fs,
+        path,
+        baseDir: input.baseDir,
+        version,
+        platform,
+      });
+      const sentinel = yield* fs.readFileString(runtime.sentinelPath);
+      return sentinel.trim() === version && (yield* fs.exists(runtime.entryPath))
+        ? runtime.versionDir
+        : undefined;
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+  const requestedRuntimeDir =
     input.requestedVersion === undefined
       ? undefined
-      : yield* isRuntimeOnDisk(input.requestedVersion);
+      : yield* cachedRuntimeDir(input.requestedVersion);
   const progress = createUpdateProgress();
   progress.status("Checking for updates...");
   const { version: targetVersion, channel: targetChannel } = yield* (
     input.requestedVersion !== undefined
       ? resolveExplicitRelease({
           version: input.requestedVersion,
-          alreadyOnDisk: requestedOnDisk ?? false,
+          cachedRuntimeDir: requestedRuntimeDir,
+          requireLiveChannel: managedUpdateRefusal(policy.document, "preview") !== undefined,
+          mirror,
           releaseBaseUrl,
           githubToken,
         })
@@ -516,15 +553,21 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
           )
   ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
 
-  const resolvedRefusal = managedUpdateRefusal(policy.document, targetChannel);
+  const unverified = targetChannel === "unverified";
+  const resolvedRefusal = managedUpdateRefusal(
+    policy.document,
+    unverified ? "preview" : targetChannel,
+  );
   if (resolvedRefusal !== undefined) {
     return yield* new CliUpdateError({ reason: resolvedRefusal });
   }
 
-  if (targetChannel === "preview" && currentChannel !== "preview") {
+  if (unverified || (targetChannel === "preview" && currentChannel !== "preview")) {
     yield* Console.log(
       [
-        `${CLI_COMMAND_NAME}@${targetVersion} is a preview build.`,
+        unverified
+          ? `Could not verify the release channel for ${CLI_COMMAND_NAME}@${targetVersion}. It may be a preview build.`
+          : `${CLI_COMMAND_NAME}@${targetVersion} is a preview build.`,
         "  Preview builds are cut by maintainers from unreleased branches to exercise the release",
         "  pipeline. They can be broken, receive no fixes, and are never offered as updates; you",
         `  will have to switch back to ${currentChannel} yourself with \`${CLI_COMMAND_NAME} update --channel ${currentChannel} --allow-downgrade\`.`,
@@ -532,12 +575,16 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     );
     if (!(process.stdin.isTTY && process.stdout.isTTY)) {
       return yield* new CliUpdateError({
-        reason:
-          "Refusing to install a preview build without confirmation. Run this from a terminal to confirm, or pass --channel preview from an interactive shell.",
+        reason: unverified
+          ? "Refusing to install a build with an unverified release channel without confirmation. Run this from a terminal to confirm."
+          : "Refusing to install a preview build without confirmation. Run this from a terminal to confirm, or pass --channel preview from an interactive shell.",
       });
     }
     const confirmed = yield* Prompt.run(
-      Prompt.Confirm({ message: "Install the preview build anyway?", initial: false }),
+      Prompt.Confirm({
+        message: unverified ? "Install this build anyway?" : "Install the preview build anyway?",
+        initial: false,
+      }),
     ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
     if (!confirmed) {
       yield* Console.log("Left as is.");
@@ -581,7 +628,10 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     });
   }
 
-  const alreadyOnDisk = requestedOnDisk ?? (yield* isRuntimeOnDisk(targetVersion));
+  const alreadyOnDisk =
+    (input.requestedVersion === undefined
+      ? yield* cachedRuntimeDir(targetVersion)
+      : requestedRuntimeDir) !== undefined;
 
   progress.heading(
     executableCurrent && restartPending
@@ -697,6 +747,17 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       );
     }),
   );
+
+  if (
+    !unverified &&
+    mirror === undefined &&
+    cliReleaseChannelForVersion(targetVersion) === "stable"
+  ) {
+    yield* writeFileStringAtomically({
+      filePath: path.join(runtime.versionDir, RELEASE_CHANNEL_FILE),
+      contents: `${targetVersion} ${targetChannel}\n`,
+    }).pipe(Effect.ignore);
+  }
 
   const launchedAs = (yield* HostProcess.IsExecutable) ? yield* resolveLauncherPath : undefined;
   const repointed = yield* repointLauncher({

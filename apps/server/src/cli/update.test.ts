@@ -97,8 +97,9 @@ it.effect("authenticates each release page until the requested channel is found"
       assert.equal(request.headers.authorization, "Bearer gh-token");
       const page = url.searchParams.get("page") ?? "";
       pages.push(page);
-      const tag_name = page === "1" ? "v1.2.4-preview.20260101.1" : "v1.2.3";
-      return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([{ tag_name }])));
+      const release =
+        page === "1" ? { tag_name: "v1.2.4" } : { tag_name: "v1.2.3", prerelease: false };
+      return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([release])));
     });
     const release = yield* resolveNewestRelease("stable").pipe(
       Effect.provideService(HostProcess.Environment, { GH_TOKEN: "gh-token" }),
@@ -230,6 +231,23 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
       );
       assert.include(error.message, "from Example Corp's update mirror");
       assert.deepStrictEqual(requested, ["https://updates.example.com"]);
+
+      const mismatch = yield* runWithPolicy(
+        { mode: "auto", allowNightly: false, feedUrl: "https://updates.example.com/t3code" },
+        { requestedVersion: "1.2.4" },
+        HttpClient.make((request) => {
+          assert.equal(request.url, "https://updates.example.com/t3code/latest-linux.yml");
+          assert.isUndefined(request.headers.authorization);
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response("version: 1.2.3\n")),
+          );
+        }),
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Architecture, "x64"),
+        Effect.provideService(HostProcess.Environment, { GH_TOKEN: "gh-token" }),
+      );
+      assert.include(mismatch.message, "Only stable releases can be installed.");
     }),
   );
 });
@@ -600,6 +618,10 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
       yield* fs.writeFileString(runtime.entryPath, "");
       yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
+      yield* fs.writeFileString(
+        path.join(runtime.versionDir, ".release-channel"),
+        `${targetVersion} stable\n`,
+      );
       const service = Layer.mock(BootService.BootService, {
         status: Effect.succeed<BootService.BootServiceStatus>({
           supported: true,
@@ -707,6 +729,10 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
           { mode: 0o755 },
         );
         yield* fs.writeFileString(targetRuntime.sentinelPath, "99.0.0\n");
+        yield* fs.writeFileString(
+          path.join(targetRuntime.versionDir, ".release-channel"),
+          "99.0.0 stable\n",
+        );
         const service = Layer.mock(BootService.BootService, {
           status: Effect.succeed<BootService.BootServiceStatus>({
             supported: true,
@@ -792,6 +818,15 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
             Layer.succeed(
               HttpClient.HttpClient,
               HttpClient.make((request) => {
+                if (new URL(request.url).origin === "https://api.github.com") {
+                  return Effect.succeed(
+                    HttpClientResponse.fromWeb(
+                      request,
+                      Response.json({ tag_name: "v99.0.0", prerelease: false }),
+                    ),
+                  );
+                }
+                assert.equal(new URL(request.url).origin, "https://mirror.example.com");
                 assert.isUndefined(request.headers.authorization);
                 return Effect.succeed(
                   HttpClientResponse.fromWeb(
@@ -807,6 +842,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       );
 
       assert.notInclude(error.message, "GitHub rejected");
+      assert.equal(error._tag, "PinnedRuntimeInstallError");
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.Architecture, "x64"),
@@ -1148,6 +1184,20 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
         assert.include(confirmed.output, `n1@${version} is a preview build.`);
         assert.include(stderrOutput.join(""), `${version} (preview)`);
         assert.isAbove(runnerCalls, 0);
+
+        const offline = yield* runUpdate({
+          ...updateInput,
+          channel: undefined,
+          requestedVersion: version,
+        }).pipe(
+          Effect.flip,
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("unexpected lookup for a known preview")),
+          ),
+          Effect.provide(makeLayer()),
+        );
+        assert.include(offline.message, "Refusing to install a preview build without confirmation");
       }).pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HostProcess.Architecture, "x64"),
@@ -1156,7 +1206,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
   );
 
   it.effect(
-    "checks GitHub release metadata for uncached explicit version pins marked prerelease",
+    "checks GitHub prerelease metadata for explicit pins, including legacy caches and custom archive hosts",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -1198,55 +1248,65 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
           assumeYes: true,
         };
 
-        const policyError = yield* runUpdate(pinInput).pipe(
-          Effect.flip,
-          Effect.provide(
-            Layer.mergeAll(
-              service,
-              Layer.succeed(ProcessRunner.ProcessRunner, unrelatedLsof),
-              ManagedPolicy.layerTest({
-                schemaVersion: 1,
-                organization: "Example Corp",
-                limits: { updates: { mode: "auto", allowNightly: false } },
+        const pinLayers = (client: HttpClient.HttpClient, updates?: ManagedUpdatesPolicy) =>
+          Layer.mergeAll(
+            service,
+            Layer.succeed(
+              ProcessRunner.ProcessRunner,
+              ProcessRunner.ProcessRunner.of({
+                run: (input) => {
+                  if (input.args?.includes("--version"))
+                    return Effect.succeed(preflightOutput("n1 v0.1.1\n"));
+                  if (input.args?.includes("__service-preflight"))
+                    return Effect.succeed(
+                      preflightOutput(
+                        JSON.stringify({
+                          status: "ready",
+                          version: pinInput.requestedVersion,
+                          launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+                        }),
+                      ),
+                    );
+                  return unrelatedLsof.run(input);
+                },
               }),
-              Layer.succeed(HttpClient.HttpClient, httpClient),
-              Layer.fresh(TestConsole.layer),
             ),
-          ),
-        );
+            ManagedPolicy.layerTest(
+              updates === undefined
+                ? undefined
+                : {
+                    schemaVersion: 1,
+                    organization: "Example Corp",
+                    limits: { updates },
+                  },
+            ),
+            Layer.succeed(HttpClient.HttpClient, client),
+            Layer.fresh(TestConsole.layer),
+          );
+        const stableOnly = (client: HttpClient.HttpClient) =>
+          runUpdate(pinInput).pipe(
+            Effect.flip,
+            Effect.provide(pinLayers(client, { mode: "auto", allowNightly: false })),
+          );
+        const policyError = yield* stableOnly(httpClient);
         assert.equal(
           policyError.message,
           "Example Corp manages N1 Code updates. Only stable releases can be installed.",
         );
 
-        // A rate-limited tag lookup must not be read as "stable" and slip past the same policy.
-        const rateLimitedError = yield* runUpdate(pinInput).pipe(
-          Effect.flip,
-          Effect.provide(
-            Layer.mergeAll(
-              service,
-              Layer.succeed(ProcessRunner.ProcessRunner, unrelatedLsof),
-              ManagedPolicy.layerTest({
-                schemaVersion: 1,
-                organization: "Example Corp",
-                limits: { updates: { mode: "auto", allowNightly: false } },
-              }),
-              Layer.succeed(
-                HttpClient.HttpClient,
-                HttpClient.make((request) =>
-                  Effect.succeed(
-                    HttpClientResponse.fromWeb(
-                      request,
-                      new Response("rate limited", { status: 403 }),
-                    ),
-                  ),
-                ),
-              ),
-              Layer.fresh(TestConsole.layer),
-            ),
-          ),
+        const unavailable = HttpClient.make((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 403 }))),
         );
+        const rateLimitedError = yield* stableOnly(unavailable);
         assert.include(rateLimitedError.message, "Could not confirm whether n1@0.1.1");
+        const customHost = Effect.provideService(HostProcess.Environment, {
+          T3CODE_RELEASE_BASE_URL: "https://mirror.example.com/n1",
+        });
+        assert.equal((yield* stableOnly(httpClient).pipe(customHost)).message, policyError.message);
+        assert.equal(
+          (yield* stableOnly(unavailable).pipe(customHost)).message,
+          policyError.message,
+        );
 
         const nonInteractive = yield* runUpdate(pinInput).pipe(
           Effect.exit,
@@ -1256,15 +1316,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
               output: lines.map(String).join("\n"),
             })),
           ),
-          Effect.provide(
-            Layer.mergeAll(
-              service,
-              Layer.succeed(ProcessRunner.ProcessRunner, unrelatedLsof),
-              ManagedPolicy.layerTest(),
-              Layer.succeed(HttpClient.HttpClient, httpClient),
-              Layer.fresh(TestConsole.layer),
-            ),
-          ),
+          Effect.provide(pinLayers(httpClient)),
         );
         const nonInteractiveError = Option.getOrUndefined(
           Exit.findErrorOption(nonInteractive.exit),
@@ -1286,22 +1338,57 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
             return yield* runUpdate(pinInput).pipe(
               Effect.provideService(Terminal.Terminal, answering("y")),
               Effect.flip,
-              Effect.provide(
-                Layer.mergeAll(
-                  service,
-                  Layer.succeed(ProcessRunner.ProcessRunner, unrelatedLsof),
-                  ManagedPolicy.layerTest(),
-                  Layer.succeed(HttpClient.HttpClient, httpClient),
-                  Layer.fresh(TestConsole.layer),
-                ),
-              ),
+              Effect.provide(pinLayers(httpClient)),
             );
           }),
         );
         stderrSpy.mockRestore();
         assert.include(stderrOutput.join(""), "0.1.1 (preview)");
         assert.include(confirmedError.message, "No release archive was found for n1@0.1.1");
-        assert.equal(seenTagUrls.length, 3);
+        const runtime = pinnedRuntimePaths(path, baseDir, pinInput.requestedVersion, "linux");
+        yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
+        yield* fs.writeFileString(runtime.entryPath, "");
+        yield* fs.writeFileString(runtime.sentinelPath, "0.1.1\n");
+        assert.equal((yield* stableOnly(httpClient)).message, policyError.message);
+        assert.equal((yield* stableOnly(unavailable)).message, policyError.message);
+        const cachedPreview = yield* runUpdate(pinInput).pipe(
+          Effect.flip,
+          Effect.provide(pinLayers(httpClient)),
+        );
+        assert.include(
+          cachedPreview.message,
+          "Refusing to install a preview build without confirmation",
+        );
+        assert.equal(seenTagUrls.length, 6);
+
+        // An offline confirmation is for one switch, not proof that the channel was stable.
+        const offline = runUpdate(pinInput).pipe(Effect.provide(pinLayers(unavailable)));
+        assert.include((yield* Effect.flip(offline)).message, "unverified release channel");
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* asTerminal;
+            yield* offline.pipe(Effect.provideService(Terminal.Terminal, answering("y")));
+          }),
+        );
+        assert.include((yield* Effect.flip(offline)).message, "unverified release channel");
+
+        const stable = HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({ tag_name: "v0.1.1", prerelease: false }),
+            ),
+          ),
+        );
+        yield* runUpdate(pinInput).pipe(Effect.provide(pinLayers(stable)));
+        yield* runUpdate(pinInput).pipe(
+          Effect.provide(
+            pinLayers(
+              HttpClient.make(() => Effect.die("unexpected lookup for a known stable release")),
+            ),
+          ),
+        );
+        assert.equal((yield* stableOnly(httpClient)).message, policyError.message);
       }).pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HostProcess.Architecture, "x64"),
