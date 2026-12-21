@@ -24,6 +24,13 @@ export const withWorkspaceLease = <A, E, R>(
     );
   });
 
+// Keep the spelling used by cleanup and the real path used by Git. Take each
+// key once, in a stable order even when two merges swap source and target.
+export const withWorkspaceLeases = <A, E, R>(
+  paths: ReadonlyArray<string>,
+  effect: Effect.Effect<A, E, R>,
+) => [...new Set(paths)].sort().reduceRight((work, key) => withWorkspaceLease(key, work), effect);
+
 // A restore rewrites files under its directory, so it must exclude provider
 // startup in any overlapping workspace: symlink aliases, parents, and children.
 // Kept apart from withWorkspaceLease because that lease is non-reentrant and
@@ -101,7 +108,9 @@ const withReservation =
       Effect.flatMap((canonical) => {
         const reservation: Reservation = { cwd: canonical, kind };
         return reserve(path, reservation).pipe(
-          Effect.andThen(effect),
+          Effect.andThen(
+            kind === "turn-start" ? withWorkspaceLeases([cwd, canonical], effect) : effect,
+          ),
           Effect.ensuring(release(reservation)),
         );
       }),
@@ -110,5 +119,5 @@ const withReservation =
 /** Exclusive over every overlapping workspace while checkpoint files are restored. */
 export const withCheckpointRestoreReservation = withReservation("restore");
 
-/** Waits out overlapping restores; turn startups never wait on each other. */
+/** Waits out overlapping restores and leases this checkout through provider startup. */
 export const withTurnStartReservation = withReservation("turn-start");

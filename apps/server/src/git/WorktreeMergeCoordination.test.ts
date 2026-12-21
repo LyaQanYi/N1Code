@@ -72,6 +72,8 @@ function makeShell(input: {
   } as unknown as OrchestrationV2ThreadShell;
 }
 
+const idleSnapshot = () => Effect.succeed({ threads: [], archivedThreads: [] });
+
 describe("WorktreeMergeCoordination", () => {
   const tempDirs: Array<string> = [];
 
@@ -128,6 +130,7 @@ describe("WorktreeMergeCoordination", () => {
         let projectLookupCalls = 0;
         const throwingDeps: MergeTargetDependencies = {
           threadManagement: {
+            getShellSnapshot: idleSnapshot,
             getThreadShell: (id) =>
               id === childThreadId
                 ? Effect.succeed(childShell)
@@ -162,6 +165,7 @@ describe("WorktreeMergeCoordination", () => {
         // Missing (null) parent shell must also fail closed without falling back to project.workspaceRoot.
         const missingParentDeps: MergeTargetDependencies = {
           threadManagement: {
+            getShellSnapshot: idleSnapshot,
             getThreadShell: (id) => Effect.succeed(id === childThreadId ? childShell : null),
             getThreadRecords: () => Effect.succeed({ runs: [] } as never),
           },
@@ -215,6 +219,7 @@ describe("WorktreeMergeCoordination", () => {
 
         const depsWithParentWt: MergeTargetDependencies = {
           threadManagement: {
+            getShellSnapshot: idleSnapshot,
             getThreadShell: (id) =>
               Effect.succeed(id === childThreadId ? childShell : parentWithWt),
             getThreadRecords: () => Effect.succeed({ runs: [] }),
@@ -258,6 +263,7 @@ describe("WorktreeMergeCoordination", () => {
           { childThreadId },
           {
             threadManagement: {
+              getShellSnapshot: idleSnapshot,
               getThreadShell: (id) =>
                 Effect.succeed(id === childThreadId ? childShell : parentNoWt),
               getThreadRecords: () => Effect.succeed({ runs: [] }),
@@ -302,6 +308,7 @@ describe("WorktreeMergeCoordination", () => {
         let stateAfterChildCheck: ParentState = "idle";
         const deps: MergeTargetDependencies = {
           threadManagement: {
+            getShellSnapshot: idleSnapshot,
             getThreadShell: (id) =>
               Effect.sync(() =>
                 id === childThreadId
@@ -489,6 +496,7 @@ describe("WorktreeMergeCoordination", () => {
 
         const deps: MergeTargetDependencies = {
           threadManagement: {
+            getShellSnapshot: projections.getShellSnapshot,
             getThreadShell: (id) => projections.getThreadShell(id),
             getThreadRecords: (threadId, fields, filter) =>
               projections.getThreadRecords(threadId, fields, filter),
@@ -502,6 +510,8 @@ describe("WorktreeMergeCoordination", () => {
         // Shell reports activeRunId === null for queued runs, yet SQLite eligibility check must reject mutating actions.
         const queuedShell = yield* projections.getThreadShell(childThreadId);
         expect(queuedShell?.activeRunId).toBeNull();
+        const queued = yield* projections.getShellSnapshot({ nonTerminalRunsOnly: true });
+        expect(queued.threads.map((thread) => thread.id)).toEqual([childThreadId]);
 
         for (const attempt of [
           { strategy: "squash" as const, cleanupWorktree: false },
@@ -586,6 +596,9 @@ describe("WorktreeMergeCoordination", () => {
           { runStatuses: NON_TERMINAL_MERGE_BLOCKING_RUN_STATUSES },
         );
         expect(nonTerminalAfterComplete.runs).toEqual([]);
+        expect(
+          (yield* projections.getShellSnapshot({ nonTerminalRunsOnly: true })).threads,
+        ).toEqual([]);
       }).pipe(
         Effect.provide(
           ProjectionStore.layer.pipe(
@@ -632,6 +645,8 @@ describe("WorktreeMergeCoordination", () => {
 
           const deps: MergeTargetDependencies = {
             threadManagement: {
+              getShellSnapshot: () =>
+                Effect.succeed({ threads: [parentShell], archivedThreads: [] }),
               getThreadShell: (id) =>
                 Effect.succeed(id === childThreadId ? childShell : parentShell),
               getThreadRecords: (id) =>
@@ -749,6 +764,7 @@ describe("WorktreeMergeCoordination", () => {
             let childShellReads = 0;
             const deps: MergeTargetDependencies = {
               threadManagement: {
+                getShellSnapshot: idleSnapshot,
                 getThreadShell: (id) =>
                   Effect.sync(() => {
                     if (id !== childThreadId) return parentShell;
@@ -822,6 +838,7 @@ describe("WorktreeMergeCoordination", () => {
             { childThreadId, strategy: "squash" },
             {
               threadManagement: {
+                getShellSnapshot: idleSnapshot,
                 getThreadShell: (id) =>
                   Effect.succeed(id === childThreadId ? childShell : busyParentShell),
                 getThreadRecords: () => Effect.succeed({ runs: [] }),
@@ -853,6 +870,7 @@ describe("WorktreeMergeCoordination", () => {
               { childThreadId, strategy: "squash", cleanupWorktree: false },
               {
                 threadManagement: {
+                  getShellSnapshot: idleSnapshot,
                   getThreadShell: (id) =>
                     Effect.succeed(id === childThreadId ? childShell : restrictedIdleParent),
                   getThreadRecords: (id) =>
@@ -903,6 +921,8 @@ describe("WorktreeMergeCoordination", () => {
           const projectId = ProjectId.make("project-ws-root-parent");
           const parentThreadId = ThreadId.make("thread-ws-parent-root");
           const childThreadId = ThreadId.make("thread-ws-child-root");
+          const alias = `${projectRoot}-alias`;
+          yield* Effect.promise(() => NodeFSP.symlink(projectRoot, alias, "junction"));
           yield* Effect.promise(() =>
             NodeFSP.writeFile(NodePath.join(childWtDir, "ws-root.txt"), "into root\n"),
           );
@@ -920,6 +940,7 @@ describe("WorktreeMergeCoordination", () => {
 
           const deps: MergeTargetDependencies = {
             threadManagement: {
+              getShellSnapshot: idleSnapshot,
               getThreadShell: (id) =>
                 Effect.sync(() =>
                   id === childThreadId
@@ -941,11 +962,43 @@ describe("WorktreeMergeCoordination", () => {
                 }),
             },
             projectService: {
-              getById: () =>
-                Effect.succeedSome({ id: projectId, workspaceRoot: projectRoot } as never),
+              getById: () => Effect.succeedSome({ id: projectId, workspaceRoot: alias } as never),
             },
           };
 
+          const childHeadBefore = git(childWtDir, ["rev-parse", "HEAD"]);
+          const other = makeShell({
+            id: ThreadId.make("another-local-thread"),
+            projectId,
+            branch: "main",
+            worktreePath: null,
+            activeRunId: RunId.make("another-local-run"),
+          });
+          for (const worktreePath of [null, projectRoot, childWtDir]) {
+            const blocked = yield* collectAndMergeChildWorktree(
+              { childThreadId, strategy: "squash", expectedParentThreadId: parentThreadId },
+              {
+                ...deps,
+                threadManagement: {
+                  ...deps.threadManagement,
+                  getShellSnapshot: ({ nonTerminalRunsOnly }) => {
+                    expect(nonTerminalRunsOnly).toBe(true);
+                    const peer = { ...other, worktreePath };
+                    return Effect.succeed(
+                      worktreePath === null
+                        ? { threads: [peer], archivedThreads: [] }
+                        : { threads: [], archivedThreads: [peer] },
+                    );
+                  },
+                },
+              },
+            ).pipe(Effect.flip);
+            expect(blocked.code).toBe("intermediate_parent_busy");
+            expect(blocked.detail).toContain(other.id);
+            expect(git(childWtDir, ["rev-parse", "HEAD"])).toBe(childHeadBefore);
+            expect(git(projectRoot, ["rev-parse", "HEAD"])).toBe(rootHeadBefore);
+          }
+          parentTurnsBusy = false;
           const busyErr = yield* collectAndMergeChildWorktree(
             { childThreadId, strategy: "squash", cleanupWorktree: false },
             deps,
@@ -978,13 +1031,14 @@ describe("WorktreeMergeCoordination", () => {
             ),
           );
           yield* Deferred.await(finalCheck);
+          const realRoot = yield* Effect.promise(() => NodeFSP.realpath(projectRoot));
           const startup = yield* withWorkspaceLease(
-            NodePath.resolve(projectRoot),
+            realRoot,
             Effect.sync(() => git(projectRoot, ["rev-parse", "HEAD"])),
           ).pipe(Effect.forkChild({ startImmediately: true }));
           yield* Deferred.succeed(allowWrite, undefined);
           const { target, result } = yield* Fiber.join(merge);
-          expect(target.parentCwd).toBe(projectRoot);
+          expect(target.parentCwd).toBe(alias);
           expect(result.merged).toBe(true);
           expect(yield* Fiber.join(startup)).toBe(result.commitSha);
           expect(

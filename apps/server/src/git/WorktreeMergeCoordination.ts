@@ -16,8 +16,12 @@ import * as Schema from "effect/Schema";
 import type * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
-import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
-import { collectAndMergeWorktree, readWorktreeHeadSha } from "./WorktreeCollectMergeService.ts";
+import { withWorkspaceLeases } from "../workspace/workspaceLease.ts";
+import {
+  canonicalizePath,
+  collectAndMergeWorktree,
+  readWorktreeHeadSha,
+} from "./WorktreeCollectMergeService.ts";
 
 export type WorktreeMergeThreadLookupError =
   | Orchestrator.OrchestratorV2Error
@@ -70,6 +74,13 @@ export class WorktreeMergeCoordinationError extends Schema.TaggedError<
 
 export interface MergeTargetDependencies {
   readonly threadManagement: {
+    readonly getShellSnapshot: (options: { readonly nonTerminalRunsOnly: true }) => Effect.Effect<
+      {
+        readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
+        readonly archivedThreads: ReadonlyArray<OrchestrationV2ThreadShell>;
+      },
+      WorktreeMergeThreadLookupError
+    >;
     readonly getThreadShell: (
       threadId: ThreadId,
     ) => Effect.Effect<OrchestrationV2ThreadShell | null, WorktreeMergeThreadLookupError>;
@@ -121,6 +132,35 @@ function errorCauseDetail(cause: unknown): string {
   return String(cause);
 }
 
+const resolveProjectWorkspaceRoot = (
+  deps: MergeTargetDependencies,
+  projectId: ProjectId,
+  cwd: string,
+) =>
+  deps.projectService.getById(projectId).pipe(
+    Effect.mapError(
+      (cause) =>
+        new WorktreeMergeCoordinationError({
+          code: "project_lookup_failed",
+          cwd,
+          detail: `Failed to resolve project ${projectId}: ${errorCauseDetail(cause)}`,
+          cause,
+        }),
+    ),
+    Effect.flatMap((project) => {
+      const root = Option.getOrUndefined(project)?.workspaceRoot;
+      return root
+        ? Effect.succeed(root)
+        : Effect.fail(
+            new WorktreeMergeCoordinationError({
+              code: "parent_workspace_unresolvable",
+              cwd,
+              detail: `Could not resolve workspace directory for project ${projectId}.`,
+            }),
+          );
+    }),
+  );
+
 /**
  * Resolves the merge target checkout for a child worktree thread fail-closed.
  * Only falls back to project.workspaceRoot when the parent thread is confirmed to exist with no worktree
@@ -171,32 +211,6 @@ export const resolveMergeTarget = Effect.fn("WorktreeMergeCoordination.resolveMe
       });
     }
 
-    const resolveProjectWorkspaceRoot = (projectId: ProjectId) =>
-      deps.projectService.getById(projectId).pipe(
-        Effect.mapError(
-          (cause) =>
-            new WorktreeMergeCoordinationError({
-              code: "project_lookup_failed",
-              cwd: childShell.worktreePath ?? "",
-              detail: `Failed to resolve project ${projectId}: ${errorCauseDetail(cause)}`,
-              cause,
-            }),
-        ),
-        Effect.flatMap((project) => {
-          const workspaceRoot = Option.getOrUndefined(project)?.workspaceRoot;
-          if (!workspaceRoot) {
-            return Effect.fail(
-              new WorktreeMergeCoordinationError({
-                code: "parent_workspace_unresolvable",
-                cwd: childShell.worktreePath ?? "",
-                detail: `Could not resolve parent workspace directory for thread ${input.childThreadId}.`,
-              }),
-            );
-          }
-          return Effect.succeed(workspaceRoot);
-        }),
-      );
-
     const parentThreadId = childShell.lineage.parentThreadId;
     let parentCwd: string;
     if (parentThreadId !== null) {
@@ -227,9 +241,17 @@ export const resolveMergeTarget = Effect.fn("WorktreeMergeCoordination.resolveMe
       parentCwd =
         parentThread.worktreePath !== null
           ? parentThread.worktreePath
-          : yield* resolveProjectWorkspaceRoot(parentThread.projectId);
+          : yield* resolveProjectWorkspaceRoot(
+              deps,
+              parentThread.projectId,
+              childShell.worktreePath,
+            );
     } else {
-      parentCwd = yield* resolveProjectWorkspaceRoot(childShell.projectId);
+      parentCwd = yield* resolveProjectWorkspaceRoot(
+        deps,
+        childShell.projectId,
+        childShell.worktreePath,
+      );
     }
 
     return {
@@ -408,6 +430,49 @@ const assertIntermediateParentMergeable = Effect.fn(
   return parent;
 });
 
+// Startup leases end when the provider starts. Check runs already using either
+// checkout while new starts are excluded, before even snapshotting the child.
+const assertSharedCheckoutsIdle = Effect.fn("WorktreeMergeCoordination.assertSharedCheckoutsIdle")(
+  function* (
+    deps: MergeTargetDependencies,
+    leaseKeys: ReadonlyArray<string>,
+    target: ResolvedMergeTarget,
+    callerId: ThreadId | undefined,
+  ) {
+    const snapshot = yield* deps.threadManagement
+      .getShellSnapshot({ nonTerminalRunsOnly: true })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new WorktreeMergeCoordinationError({
+              code: "parent_lookup_failed",
+              cwd: target.parentCwd,
+              detail: `Failed to check threads sharing the merge checkouts: ${errorCauseDetail(cause)}`,
+              cause,
+            }),
+        ),
+      );
+    const roots = new Map<ProjectId, string>();
+    for (const thread of [...snapshot.threads, ...snapshot.archivedThreads]) {
+      if (thread.id === callerId) continue;
+      let cwd = thread.worktreePath ?? roots.get(thread.projectId);
+      if (cwd === undefined) {
+        cwd = yield* resolveProjectWorkspaceRoot(deps, thread.projectId, target.parentCwd);
+        roots.set(thread.projectId, cwd);
+      }
+      const checkout = yield* Effect.promise(() => canonicalizePath(cwd));
+      if (leaseKeys.includes(checkout)) {
+        return yield* new WorktreeMergeCoordinationError({
+          code:
+            thread.id === target.childShell.id ? "child_runs_active" : "intermediate_parent_busy",
+          cwd,
+          detail: `Thread ${thread.id} has a non-terminal run in ${cwd}. Wait for it to finish before merging.`,
+        });
+      }
+    }
+  },
+);
+
 export interface CollectAndMergeChildWorktreeInput extends ResolveMergeTargetInput {
   readonly strategy: GitCollectAndMergeStrategy;
   readonly commitMessage?: string | undefined;
@@ -451,9 +516,18 @@ export const collectAndMergeChildWorktree = Effect.fn(
     });
   }
 
-  // Local threads write to the project root, even when no parent thread owns the checkout.
-  const parentLeaseKey = mutating ? NodePath.resolve(target.parentCwd) : null;
-  const childLeaseKey = mutating ? NodePath.resolve(target.childWorktreePath) : null;
+  const leaseKeys = mutating
+    ? [
+        NodePath.resolve(target.parentCwd),
+        NodePath.resolve(target.childWorktreePath),
+        ...(yield* Effect.promise(() =>
+          Promise.all([
+            canonicalizePath(target.parentCwd),
+            canonicalizePath(target.childWorktreePath),
+          ]),
+        )),
+      ]
+    : [];
 
   const mergeWithChildCheck = Effect.gen(function* () {
     const { pinnedChildHeadSha } = yield* assertChildMergeEligibleAndPinHead(
@@ -464,6 +538,9 @@ export const collectAndMergeChildWorktree = Effect.fn(
       },
       deps,
     );
+    if (mutating) {
+      yield* assertSharedCheckoutsIdle(deps, leaseKeys, target, input.expectedParentThreadId);
+    }
 
     return yield* collectAndMergeWorktree({
       parentCwd: target.parentCwd,
@@ -487,14 +564,7 @@ export const collectAndMergeChildWorktree = Effect.fn(
     });
   });
 
-  // Always acquire parent lease before child lease so concurrent merges and turn startups stay deadlock-free.
-  const childLeased =
-    childLeaseKey === null || childLeaseKey === parentLeaseKey
-      ? mergeWithChildCheck
-      : withWorkspaceLease(childLeaseKey, mergeWithChildCheck);
-  const result = yield* parentLeaseKey === null
-    ? childLeased
-    : withWorkspaceLease(parentLeaseKey, childLeased);
+  const result = yield* withWorkspaceLeases(leaseKeys, mergeWithChildCheck);
 
   return { target, result };
 });

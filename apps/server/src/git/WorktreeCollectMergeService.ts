@@ -383,7 +383,7 @@ function runGit(
   );
 }
 
-async function canonicalizePath(targetPath: string): Promise<string> {
+export async function canonicalizePath(targetPath: string): Promise<string> {
   try {
     return await NodeFSP.realpath(targetPath);
   } catch {

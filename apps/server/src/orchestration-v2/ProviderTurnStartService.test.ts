@@ -2586,7 +2586,7 @@ effectIt.effect.each([
     }).pipe(Effect.provide(Path.layer)),
 );
 
-effectIt.effect.each(["local", "worktree"])(
+effectIt.effect.each(["local", "local alias", "worktree"])(
   "reads current startup state after waiting for the %s workspace lease",
   (mode) =>
     Effect.gen(function* () {
@@ -2595,15 +2595,21 @@ effectIt.effect.each(["local", "worktree"])(
       const readEntered = yield* Deferred.make<void>();
       const harness = makeLocalCommandHarness({
         text: "Continue",
-        ...(mode === "local" ? { workspaceRoot: cwd } : { worktreePath: cwd }),
+        ...(mode === "worktree" ? { worktreePath: cwd } : { workspaceRoot: cwd }),
+        fileSystem: FileSystem.makeNoop({
+          exists: () => Effect.succeed(true),
+          realPath: (path) =>
+            Effect.succeed(mode === "local alias" && path === cwd ? `${cwd}-real` : path),
+        }),
         failReadsAfterRunning: true,
       });
       harness.getThreadRecords.mockImplementationOnce(() =>
         Deferred.succeed(readEntered, undefined).pipe(Effect.as(harness.projection())),
       );
-      const holder = yield* withWorkspaceLease(cwd, Deferred.await(release)).pipe(
-        Effect.forkChild({ startImmediately: true }),
-      );
+      const holder = yield* withWorkspaceLease(
+        mode === "local alias" ? `${cwd}-real` : cwd,
+        Deferred.await(release),
+      ).pipe(Effect.forkChild({ startImmediately: true }));
       const startup = yield* harness.start.pipe(Effect.forkChild({ startImmediately: true }));
       yield* Deferred.await(readEntered);
       expect(harness.getTurnStartContext).not.toHaveBeenCalled();
