@@ -424,6 +424,7 @@ export function Composer(props: {
     context: OrchestrationMessageContext | undefined,
   ) => Promise<string | null>;
   readonly placeholder?: string;
+  readonly sendBlocked?: boolean;
   /** True when the thread's workspace folder is missing; blocks sending new messages. */
   readonly workspaceMissing?: boolean;
   /** Shown above the draft, like apps/mobile's new-task context controls. */
@@ -643,6 +644,7 @@ export function Composer(props: {
   const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
   const canSend =
     hasContent &&
+    !props.sendBlocked &&
     !workspaceBlocked &&
     attachmentBlock === null &&
     !operateDenied &&

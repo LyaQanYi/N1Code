@@ -7,6 +7,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
+  type ProjectResolveConfigResult,
   type VcsListRefsResult,
 } from "@n1code/contracts";
 import * as Effect from "effect/Effect";
@@ -142,7 +143,7 @@ function project(environment: string, id: string): EnvironmentProject {
   };
 }
 
-function setup() {
+function setup(readConfig?: () => Partial<ProjectResolveConfigResult>) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   vi.clearAllMocks();
@@ -208,7 +209,7 @@ function setup() {
     AsyncResult.success({ authenticated: true, scopes: [AuthFilesystemReadScope] }),
   );
   mocks.session.mockReturnValue(session);
-  const resolvedConfig = Atom.make(
+  const resolvedConfig = Atom.make(() =>
     AsyncResult.success({
       status: "missing" as const,
       fileName: null,
@@ -230,6 +231,7 @@ function setup() {
         defaultModelSelection: "environment" as const,
       },
       error: null,
+      ...readConfig?.(),
     }),
   );
   mocks.resolveConfig.mockReturnValue(resolvedConfig);
@@ -329,6 +331,35 @@ it("keeps the draft on a project the screen picks as it mounts", async () => {
     environmentId: "two",
     projectId: "b",
   });
+});
+
+it("blocks the outbox for an invalid project file until a retry clears the error", async () => {
+  let invalid = true;
+  using screen = setup(() =>
+    invalid ? { status: "invalid", fileName: "n1.json", filePath: "/a/n1.json" } : {},
+  );
+  mocks.serverConfig.mockReturnValue(null);
+  mocks.projects.mockReturnValue([{ ...screen.projects[0]!, defaultThreadEnvMode: "local" }]);
+  await screen.render(true);
+  act(() =>
+    mocks.writeSettings(screen.current.draftKey, {
+      text: "Fix the build",
+      modelSelection: { instanceId: "codex", model: "test-model" },
+    }),
+  );
+  const metadata = {
+    commandId: "command-1",
+    messageId: "message-1",
+    threadId: "thread-1",
+    createdAt: "2026-10-26T00:00:00Z",
+  };
+  expect(screen.current.projectConfigError).toContain("n1.json");
+  expect(screen.current.buildPendingTaskMessage(metadata)).toBeNull();
+
+  invalid = false;
+  act(() => screen.current.refreshProjectConfig());
+  expect(screen.current.projectConfigError).toBeNull();
+  expect(screen.current.buildPendingTaskMessage(metadata)?.creation?.workspaceMode).toBe("local");
 });
 
 it("does not send a saved draft to another project after its project is removed", async () => {

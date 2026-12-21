@@ -136,6 +136,39 @@ function makeResolvedConfig(input: {
   };
 }
 
+function setupSend() {
+  const configQueryAtom = Atom.make<AsyncResult.AsyncResult<ProjectResolveConfigResult, never>>(
+    AsyncResult.initial(),
+  );
+  mocks.projectAtom.mockReturnValue(Atom.make(project));
+  mocks.configValueAtom.mockReturnValue(Atom.make(makeServerConfig()));
+  mocks.composerSettingsAtom.mockReturnValue(
+    Atom.make({
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    }),
+  );
+  mocks.resolveConfig.mockReset().mockReturnValue(configQueryAtom);
+  mocks.enqueueNewChat.mockReset().mockResolvedValue({ outcome: "sent" });
+  const input = {
+    draft: {
+      threadId: ThreadId.make("thread-unsettled"),
+      environmentId,
+      projectId,
+      workspaceMode: null,
+      baseBranch: "main",
+      startFromOrigin: null,
+      repositories: null,
+    },
+    text: "hello",
+    attachments: [],
+    currentBranch: "main",
+    isGitRepo: true,
+    tracksGitRepositories: false,
+    projectHasThreads: false,
+  };
+  return { configQueryAtom, input };
+}
+
 describe("Mobile Nitro newChat project config resolution", () => {
   it("1. respects n1.json only with source 'n1.json'", () => {
     const config = makeServerConfig();
@@ -180,16 +213,33 @@ describe("Mobile Nitro newChat project config resolution", () => {
     );
   });
 
-  it("4. does not fall back to t3.json when n1.json is corrupted", () => {
-    const config = makeServerConfig();
+  it("4. rejects invalid n1.json before enqueueing whether resolved before or during send", async () => {
+    const { configQueryAtom, input } = setupSend();
+    const errorMessage =
+      "Failed to decode project config at /repos/nitro/n1.json: Unexpected token";
     const invalid = makeResolvedConfig({
       status: "invalid",
       fileName: "n1.json",
-      errorMessage: "Failed to decode project config at /repos/nitro/n1.json: Unexpected token",
+      errorMessage,
     });
-    expect(defaultWorkspaceMode(config, project, invalid)).toBe("local");
-    expect(resolvedProjectSettingsOf(config, project, invalid).sources.defaultThreadEnvMode).toBe(
-      "environment",
+    const pending = startNewChat(input);
+    appAtomRegistry.set(configQueryAtom, AsyncResult.success(invalid));
+    expect(await pending).toEqual({ failure: errorMessage });
+    const settled = await startNewChat({
+      ...input,
+      draft: { ...input.draft, workspaceMode: "local" },
+      resolvedConfig: { ...invalid, error: null },
+    });
+    expect(settled.failure).toContain("n1.json");
+    expect(mocks.enqueueNewChat).not.toHaveBeenCalled();
+
+    const retry = await startNewChat({
+      ...input,
+      resolvedConfig: makeResolvedConfig({ status: "missing" }),
+    });
+    expect(retry.failure).toBeNull();
+    expect(mocks.enqueueNewChat).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceMode: "local" }),
     );
   });
 
@@ -228,43 +278,15 @@ describe("Mobile Nitro newChat project config resolution", () => {
   });
 
   it("awaits projects.resolveConfig in startNewChat when workspaceMode is unsettled and reuses settled resolvedConfig", async () => {
-    const serverConfig = makeServerConfig();
+    const { configQueryAtom, input } = setupSend();
     const n1 = makeResolvedConfig({
       status: "valid",
       fileName: "n1.json",
       file: { defaultThreadEnvMode: "worktree" },
     });
-    const configQueryAtom = Atom.make<AsyncResult.AsyncResult<ProjectResolveConfigResult, never>>(
-      AsyncResult.initial(),
-    );
-    mocks.projectAtom.mockReturnValue(Atom.make(project));
-    mocks.configValueAtom.mockReturnValue(Atom.make(serverConfig));
-    mocks.composerSettingsAtom.mockReturnValue(
-      Atom.make({
-        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-      }),
-    );
-    mocks.resolveConfig.mockReset().mockReturnValue(configQueryAtom);
-    mocks.enqueueNewChat.mockReset().mockResolvedValue({ outcome: "sent" });
 
     // Unsettled screen: draft.workspaceMode is null and resolvedConfig is omitted.
-    const pendingSend = startNewChat({
-      draft: {
-        threadId: ThreadId.make("thread-unsettled"),
-        environmentId,
-        projectId,
-        workspaceMode: null,
-        baseBranch: "main",
-        startFromOrigin: null,
-        repositories: null,
-      },
-      text: "hello",
-      attachments: [],
-      currentBranch: "main",
-      isGitRepo: true,
-      tracksGitRepositories: false,
-      projectHasThreads: false,
-    });
+    const pendingSend = startNewChat(input);
     appAtomRegistry.set(configQueryAtom, AsyncResult.success(n1));
     const unsettledResult = await pendingSend;
     expect(unsettledResult).toEqual({ failure: null, queued: false });
@@ -279,21 +301,8 @@ describe("Mobile Nitro newChat project config resolution", () => {
     mocks.resolveConfig.mockClear();
     mocks.enqueueNewChat.mockClear();
     const settledResult = await startNewChat({
-      draft: {
-        threadId: ThreadId.make("thread-settled"),
-        environmentId,
-        projectId,
-        workspaceMode: null,
-        baseBranch: "main",
-        startFromOrigin: null,
-        repositories: null,
-      },
-      text: "hello settled",
-      attachments: [],
-      currentBranch: "main",
-      isGitRepo: true,
-      tracksGitRepositories: false,
-      projectHasThreads: false,
+      ...input,
+      draft: { ...input.draft, threadId: ThreadId.make("thread-settled") },
       resolvedConfig: n1,
     });
     expect(settledResult).toEqual({ failure: null, queued: false });

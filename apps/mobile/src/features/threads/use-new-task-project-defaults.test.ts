@@ -110,6 +110,7 @@ describe("resolveNewTaskProjectDefaults (Mobile RN)", () => {
     expect(result.defaultWorkspaceMode).toBe("worktree");
     expect(result.projectSettings.sources.defaultThreadEnvMode).toBe("n1.json");
     expect(result.defaultWorkspaceModeSettled).toBe(true);
+    expect(result.projectConfigError).toBeNull();
   });
 
   it("2. respects t3.json only with source 't3.json'", () => {
@@ -144,21 +145,20 @@ describe("resolveNewTaskProjectDefaults (Mobile RN)", () => {
     expect(result.projectSettings.sources.defaultThreadEnvMode).toBe("n1.json");
   });
 
-  it("4. ignores corrupted n1.json and falls back to environment defaults without reading t3.json", () => {
+  it("4. surfaces the server error instead of silently using local for corrupted n1.json", () => {
+    const errorMessage = "Failed to decode project config at /repos/demo/n1.json: Unexpected token";
     const result = resolveNewTaskProjectDefaults({
       serverConfig: makeServerConfig(),
       project: baseProject,
       resolvedConfig: makeResolvedConfig({
         status: "invalid",
         fileName: "n1.json",
-        errorMessage: "Failed to decode project config at /repos/demo/n1.json: Unexpected token",
+        errorMessage,
       }),
       resolvedConfigPending: false,
       projectHasThreads: true,
     });
-    expect(result.defaultWorkspaceMode).toBe("local");
-    expect(result.projectSettings.sources.defaultThreadEnvMode).toBe("environment");
-    expect(result.projectConfig?.status).toBe("invalid");
+    expect(result.projectConfigError).toBe(errorMessage);
   });
 
   it("5. honors explicit project override over n1.json", () => {

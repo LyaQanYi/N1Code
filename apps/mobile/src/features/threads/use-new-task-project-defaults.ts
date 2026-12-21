@@ -2,10 +2,11 @@ import { resolveFilesystemReadAccess } from "@n1code/client-runtime/state/filesy
 import { isScratchProject } from "@n1code/client-runtime/state/projects";
 import type { EnvironmentProject } from "@n1code/client-runtime/state/shell";
 import type { ProjectResolveConfigResult, ServerConfig } from "@n1code/contracts";
-import { DEFAULT_SERVER_SETTINGS } from "@n1code/contracts";
+import { DEFAULT_SERVER_SETTINGS, N1_PROJECT_FILE_NAME } from "@n1code/contracts";
 import { resolveNewThreadEnvMode, resolveProjectSettings } from "@n1code/shared/projectSettings";
+import { msg, useMessages } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
+import { m, type MessageResolver } from "../../i18n/messages";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useProjectHasThreads } from "../../state/project-has-threads";
@@ -13,16 +14,24 @@ import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession } from "../../state/session";
 
-export function resolveNewTaskProjectDefaults(input: {
-  readonly serverConfig: ServerConfig | null;
-  readonly project: EnvironmentProject | null;
-  readonly resolvedConfig: ProjectResolveConfigResult | null;
-  readonly resolvedConfigPending: boolean;
-  readonly projectHasThreads: boolean;
-}) {
+export function resolveNewTaskProjectDefaults(
+  input: {
+    readonly serverConfig: ServerConfig | null;
+    readonly project: EnvironmentProject | null;
+    readonly resolvedConfig: ProjectResolveConfigResult | null;
+    readonly resolvedConfigPending: boolean;
+    readonly projectHasThreads: boolean;
+  },
+  resolve: MessageResolver = m,
+) {
   const { serverConfig, project, resolvedConfig, resolvedConfigPending, projectHasThreads } = input;
   const isScratch =
     project !== null && isScratchProject(project, serverConfig?.scratchWorkspaceRoot);
+  const projectConfigError =
+    !isScratch && resolvedConfig?.status === "invalid"
+      ? resolvedConfig.error?.message.trim() ||
+        resolve(msg`Could not read '${{ name: resolvedConfig.fileName ?? N1_PROJECT_FILE_NAME }}'.`)
+      : null;
   const projectFile = resolvedConfig?.status === "valid" ? resolvedConfig.file : null;
   const projectFileSource = resolvedConfig?.status === "valid" ? resolvedConfig.fileName : null;
   const projectSettings = resolveProjectSettings(
@@ -48,6 +57,8 @@ export function resolveNewTaskProjectDefaults(input: {
     isScratch,
     projectSettings,
     projectConfig: resolvedConfig,
+    projectConfigError,
+    projectConfigPending: !isScratch && resolvedConfigPending,
     defaultWorkspaceMode,
     defaultWorkspaceModeSettled,
   };
@@ -60,6 +71,7 @@ export function resolveNewTaskProjectDefaults(input: {
  * Every read is a shared per-environment or per-project atom.
  */
 export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
+  const messages = useMessages();
   const serverConfig = useEnvironmentServerConfig(project?.environmentId ?? null);
   const hasWorkspace = project !== null && project.workspaceRoot !== "";
   const fileAccessSession = useEnvironmentQuery(
@@ -73,7 +85,7 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
       session: fileAccessSession.data,
       sessionError: fileAccessSession.error,
     },
-    m,
+    messages,
   );
   const fileAccessPending = hasWorkspace && fileAccess.isPending;
   const projectConfigQuery = useEnvironmentQuery(
@@ -88,11 +100,17 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
       : null,
   );
   const projectHasThreads = useProjectHasThreads(project);
-  return resolveNewTaskProjectDefaults({
-    serverConfig,
-    project,
-    resolvedConfig: (projectConfigQuery.data as ProjectResolveConfigResult | null) ?? null,
-    resolvedConfigPending: projectConfigQuery.isPending || fileAccessPending,
-    projectHasThreads,
-  });
+  return {
+    ...resolveNewTaskProjectDefaults(
+      {
+        serverConfig,
+        project,
+        resolvedConfig: projectConfigQuery.data,
+        resolvedConfigPending: projectConfigQuery.isPending || fileAccessPending,
+        projectHasThreads,
+      },
+      messages,
+    ),
+    refreshProjectConfig: projectConfigQuery.refresh,
+  };
 }

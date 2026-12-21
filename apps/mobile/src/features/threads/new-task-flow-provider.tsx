@@ -154,6 +154,9 @@ type NewTaskFlowContextValue = {
   readonly selectedProjectKey: string | null;
   readonly selectedModelKey: string | null;
   readonly workspaceMode: WorkspaceMode;
+  readonly projectConfigError: string | null;
+  readonly projectConfigPending: boolean;
+  readonly refreshProjectConfig: () => void;
   readonly isGitRepo: boolean;
   readonly isGitRepoKnown: boolean;
   /** The project tracks a Git folder, so a worktree is possible without a Git project folder. */
@@ -812,7 +815,12 @@ export function NewTaskFlowProvider(
     metadata: TurnCommandMetadata,
     options?: { readonly currentCheckoutBranch?: string | null },
   ): QueuedThreadMessage | null => {
-    if (!selectedProject || !selectedProjectDraftKey) {
+    if (
+      !selectedProject ||
+      !selectedProjectDraftKey ||
+      projectDefaults.projectConfigError !== null ||
+      projectDefaults.projectConfigPending
+    ) {
       return null;
     }
     const draft = getComposerDraftSnapshot(selectedProjectDraftKey);
@@ -966,6 +974,9 @@ export function NewTaskFlowProvider(
     selectedProjectKey,
     selectedModelKey,
     workspaceMode,
+    projectConfigError: projectDefaults.projectConfigError,
+    projectConfigPending: projectDefaults.projectConfigPending,
+    refreshProjectConfig: projectDefaults.refreshProjectConfig,
     isGitRepo,
     isGitRepoKnown: knownIsGitRepo !== null,
     tracksGitRepositories,

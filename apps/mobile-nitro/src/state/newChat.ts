@@ -11,6 +11,7 @@ import {
   EnvironmentId,
   MessageId,
   type ModelSelection,
+  N1_PROJECT_FILE_NAME,
   type OrchestrationMessageContext,
   ProjectId,
   type ProjectResolveConfigResult,
@@ -25,7 +26,7 @@ import { msg } from "gt-i18n";
 
 import { buildModelOptions } from "../features/modelPicker/modelOptions.ts";
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
-import { m as mNow } from "../i18n/messages.ts";
+import { m as mNow, type MessageResolver } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import type { DraftAttachment } from "./composerAttachments.ts";
 import { isScratchProject } from "@n1code/client-runtime/state/projects";
@@ -123,6 +124,17 @@ export function beginNewChatFromPullRequest(input: {
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current !== null) appAtomRegistry.set(newChatDraftAtom, { ...current, ...patch });
+}
+
+export function newChatProjectConfigError(
+  config: ProjectResolveConfigResult | null,
+  resolve: MessageResolver = mNow,
+): string | null {
+  if (config?.status !== "invalid") return null;
+  return (
+    config.error?.message.trim() ||
+    resolve(msg`Could not read '${{ name: config.fileName ?? N1_PROJECT_FILE_NAME }}'.`)
+  );
 }
 
 export function resolvedProjectSettingsOf(
@@ -286,17 +298,12 @@ export async function startNewChat(input: {
       ? settings.runtimeMode
       : defaultNewThreadRuntimeMode(config, project);
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
-  const needsProjectConfig =
-    canWorktree &&
-    draft.workspaceMode === null &&
-    resolveProjectSettings(config?.settings ?? DEFAULT_SERVER_SETTINGS, project.id, project)
-      .settings.defaultThreadEnvMode === null;
   const resolvedConfig =
     input.resolvedConfig !== undefined
       ? input.resolvedConfig
-      : needsProjectConfig
-        ? await readNitroProjectConfig(environmentId, project, config)
-        : null;
+      : await readNitroProjectConfig(environmentId, project, config);
+  const configError = newChatProjectConfigError(resolvedConfig);
+  if (configError !== null) return { failure: configError };
   const workspaceMode = canWorktree
     ? (draft.workspaceMode ??
       defaultWorkspaceMode(

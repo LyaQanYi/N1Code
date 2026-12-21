@@ -395,7 +395,21 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       // The composer stacks this 6pt above the bar; apps/mobile leaves 4.
       <View layout={{ paddingLeft: 7, paddingRight: 7, marginBottom: -2 }}>
         {editing ? contextControls : null}
-        {isScratchDraft ? null : workspaceControls}
+        {context.projectConfigError !== null ? (
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingRight: 8 }}>
+            <Text fontSize={14} color={theme.danger} numberOfLines={3} layout={{ flex: 1 }}>
+              {context.projectConfigError}
+            </Text>
+            <Button
+              label={m(msg("Retry"))}
+              compact
+              disabled={!context.projectConfigSettled}
+              onPress={context.refreshProjectConfig}
+            />
+          </View>
+        ) : isScratchDraft ? null : (
+          workspaceControls
+        )}
       </View>
     );
   const headingText = { fontSize: 24, fontWeight: "medium", color: theme.foreground } as const;
@@ -538,6 +552,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           bottomInset={insets.bottom}
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}
+          sendBlocked={context.projectConfigError !== null}
           onFocusChange={setFocused}
           onSend={send}
         />

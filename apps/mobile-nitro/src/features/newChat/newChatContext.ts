@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { buildHomeProjectScopes } from "@n1code/client-runtime/state/home-project-scopes";
 import { isScratchProject } from "@n1code/client-runtime/state/projects";
 import type { EnvironmentProject } from "@n1code/client-runtime/state/shell";
@@ -13,7 +13,12 @@ import { useMemo } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
-import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
+import {
+  defaultWorkspaceMode,
+  type NewChatDraft,
+  newChatProjectConfigError,
+  projectSettingsOf,
+} from "../../state/newChat.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -157,14 +162,14 @@ export function useNewChatContext(draft: NewChatDraft) {
     !isScratchDraft &&
     project.workspaceRoot !== "" &&
     canReadFiles;
-  const projectConfigResult = useAtomValue(
-    projectConfigActive
-      ? projectEnvironment.resolveConfig({
-          environmentId,
-          input: { cwd: project.workspaceRoot, projectId: project.id },
-        })
-      : NO_RESULT,
-  );
+  const projectConfigAtom = projectConfigActive
+    ? projectEnvironment.resolveConfig({
+        environmentId,
+        input: { cwd: project.workspaceRoot, projectId: project.id },
+      })
+    : NO_RESULT;
+  const projectConfigResult = useAtomValue(projectConfigAtom);
+  const refreshProjectConfig = useAtomRefresh(projectConfigAtom);
   const projectConfigSettled =
     !projectConfigActive ||
     (projectConfigResult._tag !== "Initial" && !projectConfigResult.waiting);
@@ -223,7 +228,9 @@ export function useNewChatContext(draft: NewChatDraft) {
     project,
     projectLabel,
     projectConfig,
+    projectConfigError: newChatProjectConfigError(projectConfig, m),
     projectConfigSettled,
+    refreshProjectConfig,
     projectHasThreads,
     branchesResult,
     branchList,
