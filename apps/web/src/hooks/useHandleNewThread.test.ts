@@ -2,7 +2,35 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import type { EnvironmentId, ProjectId, RuntimeMode } from "@n1code/contracts";
 
 const testState = vi.hoisted(() => {
-  type ProjectFile = { readonly defaultThreadEnvMode?: "local" | "worktree" } | null;
+  type ProjectFile = { readonly defaultThreadEnvMode?: "local" | "worktree" } | "invalid" | null;
+  const project = {
+    id: "project-remote" as ProjectId,
+    environmentId: "environment-ssh" as EnvironmentId,
+    title: "Remote",
+    workspaceRoot: "/remote/project",
+    defaultThreadEnvMode: null,
+    defaultModelSelection: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    scripts: [],
+  };
+  const resolvedConfig = (file: ProjectFile) => ({
+    status: file === "invalid" ? "invalid" : file === null ? "missing" : "valid",
+    fileName: file === null ? null : "n1.json",
+    filePath: file === null ? null : "/remote/project/n1.json",
+    file: file === "invalid" ? null : file,
+    scripts: [],
+    effectiveSettings: {},
+    sources: {},
+    error: file === "invalid" ? { message: "Bad JSON at /remote/project/n1.json" } : null,
+  });
+  const readConfig = vi.fn((): Promise<ReturnType<typeof resolvedConfig> | null> =>
+    projectFileRead.then(resolvedConfig),
+  );
+  const toast = vi.fn();
+  let cachedFile: ProjectFile | undefined;
+  let canRead = true;
+  let scratch = false;
   let completeProjectFileRead: (value: ProjectFile) => void = () => undefined;
   let projectFileRead = Promise.resolve<ProjectFile>(null);
   let draftSession = {
@@ -12,6 +40,7 @@ const testState = vi.hoisted(() => {
     worktreePath: null,
     branch: null as string | null,
     environmentSelection: undefined as "manual" | undefined,
+    workspaceExplicit: false,
   };
   let connectedEnvironmentIds = ["environment-primary", "environment-ssh"];
   let targetSettings = {
@@ -64,6 +93,29 @@ const testState = vi.hoisted(() => {
   };
 
   return {
+    project,
+    readConfig,
+    toast,
+    get canRead() {
+      return canRead;
+    },
+    get scratch() {
+      return scratch;
+    },
+    get cachedConfig() {
+      return cachedFile === undefined ? undefined : resolvedConfig(cachedFile);
+    },
+    cacheInvalidFile() {
+      cachedFile = "invalid";
+    },
+    disableProjectFile(reason: "offline" | "denied" | "scratch") {
+      if (reason === "denied") canRead = false;
+      if (reason === "scratch") scratch = true;
+      if (reason === "offline") connectedEnvironmentIds = [];
+    },
+    pickLocal() {
+      draftSession = { ...draftSession, workspaceExplicit: true };
+    },
     completeProjectFileRead: (value: ProjectFile) => completeProjectFileRead(value),
     discoverBranch(branch: string) {
       draftSession = { ...draftSession, branch };
@@ -78,9 +130,6 @@ const testState = vi.hoisted(() => {
       draftSession = { ...draftSession, environmentId: "environment-primary" };
     },
     draftStore,
-    get projectFileRead() {
-      return projectFileRead;
-    },
     get connectedEnvironmentIds() {
       return connectedEnvironmentIds;
     },
@@ -112,6 +161,11 @@ const testState = vi.hoisted(() => {
       storedDraft = nextStoredDraft;
       openDraftRoute = null;
       draftHasExplicitModelPick = false;
+      cachedFile = undefined;
+      canRead = true;
+      scratch = false;
+      readConfig.mockReset();
+      toast.mockClear();
       draftSession = {
         environmentId: "environment-ssh",
         projectId: "project-remote",
@@ -119,6 +173,7 @@ const testState = vi.hoisted(() => {
         worktreePath: null,
         branch: null,
         environmentSelection: undefined,
+        workspaceExplicit: false,
       };
       connectedEnvironmentIds = ["environment-primary", "environment-ssh"];
       targetSettings = {
@@ -178,8 +233,19 @@ vi.mock("@n1code/client-runtime/environment", () => ({
   scopeThreadRef: (environmentId: string, threadId: string) => ({ environmentId, threadId }),
 }));
 vi.mock("@n1code/contracts", () => ({
+  AuthFilesystemReadScope: "filesystem:read",
   DEFAULT_RUNTIME_MODE: "default",
   DEFAULT_SERVER_SETTINGS: {},
+}));
+vi.mock("@n1code/client-runtime/state/projects", () => ({
+  isScratchProject: () => testState.scratch,
+}));
+vi.mock("../state/session", () => ({
+  readEnvironmentScope: () => testState.canRead,
+}));
+vi.mock("../components/ui/toast", () => ({
+  toastManager: { add: testState.toast },
+  stackedThreadToast: (options: unknown) => options,
 }));
 vi.mock("@n1code/shared/projectSettings", () => ({
   resolveProjectSettings: (
@@ -232,31 +298,8 @@ vi.mock("../lib/chatThreadActions", async (importOriginal) => ({
 }));
 vi.mock("../providerInstances", () => ({ resolveDefaultProviderModelSelection: () => null }));
 vi.mock("../lib/t3ProjectFileDefaults", () => ({
-  readResolvedProjectConfig: () =>
-    testState.projectFileRead.then((file) =>
-      file === null
-        ? {
-            status: "missing" as const,
-            fileName: null,
-            filePath: null,
-            file: null,
-            scripts: [],
-            effectiveSettings: {},
-            sources: {},
-            error: null,
-          }
-        : {
-            status: "valid" as const,
-            fileName: "n1.json" as const,
-            filePath: "/remote/project/n1.json",
-            file,
-            scripts: [],
-            effectiveSettings: {},
-            sources: {},
-            error: null,
-          },
-    ),
-  peekResolvedProjectConfig: () => undefined,
+  readResolvedProjectConfig: testState.readConfig,
+  peekResolvedProjectConfig: () => testState.cachedConfig,
 }));
 vi.mock("../lib/utils", () => ({
   newDraftId: () => "draft-delayed",
@@ -268,15 +311,8 @@ vi.mock("@n1code/client-runtime/state/project-grouping", () => ({
   selectProjectGroupingSettings: () => ({}),
 }));
 vi.mock("../state/entities", () => {
-  const project = {
-    id: "project-remote",
-    environmentId: "environment-ssh",
-    workspaceRoot: "/remote/project",
-    defaultThreadEnvMode: null,
-    defaultModelSelection: null,
-  };
   return {
-    readProjects: () => [project],
+    readProjects: () => [testState.project],
     readThreadShell: () => null,
     readThreadShells: () => [],
     useProjects: () => [],
@@ -348,6 +384,77 @@ describe.each([
 });
 
 describe("useNewThreadHandler", () => {
+  const projectRef = {
+    environmentId: testState.project.environmentId,
+    projectId: testState.project.id,
+  };
+  it("distinguishes an unavailable first read from a confirmed missing project file", async () => {
+    testState.reset(null, { envMode: null, startFromOrigin: false });
+    const opened = await useNewThreadHandler()(projectRef);
+    const draftId = opened!.draftId;
+    const pending = readPendingWorkspaceDefault(draftId);
+    testState.completeProjectFileRead(null);
+    await expect(pending).resolves.toBeUndefined();
+    testState.readConfig.mockResolvedValueOnce(null);
+    await expect(readPendingWorkspaceDefault(draftId, testState.project)).resolves.toBe(false);
+    await expect(readPendingWorkspaceDefault(draftId, testState.project)).resolves.toBeUndefined();
+  });
+
+  it("blocks a waiting send and later sends on an invalid n1.json until a retry reads the repaired default", async () => {
+    testState.reset(null, { envMode: null, startFromOrigin: true });
+    const opened = await useNewThreadHandler()(projectRef);
+    const draftId = opened!.draftId;
+    const waitingSend = readPendingWorkspaceDefault(draftId);
+    testState.completeProjectFileRead("invalid");
+    await expect(waitingSend).resolves.toBe(false);
+    expect(testState.toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "error",
+        title: "n1.json is invalid",
+        description: "Bad JSON at /remote/project/n1.json",
+      }),
+    );
+    testState.cacheInvalidFile();
+    await expect(readPendingWorkspaceDefault(draftId, testState.project)).resolves.toBe(false);
+    expect(testState.draftStore.setDraftThreadContext).not.toHaveBeenCalled();
+    testState.readConfig.mockResolvedValueOnce({
+      ...testState.cachedConfig!,
+      status: "valid",
+      error: null,
+      file: { defaultThreadEnvMode: "worktree" },
+    });
+    await expect(readPendingWorkspaceDefault(draftId, testState.project)).resolves.toBeUndefined();
+    expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledWith(draftId, {
+      envMode: "worktree",
+      startFromOrigin: true,
+    });
+  });
+
+  it("keeps an explicit local pick made while a cached invalid configuration is rechecked", async () => {
+    testState.reset(null, { envMode: null, startFromOrigin: false });
+    testState.cacheInvalidFile();
+    const opened = await useNewThreadHandler()(projectRef);
+    const pending = readPendingWorkspaceDefault(opened!.draftId);
+    testState.pickLocal();
+    testState.completeProjectFileRead("invalid");
+    await expect(pending).resolves.toBeUndefined();
+    expect(readPendingWorkspaceDefault(opened!.draftId, testState.project)).toBeNull();
+    expect(testState.toast).not.toHaveBeenCalled();
+  });
+
+  it.each(["denied", "scratch", "offline"] as const)(
+    "skips project config when %s",
+    async (reason) => {
+      testState.reset(null, { envMode: null, startFromOrigin: false });
+      testState.disableProjectFile(reason);
+      testState.cacheInvalidFile();
+      const opened = await useNewThreadHandler()(projectRef);
+      expect(readPendingWorkspaceDefault(opened!.draftId, testState.project)).toBeNull();
+      expect(testState.readConfig).not.toHaveBeenCalled();
+      expect(testState.toast).not.toHaveBeenCalled();
+    },
+  );
+
   it("seeds the prompt into the empty draft that is already open", async () => {
     testState.reset(null);
     testState.openEmptyDraft("draft-open");

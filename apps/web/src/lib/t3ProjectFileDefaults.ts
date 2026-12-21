@@ -25,10 +25,12 @@ export async function readResolvedProjectConfig(
 ): Promise<ProjectResolveConfigResult | null> {
   const query = getProjectConfigQueryAtom(environmentId, workspaceRoot, options?.projectId);
   // A refresh that fails, or stalls on a reconnecting host, keeps the last resolved config.
-  const lastRead = Option.getOrNull(AsyncResult.value(appAtomRegistry.get(query)));
+  const current = appAtomRegistry.get(query);
+  const lastRead = Option.getOrNull(AsyncResult.value(current));
   const refreshWait = AbortSignal.timeout(REFRESH_WAIT_MS);
   const signal = options?.signal;
   const result = await executeAtomQuery(appAtomRegistry, query, {
+    refresh: lastRead?.status === "invalid" || AsyncResult.isFailure(current),
     reportDefect: false,
     reportFailure: false,
     signal:

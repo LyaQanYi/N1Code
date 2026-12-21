@@ -3,12 +3,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@n1code/client-runtime/environment";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type ProjectResolveConfigResult,
-  type ScopedProjectRef,
-  type ThreadId,
-} from "@n1code/contracts";
+import { DEFAULT_SERVER_SETTINGS, type ScopedProjectRef, type ThreadId } from "@n1code/contracts";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
 import {
   composerDraftHasUserContent,
@@ -27,14 +22,8 @@ import {
   selectProjectGroupingSettings,
   type ProjectGroupingSettings,
 } from "@n1code/client-runtime/state/project-grouping";
-import { resolveNewThreadEnvMode, resolveProjectSettings } from "@n1code/shared/projectSettings";
-import {
-  readProjects,
-  readThreadShell,
-  readThreadShells,
-  useProjects,
-  useQuietThreadShell,
-} from "../state/entities";
+import { resolveProjectSettings } from "@n1code/shared/projectSettings";
+import { readProjects, readThreadShell, useProjects, useQuietThreadShell } from "../state/entities";
 import {
   draftModelSelectionApplies,
   hasExplicitComposerModelSelection,
@@ -43,10 +32,11 @@ import {
   threadHasStarted,
 } from "../lib/chatThreadActions";
 import type { EnvironmentProject } from "@n1code/client-runtime/state/shell";
-import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
-import { peekResolvedProjectConfig, readResolvedProjectConfig } from "../lib/t3ProjectFileDefaults";
+import {
+  resolveNewDraftWorkspace,
+  trackPendingWorkspaceDefault,
+} from "../lib/draftWorkspaceDefaults";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
@@ -56,7 +46,6 @@ import * as Schema from "effect/Schema";
 import { useAtomValue } from "@effect/atom-react";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { useThreadRouteTarget } from "./useThreadRouteTarget";
-import { readUnloadedThreadCount } from "../state/olderSettledShelf";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { resolveNewThreadModelSelection } from "@n1code/shared/usageLimits";
 
@@ -204,74 +193,17 @@ export function createNewThreadHandler(router: AnyRouter) {
           currentRouteTarget?.kind === "draft" ? currentRouteTarget.draftId : null,
         destinationDraftId,
       });
-    const envModeFor = (resolvedConfig: ProjectResolveConfigResult | null): DraftThreadEnvMode => {
-      const projectFile = resolvedConfig?.status === "valid" ? resolvedConfig.file : null;
-      const projectFileSource = resolvedConfig?.status === "valid" ? resolvedConfig.fileName : null;
-      return resolveNewThreadEnvMode({
-        projectSettings: resolveProjectSettings(
-          targetServerSettings,
-          project?.id ?? null,
-          project,
-          projectFile,
-          projectFileSource,
-        ),
-        workspaceRoot: project?.workspaceRoot ?? null,
-        newProjectsRoot: environmentServerConfigs.get(projectRef.environmentId)?.newProjectsRoot,
-        projectHasThreads:
-          readThreadShells().some(
-            (thread) =>
-              thread.environmentId === projectRef.environmentId &&
-              thread.projectId === projectRef.projectId,
-          ) ||
-          readUnloadedThreadCount(
-            [{ environmentId: projectRef.environmentId, id: projectRef.projectId }],
-            [],
-          ) > 0,
-      });
-    };
     const startFromOriginFor = (envMode: DraftThreadEnvMode) =>
       resolveNewDraftStartFromOrigin({
         envMode,
         newWorktreesStartFromOrigin: projectSettings.settings.newWorktreesStartFromOrigin,
       });
-    // The draft opens without waiting on n1.json/t3.json: a cold read takes seconds on a loaded host.
-    // Its workspace default lands afterwards unless the user picked a workspace or sent first.
-    const resolveDefaultEnvMode = () => {
-      // Environment queries wait for a connection, so an offline machine's file is never read.
-      const consultProjectFile =
-        project !== undefined &&
-        projectSettings.settings.defaultThreadEnvMode === null &&
-        appAtomRegistry
-          .get(environmentSummaries.connectedEnvironmentIdsAtom)
-          .includes(project.environmentId);
-      if (!consultProjectFile) return { envMode: envModeFor(null), applyProjectFile: () => {} };
-      const projectConfigRead = readResolvedProjectConfig(
-        project.environmentId,
-        project.workspaceRoot,
-        { projectId: project.id },
+    const resolveDefaultWorkspace = () =>
+      resolveNewDraftWorkspace(
+        projectRef,
+        project,
+        environmentServerConfigs.get(projectRef.environmentId),
       );
-      const cachedProjectConfig = peekResolvedProjectConfig(
-        project.environmentId,
-        project.workspaceRoot,
-        project.id,
-      );
-      if (cachedProjectConfig !== undefined) {
-        return { envMode: envModeFor(cachedProjectConfig), applyProjectFile: () => {} };
-      }
-      const envMode = envModeFor(null);
-      const applyProjectFile = (draftId: DraftId) => {
-        trackPendingWorkspaceDefault(
-          draftId,
-          projectRef,
-          { envMode, startFromOrigin: startFromOriginFor(envMode) },
-          projectConfigRead.then((resolvedConfig) => {
-            const envMode = envModeFor(resolvedConfig);
-            return { envMode, startFromOrigin: startFromOriginFor(envMode) };
-          }),
-        );
-      };
-      return { envMode, applyProjectFile };
-    };
     const logicalProjectKey = project
       ? deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings)
       : scopedProjectKey(projectRef);
@@ -311,17 +243,15 @@ export function createNewThreadHandler(router: AnyRouter) {
         const hasExplicitWorkspaceOption =
           hasBranchOption || hasWorktreePathOption || hasEnvModeOption || hasStartFromOriginOption;
         let workspaceContext: NewThreadWorkspaceOptions | null = null;
-        let applyProjectFile: ((draftId: DraftId) => void) | null = null;
+        let defaults: ReturnType<typeof resolveDefaultWorkspace> | undefined;
         if (hasExplicitWorkspaceOption) {
           workspaceContext = pickExplicitWorkspaceOptions(options);
         } else if (!isDraftAlreadyOpen) {
-          const defaultEnvMode = resolveDefaultEnvMode();
-          applyProjectFile = defaultEnvMode.applyProjectFile;
+          defaults = resolveDefaultWorkspace();
           workspaceContext = {
             branch: null,
             worktreePath: null,
-            envMode: defaultEnvMode.envMode,
-            startFromOrigin: startFromOriginFor(defaultEnvMode.envMode),
+            ...defaults.workspace,
             workspaceExplicit: false,
           };
         }
@@ -363,7 +293,14 @@ export function createNewThreadHandler(router: AnyRouter) {
           threadId: emptyStoredDraftThread.threadId,
         };
         seedPrompt(emptyStoredDraftThread.draftId);
-        applyProjectFile?.(emptyStoredDraftThread.draftId);
+        if (defaults?.pending) {
+          trackPendingWorkspaceDefault(
+            opened.draftId,
+            projectRef,
+            defaults.workspace,
+            defaults.pending,
+          );
+        }
         const routeTargetAfterWrites = getCurrentRouteTarget();
         if (
           routeTargetAfterWrites?.kind === "draft" &&
@@ -413,8 +350,9 @@ export function createNewThreadHandler(router: AnyRouter) {
     const threadId = newThreadId();
     const createdAt = new Date().toISOString();
     return (async () => {
-      const defaultEnvMode = options?.envMode === undefined ? resolveDefaultEnvMode() : null;
-      const initialEnvMode = options?.envMode ?? defaultEnvMode?.envMode ?? "local";
+      const explicitMode = options?.envMode ?? (options?.worktreePath ? "worktree" : undefined);
+      const defaults = explicitMode === undefined ? resolveDefaultWorkspace() : null;
+      const initialEnvMode = explicitMode ?? defaults?.workspace.envMode ?? "local";
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
         threadId,
         createdAt,
@@ -434,7 +372,9 @@ export function createNewThreadHandler(router: AnyRouter) {
         setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
       }
       seedPrompt(draftId);
-      defaultEnvMode?.applyProjectFile(draftId);
+      if (defaults?.pending) {
+        trackPendingWorkspaceDefault(draftId, projectRef, defaults.workspace, defaults.pending);
+      }
       await router.navigate({
         to: "/draft/$draftId",
         params: { draftId },
