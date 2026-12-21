@@ -195,6 +195,7 @@ export const CodebuddyDriver: ProviderDriver<CodebuddySettings, CodebuddyDriverE
             probeCwd,
             host.compatibility,
             (token) => Ref.set(acpAccessTokenRef, token),
+            { instanceId },
           ),
         ),
         Effect.map(stampSnapshot),

@@ -539,17 +539,22 @@ describe("MiniMax Code status probe & text generation", () => {
         assert.equal(refreshed.skills[0]?.name, "agent-manage");
 
         // 4. Subsequent lightweight check preserves cached models without spawning ACP again.
-        const afterRefreshLightweight = yield* checkMinimaxProviderStatus(
-          settings,
-          { PATH: "", HOME: tempDir },
-          tempDir,
-          undefined,
-          { mode: "lightweight" },
-        ).pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.provideService(HttpClient.HttpClient, emptyHttpClient),
-          Effect.provide(SecureRandom.layerWebCrypto),
+        const lightweight = (instanceId?: ProviderInstanceId) =>
+          checkMinimaxProviderStatus(settings, { PATH: "", HOME: tempDir }, tempDir, undefined, {
+            mode: "lightweight",
+            ...(instanceId === undefined ? {} : { instanceId }),
+          }).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(HttpClient.HttpClient, emptyHttpClient),
+            Effect.provide(SecureRandom.layerWebCrypto),
+          );
+        const afterRefreshLightweight = yield* lightweight();
+        const otherInstance = yield* lightweight(ProviderInstanceId.make("minimax_other"));
+        assert.notDeepEqual(
+          otherInstance.models.map((m) => m.slug),
+          refreshed.models.map((m) => m.slug),
         );
+        assert.equal(otherInstance.skills.length, 0);
         assert.equal(acpSpawns, 1);
         assert.equal(sessionNewCalls, 1);
         assert.deepEqual(

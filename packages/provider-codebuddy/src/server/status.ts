@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   ProviderDriverKind,
   type ModelCapabilities,
+  type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderAuth,
   type ServerProviderModel,
@@ -579,7 +580,10 @@ export const checkCodebuddyProviderStatus = Effect.fn("CodebuddyProviderStatus.c
   cwd?: string,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
   onAccessToken?: (token: string | undefined) => Effect.Effect<void>,
-  options?: { readonly mode?: "auto" | "lightweight" | "deep" },
+  options?: {
+    readonly mode?: "auto" | "lightweight" | "deep";
+    readonly instanceId?: ProviderInstanceId;
+  },
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -730,7 +734,7 @@ export const checkCodebuddyProviderStatus = Effect.fn("CodebuddyProviderStatus.c
     resolveCodebuddyConfigDir(probeEnv) ??
     pathService.join(homeDirectory, target.isWorkbuddyLiteBundle ? ".workbuddy" : ".codebuddy");
   const credentialDigest = hashCodebuddyDiscoveryCredentials(probeEnv);
-  const cacheKey = `${target.binaryPath}\0${version ?? ""}\0${configDir}\0${effectiveCwd}\0${settings.launchArgs}\0${credentialDigest}`;
+  const cacheKey = `${options?.instanceId ?? ""}\0${target.binaryPath}\0${version ?? ""}\0${configDir}\0${effectiveCwd}\0${settings.launchArgs}\0${credentialDigest}`;
 
   const deepProbe = yield* shouldRunCodebuddyDeepProbe(options?.mode ?? "auto");
   const cachedDiscovery = readCachedCodebuddyAcpDiscovery(cacheKey, nowMs);

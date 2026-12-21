@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   ProviderDriverKind,
   type ModelCapabilities,
+  type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderAuth,
   type ServerProviderModel,
@@ -536,7 +537,10 @@ export const checkMinimaxProviderStatus = Effect.fn("MinimaxProviderStatus.check
   environment: NodeJS.ProcessEnv = process.env,
   cwd?: string,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
-  options?: { readonly mode?: "auto" | "lightweight" | "deep" },
+  options?: {
+    readonly mode?: "auto" | "lightweight" | "deep";
+    readonly instanceId?: ProviderInstanceId;
+  },
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -714,7 +718,7 @@ export const checkMinimaxProviderStatus = Effect.fn("MinimaxProviderStatus.check
 
   const effectiveCwd = cwd ?? (yield* HostProcess.WorkingDirectory);
   const credentialDigest = hashMinimaxDiscoveryCredentials(probeEnv, storedCredential);
-  const cacheKey = `${binaryPath}\0${version ?? ""}\0${dataDir}\0${effectiveCwd}\0${settings.launchArgs}\0${credentialDigest}`;
+  const cacheKey = `${options?.instanceId ?? ""}\0${binaryPath}\0${version ?? ""}\0${dataDir}\0${effectiveCwd}\0${settings.launchArgs}\0${credentialDigest}`;
 
   if (auth.status === "unauthenticated") {
     minimaxAcpDiscoveryCache.delete(cacheKey);

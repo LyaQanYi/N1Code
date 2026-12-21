@@ -436,18 +436,23 @@ describe("provider-codebuddy settings, ACP support, and status parsing", () => {
         expect(refreshed.auth.label).toBe("BuddyUser");
 
         // 4. Subsequent lightweight check keeps cached models without spawning ACP again.
-        const afterRefreshLightweight = yield* checkCodebuddyProviderStatus(
-          BASE_SETTINGS,
-          { PATH: "", HOME: tempDir },
-          tempDir,
-          undefined,
-          undefined,
-          { mode: "lightweight" },
-        ).pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.provideService(HttpClient.HttpClient, emptyHttpClient),
-          Effect.provide(SecureRandom.layerWebCrypto),
-        );
+        const lightweight = (instanceId?: ProviderInstanceId) =>
+          checkCodebuddyProviderStatus(
+            BASE_SETTINGS,
+            { PATH: "", HOME: tempDir },
+            tempDir,
+            undefined,
+            undefined,
+            { mode: "lightweight", ...(instanceId === undefined ? {} : { instanceId }) },
+          ).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(HttpClient.HttpClient, emptyHttpClient),
+            Effect.provide(SecureRandom.layerWebCrypto),
+          );
+        const afterRefreshLightweight = yield* lightweight();
+        const otherInstance = yield* lightweight(ProviderInstanceId.make("codebuddy_other"));
+        expect(otherInstance.models.map((m) => m.slug)).not.toEqual(["auto", "glm-5.1"]);
+        expect(otherInstance.auth.status).toBe("unknown");
         expect(acpSpawns).toBe(1);
         expect(sessionNewCalls).toBe(1);
         expect(afterRefreshLightweight.models.map((m) => m.slug)).toEqual(["auto", "glm-5.1"]);
