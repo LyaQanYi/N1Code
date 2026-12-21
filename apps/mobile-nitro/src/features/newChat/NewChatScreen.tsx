@@ -165,13 +165,6 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     });
   }, [offersNoRepositoryChoice]);
 
-  const effective: NewChatDraft = {
-    ...draft,
-    environmentId,
-    projectId: project?.id ?? null,
-    workspaceMode,
-    baseBranch,
-  };
   const threadRef = environmentId === null ? null : { environmentId, threadId: draft.threadId };
 
   const addProject = () => {
@@ -236,18 +229,15 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       return m(msg("Still reading the project's branches."));
     setSubmitting(true);
     const result = await startNewChat({
-      draft: {
-        ...effective,
-        workspaceMode: draft.workspaceMode ?? (context.projectConfigSettled ? workspaceMode : null),
-      },
+      draft: { ...draft, environmentId, projectId: project?.id ?? null, baseBranch },
       text,
       attachments,
       mentions,
       currentBranch,
-      isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
+      isGitRepo: isScratchDraft ? false : (branchList?.isRepo ?? null),
       tracksGitRepositories: context.tracksGitRepositories,
       projectHasThreads: context.projectHasThreads,
-      ...(context.projectConfigSettled ? { resolvedConfig: context.projectConfig } : {}),
+      resolvedConfig: context.resolvedConfig,
     });
     setSubmitting(false);
     if (result.failure !== null) return result.failure;
@@ -403,13 +393,12 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             <Button
               label={m(msg("Retry"))}
               compact
-              disabled={!context.projectConfigSettled}
+              disabled={context.projectConfigPending}
               onPress={context.refreshProjectConfig}
             />
           </View>
-        ) : isScratchDraft ? null : (
-          workspaceControls
-        )}
+        ) : null}
+        {isScratchDraft ? null : workspaceControls}
       </View>
     );
   const headingText = { fontSize: 24, fontWeight: "medium", color: theme.foreground } as const;

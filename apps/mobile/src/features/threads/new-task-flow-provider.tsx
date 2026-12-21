@@ -156,6 +156,7 @@ type NewTaskFlowContextValue = {
   readonly workspaceMode: WorkspaceMode;
   readonly projectConfigError: string | null;
   readonly projectConfigPending: boolean;
+  readonly projectConfigBlocked: boolean;
   readonly refreshProjectConfig: () => void;
   readonly isGitRepo: boolean;
   readonly isGitRepoKnown: boolean;
@@ -441,6 +442,12 @@ export function NewTaskFlowProvider(
       branches: allBranchRefs,
       projectCwd: selectedProject?.workspaceRoot ?? null,
     });
+  const configBlocksSend = (selection: ComposerDraftWorkspaceSelection | undefined) =>
+    projectDefaults.projectConfigError !== null ||
+    (selection === undefined &&
+      (isGitRepo || tracksGitRepositories) &&
+      !projectDefaults.defaultWorkspaceModeSettled);
+  const projectConfigBlocked = configBlocksSend(selectedProjectDraft.workspaceSelection);
   const workspaceSelection = resolveWorkspaceSelection(selectedProjectDraft.workspaceSelection);
   const workspaceMode = workspaceSelection.mode;
   const selectedBranchName = workspaceSelection.branch;
@@ -815,15 +822,9 @@ export function NewTaskFlowProvider(
     metadata: TurnCommandMetadata,
     options?: { readonly currentCheckoutBranch?: string | null },
   ): QueuedThreadMessage | null => {
-    if (
-      !selectedProject ||
-      !selectedProjectDraftKey ||
-      projectDefaults.projectConfigError !== null ||
-      projectDefaults.projectConfigPending
-    ) {
-      return null;
-    }
+    if (!selectedProject || !selectedProjectDraftKey) return null;
     const draft = getComposerDraftSnapshot(selectedProjectDraftKey);
+    if (configBlocksSend(draft.workspaceSelection)) return null;
     const text = draft.text.trim();
     const draftModelSelection =
       resolveSelectableModelSelection(
@@ -974,7 +975,10 @@ export function NewTaskFlowProvider(
     selectedProjectKey,
     selectedModelKey,
     workspaceMode,
-    projectConfigError: projectDefaults.projectConfigError,
+    projectConfigBlocked,
+    projectConfigError: projectConfigBlocked
+      ? (projectDefaults.projectConfigError ?? projectDefaults.projectConfigReadError)
+      : null,
     projectConfigPending: projectDefaults.projectConfigPending,
     refreshProjectConfig: projectDefaults.refreshProjectConfig,
     isGitRepo,

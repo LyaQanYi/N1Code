@@ -1103,9 +1103,9 @@ export function NewTaskDraftScreen(props: {
           content: heroViewport,
           controls: draftControls,
           editorRef: promptInputRef,
-          sendBlockedReason:
-            flow.projectConfigError ??
-            (flow.projectConfigPending ? gt`Loading…` : setupBlockReason),
+          sendBlockedReason: flow.projectConfigBlocked
+            ? (flow.projectConfigError ?? gt`Loading…`)
+            : setupBlockReason,
           interactionLocked: isComposerInteractionLocked,
         }}
         canOperateThread={canOperate}

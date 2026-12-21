@@ -2,6 +2,7 @@ import type { EnvironmentProject } from "@n1code/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@n1code/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@n1code/client-runtime/operations";
 import { executeAtomQuery } from "@n1code/client-runtime/state/runtime";
+import { sessionDeniesScope } from "@n1code/client-runtime/state/session";
 import {
   AuthFilesystemReadScope,
   CommandId,
@@ -33,9 +34,9 @@ import { isScratchProject } from "@n1code/client-runtime/state/projects";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { projectEnvironment } from "./projects.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { readEnvironmentScope, serverEnvironment } from "./server.ts";
+import { environmentSession, serverEnvironment } from "./server.ts";
 import { takeReviewComments } from "./reviewComments.ts";
-import { enqueueNewChat } from "./threadOutbox.ts";
+import { enqueueNewChat, readEnvironmentReady } from "./threadOutbox.ts";
 import { composerSettingsAtom, environmentProjects } from "./threads.ts";
 
 /**
@@ -129,11 +130,12 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
 export function newChatProjectConfigError(
   config: ProjectResolveConfigResult | null,
   resolve: MessageResolver = mNow,
+  readFailed = false,
 ): string | null {
-  if (config?.status !== "invalid") return null;
+  if (config === null ? !readFailed : config.status !== "invalid") return null;
   return (
-    config.error?.message.trim() ||
-    resolve(msg`Could not read '${{ name: config.fileName ?? N1_PROJECT_FILE_NAME }}'.`)
+    config?.error?.message.trim() ||
+    resolve(msg`Could not read '${{ name: config?.fileName ?? N1_PROJECT_FILE_NAME }}'.`)
   );
 }
 
@@ -227,31 +229,49 @@ export function defaultWorkspaceMode(
 
 const RESOLVE_PROJECT_CONFIG_TIMEOUT_MS = 3_000;
 
+export function needsNewChatProjectDefault(
+  draft: NewChatDraft,
+  canWorktree: boolean,
+  config: ServerConfig | null,
+  project: EnvironmentProject | null,
+) {
+  return (
+    canWorktree &&
+    draft.workspaceMode === null &&
+    resolvedProjectSettingsOf(config, project).sources.defaultThreadEnvMode === "environment"
+  );
+}
+
 async function readNitroProjectConfig(
   environmentId: EnvironmentId,
   project: EnvironmentProject,
   config: ServerConfig | null,
-): Promise<ProjectResolveConfigResult | null> {
-  if (
-    project.workspaceRoot === "" ||
-    isScratchProject(project, config?.scratchWorkspaceRoot) ||
-    !readEnvironmentScope(environmentId, AuthFilesystemReadScope)
-  ) {
+  needsDefault: boolean,
+): Promise<ProjectResolveConfigResult | null | "unavailable"> {
+  if (project.workspaceRoot === "" || isScratchProject(project, config?.scratchWorkspaceRoot)) {
     return null;
   }
+  const session = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
+  if (sessionDeniesScope(session, AuthFilesystemReadScope)) return null;
+  if (!AsyncResult.isSuccess(session)) return "unavailable";
   const queryAtom = projectEnvironment.resolveConfig({
     environmentId,
     input: { cwd: project.workspaceRoot, projectId: project.id },
   });
   const current = appAtomRegistry.get(queryAtom);
-  if (AsyncResult.isSuccess(current) && !current.waiting) return current.value;
   const lastRead = AsyncResult.getOrElse(current, () => null);
+  // An offline draft can use a previous answer or its own choice, but never an invalid file.
+  if (lastRead?.status === "invalid" || (AsyncResult.isSuccess(current) && !current.waiting)) {
+    return lastRead;
+  }
+  if (!needsDefault || !readEnvironmentReady(environmentId)) return lastRead ?? "unavailable";
   const result = await executeAtomQuery(appAtomRegistry, queryAtom, {
+    refresh: AsyncResult.isFailure(current),
     reportDefect: false,
     reportFailure: false,
     signal: AbortSignal.timeout(RESOLVE_PROJECT_CONFIG_TIMEOUT_MS),
   });
-  return result._tag === "Success" ? result.value : lastRead;
+  return result._tag === "Success" ? result.value : (lastRead ?? "unavailable");
 }
 
 /**
@@ -271,7 +291,7 @@ export async function startNewChat(input: {
   /** A non-Git project folder whose tracked Git repositories can still get a worktree. */
   readonly tracksGitRepositories: boolean;
   /** Pre-resolved project config from the screen, avoiding an extra round-trip on send. */
-  readonly resolvedConfig?: ProjectResolveConfigResult | null | undefined;
+  readonly resolvedConfig?: ProjectResolveConfigResult | undefined;
   /** Whether the project already has threads, matching `resolveNewThreadEnvMode` parity. */
   readonly projectHasThreads?: boolean | undefined;
 }): Promise<{ readonly failure: string } | { readonly failure: null; readonly queued: boolean }> {
@@ -298,11 +318,16 @@ export async function startNewChat(input: {
       ? settings.runtimeMode
       : defaultNewThreadRuntimeMode(config, project);
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
-  const resolvedConfig =
-    input.resolvedConfig !== undefined
-      ? input.resolvedConfig
-      : await readNitroProjectConfig(environmentId, project, config);
-  const configError = newChatProjectConfigError(resolvedConfig);
+  const needsDefault = needsNewChatProjectDefault(draft, canWorktree, config, project);
+  const read =
+    input.resolvedConfig ??
+    (await readNitroProjectConfig(environmentId, project, config, needsDefault));
+  const resolvedConfig = read === "unavailable" ? null : read;
+  const configError = newChatProjectConfigError(
+    resolvedConfig,
+    mNow,
+    needsDefault && read === "unavailable",
+  );
   if (configError !== null) return { failure: configError };
   const workspaceMode = canWorktree
     ? (draft.workspaceMode ??

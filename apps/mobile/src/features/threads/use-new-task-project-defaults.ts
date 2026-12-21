@@ -20,6 +20,7 @@ export function resolveNewTaskProjectDefaults(
     readonly project: EnvironmentProject | null;
     readonly resolvedConfig: ProjectResolveConfigResult | null;
     readonly resolvedConfigPending: boolean;
+    readonly resolvedConfigError?: string | null;
     readonly projectHasThreads: boolean;
   },
   resolve: MessageResolver = m,
@@ -49,15 +50,19 @@ export function resolveNewTaskProjectDefaults(
         newProjectsRoot: serverConfig?.newProjectsRoot,
         projectHasThreads,
       });
-  // While the server resolves n1.json/t3.json, the environment default is provisional.
+  // A cached answer (including "missing") still settles the default during a reconnect.
   const defaultWorkspaceModeSettled =
-    projectSettings.sources.defaultThreadEnvMode !== "environment" || !resolvedConfigPending;
+    isScratch ||
+    resolvedConfig !== null ||
+    projectSettings.sources.defaultThreadEnvMode !== "environment" ||
+    (!resolvedConfigPending && !input.resolvedConfigError);
   return {
     serverConfig,
     isScratch,
     projectSettings,
     projectConfig: resolvedConfig,
     projectConfigError,
+    projectConfigReadError: input.resolvedConfigError ?? null,
     projectConfigPending: !isScratch && resolvedConfigPending,
     defaultWorkspaceMode,
     defaultWorkspaceModeSettled,
@@ -87,9 +92,9 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
     },
     messages,
   );
-  const fileAccessPending = hasWorkspace && fileAccess.isPending;
+  const canReadConfig = hasWorkspace && fileAccess.canReadFiles;
   const projectConfigQuery = useEnvironmentQuery(
-    fileAccess.canReadFiles && hasWorkspace
+    canReadConfig
       ? projectEnvironment.resolveConfig({
           environmentId: project.environmentId,
           input: {
@@ -106,11 +111,15 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
         serverConfig,
         project,
         resolvedConfig: projectConfigQuery.data,
-        resolvedConfigPending: projectConfigQuery.isPending || fileAccessPending,
+        resolvedConfigPending: canReadConfig
+          ? projectConfigQuery.isPending ||
+            (!projectConfigQuery.isSuccess && projectConfigQuery.error === null)
+          : hasWorkspace && fileAccess.isPending,
+        resolvedConfigError: hasWorkspace ? (fileAccess.error ?? projectConfigQuery.error) : null,
         projectHasThreads,
       },
       messages,
     ),
-    refreshProjectConfig: projectConfigQuery.refresh,
+    refreshProjectConfig: canReadConfig ? projectConfigQuery.refresh : fileAccessSession.refresh,
   };
 }

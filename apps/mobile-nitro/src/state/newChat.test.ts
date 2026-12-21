@@ -1,5 +1,6 @@
 import type { EnvironmentProject } from "@n1code/client-runtime/state/shell";
 import {
+  AuthFilesystemReadScope,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
@@ -11,11 +12,14 @@ import {
   type T3ProjectFile,
 } from "@n1code/contracts";
 import { resolveProjectSettings } from "@n1code/shared/projectSettings";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
   resolveConfig: vi.fn(),
+  sessionStateAtom: vi.fn(),
+  readEnvironmentReady: vi.fn(),
   configValueAtom: vi.fn(),
   composerSettingsAtom: vi.fn(),
   projectAtom: vi.fn(),
@@ -41,7 +45,7 @@ vi.mock("./projects.ts", () => ({
   },
 }));
 vi.mock("./server.ts", () => ({
-  readEnvironmentScope: () => true,
+  environmentSession: { sessionStateAtom: mocks.sessionStateAtom },
   serverEnvironment: {
     configValueAtom: mocks.configValueAtom,
   },
@@ -55,6 +59,7 @@ vi.mock("./reviewComments.ts", () => ({
 }));
 vi.mock("./threadOutbox.ts", () => ({
   enqueueNewChat: mocks.enqueueNewChat,
+  readEnvironmentReady: mocks.readEnvironmentReady,
 }));
 vi.mock("./threads.ts", () => ({
   composerSettingsAtom: mocks.composerSettingsAtom,
@@ -137,9 +142,13 @@ function makeResolvedConfig(input: {
 }
 
 function setupSend() {
-  const configQueryAtom = Atom.make<AsyncResult.AsyncResult<ProjectResolveConfigResult, never>>(
+  const configQueryAtom = Atom.make<AsyncResult.AsyncResult<ProjectResolveConfigResult, Error>>(
     AsyncResult.initial(),
   );
+  mocks.sessionStateAtom.mockReturnValue(
+    Atom.make(AsyncResult.success({ authenticated: true, scopes: [AuthFilesystemReadScope] })),
+  );
+  mocks.readEnvironmentReady.mockReturnValue(true);
   mocks.projectAtom.mockReturnValue(Atom.make(project));
   mocks.configValueAtom.mockReturnValue(Atom.make(makeServerConfig()));
   mocks.composerSettingsAtom.mockReturnValue(
@@ -148,7 +157,7 @@ function setupSend() {
     }),
   );
   mocks.resolveConfig.mockReset().mockReturnValue(configQueryAtom);
-  mocks.enqueueNewChat.mockReset().mockResolvedValue({ outcome: "sent" });
+  mocks.enqueueNewChat.mockReset().mockResolvedValue({ _tag: "Sent" });
   const input = {
     draft: {
       threadId: ThreadId.make("thread-unsettled"),
@@ -275,6 +284,82 @@ describe("Mobile Nitro newChat project config resolution", () => {
     });
     expect(defaultWorkspaceMode(config, project, first)).toBe("local");
     expect(defaultWorkspaceMode(config, project, reloaded)).toBe("worktree");
+  });
+
+  it("keeps an implicit draft out of the outbox after a timeout or failed first read, then retries", async () => {
+    const { configQueryAtom, input } = setupSend();
+    const timeout = new AbortController();
+    using _timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(timeout.signal);
+    const pending = startNewChat(input);
+    timeout.abort();
+    expect((await pending).failure).toContain("n1.json");
+
+    const retry = startNewChat(input);
+    appAtomRegistry.set(configQueryAtom, AsyncResult.fail(new Error("Connection lost")));
+    expect((await retry).failure).toContain("n1.json");
+    expect(mocks.enqueueNewChat).not.toHaveBeenCalled();
+
+    appAtomRegistry.set(
+      configQueryAtom,
+      AsyncResult.success(
+        makeResolvedConfig({
+          status: "valid",
+          fileName: "n1.json",
+          file: { defaultThreadEnvMode: "worktree" },
+        }),
+      ),
+    );
+    expect((await startNewChat(input)).failure).toBeNull();
+    expect(mocks.enqueueNewChat).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceMode: "worktree" }),
+    );
+  });
+
+  it("queues known workspace choices offline and keeps the last config through a failed refresh", async () => {
+    const { configQueryAtom, input } = setupSend();
+    mocks.readEnvironmentReady.mockReturnValue(false);
+    mocks.enqueueNewChat.mockResolvedValue({ _tag: "Queued" });
+    const offline = { ...input, isGitRepo: null };
+    expect((await startNewChat(offline)).failure).toContain("n1.json");
+    expect(mocks.enqueueNewChat).not.toHaveBeenCalled();
+    expect(
+      await startNewChat({ ...offline, draft: { ...input.draft, workspaceMode: "local" } }),
+    ).toEqual({ failure: null, queued: true });
+    expect(mocks.enqueueNewChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ workspaceMode: "local" }),
+    );
+    const cached = makeResolvedConfig({
+      status: "valid",
+      fileName: "n1.json",
+      file: { defaultThreadEnvMode: "worktree" },
+    });
+    appAtomRegistry.set(
+      configQueryAtom,
+      AsyncResult.fail(new Error("offline"), {
+        previousSuccess: Option.some(AsyncResult.success(cached)),
+      }),
+    );
+    expect(await startNewChat(offline)).toEqual({ failure: null, queued: true });
+    expect(mocks.enqueueNewChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ workspaceMode: "worktree" }),
+    );
+  });
+
+  it("distinguishes an unknown session from denied file access or a known non-repository", async () => {
+    const { input } = setupSend();
+    mocks.sessionStateAtom.mockReturnValue(Atom.make(AsyncResult.initial(true)));
+    expect((await startNewChat(input)).failure).toContain("n1.json");
+    expect(mocks.enqueueNewChat).not.toHaveBeenCalled();
+    expect((await startNewChat({ ...input, isGitRepo: false })).failure).toBeNull();
+    expect(
+      (await startNewChat({ ...input, isGitRepo: false, tracksGitRepositories: true })).failure,
+    ).toContain("n1.json");
+    mocks.sessionStateAtom.mockReturnValue(
+      Atom.make(AsyncResult.success({ authenticated: true, scopes: [] })),
+    );
+    expect((await startNewChat(input)).failure).toBeNull();
+    expect(mocks.resolveConfig).not.toHaveBeenCalled();
+    expect(mocks.enqueueNewChat).toHaveBeenCalledTimes(2);
   });
 
   it("awaits projects.resolveConfig in startNewChat when workspaceMode is unsettled and reuses settled resolvedConfig", async () => {

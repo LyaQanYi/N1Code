@@ -15,6 +15,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
 import {
   defaultWorkspaceMode,
+  needsNewChatProjectDefault,
   type NewChatDraft,
   newChatProjectConfigError,
   projectSettingsOf,
@@ -170,9 +171,6 @@ export function useNewChatContext(draft: NewChatDraft) {
     : NO_RESULT;
   const projectConfigResult = useAtomValue(projectConfigAtom);
   const refreshProjectConfig = useAtomRefresh(projectConfigAtom);
-  const projectConfigSettled =
-    !projectConfigActive ||
-    (projectConfigResult._tag !== "Initial" && !projectConfigResult.waiting);
   const projectConfig = AsyncResult.getOrElse(projectConfigResult, () => null);
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
   const projectHasThreads =
@@ -197,7 +195,11 @@ export function useNewChatContext(draft: NewChatDraft) {
   const defaultBranch = branchList?.refs.find((branch) => branch.isDefault)?.name ?? null;
   const repositories = useWorktreeRepositoryChoices(isScratchDraft ? null : project);
   // A non-Git project folder can still start a worktree of each tracked repository.
-  const canWorktree = !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
+  const canWorktree =
+    !isScratchDraft && (branchList === null || isGitRepo || repositories.tracksGitRepositories);
+  const configReadFailed =
+    AsyncResult.isFailure(projectConfigResult) &&
+    needsNewChatProjectDefault(draft, canWorktree, config, project);
   const workspaceMode = canWorktree
     ? (draft.workspaceMode ??
       defaultWorkspaceMode(config, project, projectConfig, { projectHasThreads }))
@@ -227,9 +229,12 @@ export function useNewChatContext(draft: NewChatDraft) {
     fallbackProject,
     project,
     projectLabel,
-    projectConfig,
-    projectConfigError: newChatProjectConfigError(projectConfig, m),
-    projectConfigSettled,
+    resolvedConfig:
+      AsyncResult.isSuccess(projectConfigResult) && !projectConfigResult.waiting
+        ? projectConfigResult.value
+        : undefined,
+    projectConfigError: newChatProjectConfigError(projectConfig, m, configReadFailed),
+    projectConfigPending: projectConfigResult.waiting,
     refreshProjectConfig,
     projectHasThreads,
     branchesResult,
