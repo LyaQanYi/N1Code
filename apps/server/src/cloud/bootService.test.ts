@@ -2,6 +2,7 @@ import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@n1code/contracts";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { CLI_RELEASE_BASE_URL_ENV, CLI_RELEASES_PAGE_URL } from "@n1code/shared/cliRelease";
 import * as HostProcess from "@n1code/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -12,10 +13,11 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { CliError } from "effect/cli";
-import { HttpClient } from "effect/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { serviceLauncherLockPath } from "../serviceLauncher.ts";
 import * as BootService from "./bootService.ts";
@@ -133,6 +135,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     /** Task Scheduler's own copy of the task. */
     task?: { xml: string; enabled: boolean };
     versionOutput?: string;
+    releaseBaseUrl?: string;
+    httpClient?: HttpClient.HttpClient;
   } = {
     failCommand: undefined,
     linger: "yes",
@@ -305,16 +309,20 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       Effect.provide(
         Layer.mergeAll(
           Layer.succeed(HostProcess.Platform, platform),
+          Layer.succeed(HostProcess.Architecture, "x64"),
           Layer.succeed(HostProcess.UserId, underSudo ? 0 : 501),
           Layer.succeed(HostProcess.ExecutablePath, hostExecPath),
           Layer.succeed(
             HttpClient.HttpClient,
-            HttpClient.make(() => Effect.die("no release download expected")),
+            control.httpClient ?? HttpClient.make(() => Effect.die("no release download expected")),
           ),
           ConfigProvider.layer(
             ConfigProvider.fromEnv({
               env: {
                 HOME: home,
+                ...(control.releaseBaseUrl === undefined
+                  ? {}
+                  : { [CLI_RELEASE_BASE_URL_ENV]: control.releaseBaseUrl }),
                 ...(serviceInstallBinDir === undefined || serviceInstallBinDir === null
                   ? {}
                   : { T3CODE_INSTALL_BIN_DIR: serviceInstallBinDir }),
@@ -359,7 +367,61 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
   };
 });
 
-it.layer(NodeServices.layer)("boot service install", (it) => {
+const testLayer = Layer.merge(NodeServices.layer, ManagedPolicy.layerTest());
+
+it.layer(testLayer)("boot service install", (it) => {
+  const mirror = "https://updates.example.com/n1";
+  const override = "https://override.example.com/n1";
+  const releases = `${CLI_RELEASES_PAGE_URL}/download`;
+  it.effect.each([
+    { source: "managed mirror", managed: true, cached: false, env: override, expected: mirror },
+    {
+      source: "mirror on cache hit",
+      managed: true,
+      cached: true,
+      env: undefined,
+      expected: mirror,
+    },
+    { source: "environment", managed: false, cached: false, env: override, expected: override },
+    {
+      source: "public releases",
+      managed: false,
+      cached: false,
+      env: undefined,
+      expected: releases,
+    },
+  ])(
+    "checks only the $source when installing a pinned release",
+    ({ managed, cached, env, expected }) =>
+      Effect.gen(function* () {
+        const { control, makeService, fs, runtime, statePath } = yield* makeHarness();
+        const requests: string[] = [];
+        if (env !== undefined) control.releaseBaseUrl = env;
+        control.httpClient = HttpClient.make((request) => {
+          requests.push(request.url);
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response(null, { status: 404 })),
+          );
+        });
+        const service = yield* makeService();
+        if (!cached) yield* fs.remove(runtime.sentinelPath);
+        const policy = ManagedPolicy.layerTest(
+          managed
+            ? {
+                schemaVersion: 1,
+                organization: "Example Corp",
+                limits: { updates: { mode: "auto", feedUrl: `${mirror}/` } },
+              }
+            : undefined,
+        );
+
+        const error = yield* service.install().pipe(Effect.provide(policy), Effect.flip);
+        expect(requests).toEqual([`${expected}/v1.2.3/SHA256SUMS`]);
+        expect(error._tag).toBe("BootServiceCommandError");
+        expect(yield* fs.exists(statePath)).toBe(false);
+      }),
+  );
+
   it.effect(
     "fails before installing files or validating a runtime when lingering needs an administrator",
     () =>

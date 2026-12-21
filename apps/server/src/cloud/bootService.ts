@@ -17,6 +17,8 @@ import * as Schema from "effect/Schema";
 
 import { CLI_RELEASE_BASE_URL_ENV } from "@n1code/shared/cliRelease";
 
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { managedUpdateMirror } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
@@ -812,14 +814,18 @@ export class BootService extends Context.Service<
     readonly install: (options?: {
       readonly allowDowngrade?: boolean;
       readonly start?: boolean;
-    }) => Effect.Effect<BootServicePlan, BootServiceError>;
+    }) => Effect.Effect<BootServicePlan, BootServiceError, ManagedPolicy.ManagedPolicy>;
     /**
      * Only when the unit serves this base dir: the unit name is per user, so
      * another home's service is left alone, which resolves `skipped`. From
      * inside the service the restart can only be `queued` with the service
      * manager, since the stop ends this process.
      */
-    readonly restart: Effect.Effect<"restarted" | "queued" | "skipped", BootServiceError>;
+    readonly restart: Effect.Effect<
+      "restarted" | "queued" | "skipped",
+      BootServiceError,
+      ManagedPolicy.ManagedPolicy
+    >;
     /**
      * Runs the operation with this home's service stopped; other homes are left alone.
      * Restores a previously enabled or loaded service even if stopping failed.
@@ -848,7 +854,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const arch = yield* HostProcess.Architecture;
   const uid = yield* HostProcess.UserId;
   const httpClient = yield* HttpClient.HttpClient;
-  const releaseBaseUrl = Option.getOrUndefined(
+  const environmentReleaseBaseUrl = Option.getOrUndefined(
     yield* Config.String(CLI_RELEASE_BASE_URL_ENV).pipe(Config.option),
   );
   const homeDir = yield* Config.String(platform === "win32" ? "USERPROFILE" : "HOME").pipe(
@@ -1427,6 +1433,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }
     }
 
+    const mirror = managedUpdateMirror((yield* ManagedPolicy.ManagedPolicy).document);
     const installedRuntime = yield* ensurePinnedRuntimeInstalled({
       baseDir: input.baseDir,
       version: input.cliVersion,
@@ -1436,7 +1443,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       httpClient,
       platform,
       arch,
-      releaseBaseUrl,
+      releaseBaseUrl: mirror?.feedUrl ?? environmentReleaseBaseUrl,
+      requirePublishedRelease: mirror !== undefined,
       validate: (runtime) =>
         verifyPinnedRuntimeIdentity({
           runner,

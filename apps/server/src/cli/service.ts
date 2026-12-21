@@ -15,6 +15,7 @@ import * as BootService from "../cloud/bootService.ts";
 import * as ServiceProtection from "../cloud/serviceProtection.ts";
 import { compareExactServiceVersions, SERVICE_ENV_FILE } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { resolveEntryPath, resolveHostCliHint } from "./invocation.ts";
@@ -279,6 +280,9 @@ const serviceReconcileFlags = {
   ),
 };
 
+const reconcileFromCli = (allowDowngrade: boolean) =>
+  reconcileService({ allowDowngrade }).pipe(Effect.provide(ManagedPolicy.layer));
+
 const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pipe(
   Command.withDescription(
     `Install N1 Code as a background service for this user. \`${CLI_COMMAND_NAME} up\` also chooses how your other devices reach it.`,
@@ -287,7 +291,7 @@ const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pip
     runServiceCommand(
       flags,
       Effect.gen(function* () {
-        const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
+        const result = yield* reconcileFromCli(flags.allowDowngrade);
         if (!result.changed) {
           yield* Console.log(
             `N1 Code service is already installed with ${CLI_COMMAND_NAME}@${packageJson.version} (${yield* resolveEntryPath}).`,
@@ -316,7 +320,7 @@ const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
         yield* Console.log(
           `\`${CLI_COMMAND_NAME} service update\` is deprecated: run \`${CLI_COMMAND_NAME} update\` to move to a newer release, or \`${CLI_COMMAND_NAME} service install\` to repair the service. Repairing now.`,
         );
-        const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
+        const result = yield* reconcileFromCli(flags.allowDowngrade);
         if (!result.changed) {
           yield* Console.log(
             `N1 Code service is already using ${CLI_COMMAND_NAME}@${packageJson.version} (${yield* resolveEntryPath}).`,
@@ -339,7 +343,7 @@ const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe
       Effect.gen(function* () {
         const service = yield* BootService.BootService;
         const before = yield* service.status;
-        const outcome = yield* service.restart;
+        const outcome = yield* service.restart.pipe(Effect.provide(ManagedPolicy.layer));
         const after =
           outcome === "skipped"
             ? before
